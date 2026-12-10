@@ -10,6 +10,12 @@ AssetRipper 2.0.0 loses two things for single sprites (spriteMode 1):
   of a single sprite, so every reference still finds it.
 Sheet sprites (spriteMode 2) are checked against the game the same way and fixed where they differ.
 
+AssetRipper also writes each sprite's mesh outline, re-derived from the game's mesh, into the importer settings
+(`outline`, a custom outline since 2017.1). For trimmed sprites that outline is misplaced: Level 4-4's Rails1 has
+opaque rows at +30..+86 and -58..-2 pixels from its centre and an outline at +14..+74 and -74..-14, so 6000.3 drew
+the rails with their bright edges cut off. 5.3 had no custom outlines; its editor made each tight mesh from the
+texture's alpha. The rule removes the outlines (3915 textures), so 6000.3 does the same.
+
 The game's Sprites are read with UnityPy from its data files (read only) and matched to the exported textures by
 the texture's name and size; same-named textures of the same size are told apart by their pixels.
 """
@@ -90,6 +96,14 @@ def apply(ctx):
     pivots = rects = sheet_fixes = unmatched = 0
     ambiguous_resolved = 0
     claimed = set()
+    outlines = 0
+    for meta in ctx.exported.joinpath('Assets').rglob('*.png.meta'):
+        rel = meta.relative_to(ctx.exported).as_posix()
+        text = ctx.text(rel)
+        new = _drop_outlines(text)
+        if new != text:
+            ctx.overlay[rel] = new
+            outlines += 1
     for key, group in sorted(by_texture.items(), key=lambda kv: (kv[0][0], kv[0][1])):
         g0 = group[0]
         candidates = [p for p in exported.get((g0['texture'], g0['tex_size']), []) if p not in claimed]
@@ -135,11 +149,29 @@ def apply(ctx):
             if n:
                 ctx.overlay[rel] = new
                 sheet_fixes += n
+    log(f'  sprites: custom outlines removed from {outlines} textures')
     log(f'  sprites: {len(sprites)} game sprites on {len(by_texture)} textures; {pivots} single-sprite pivots and '
         f'{rects} rects set from the game, {sheet_fixes} sheet sprites fixed; {ambiguous_resolved} same-named '
         f'textures told apart by pixels; {unmatched} textures not matched')
     if unmatched:
         raise SystemExit(f'sprites: {unmatched} game textures with sprites have no exported match')
+
+
+def _drop_outlines(meta):
+    """Each `outline:` block (the sheet's and each sprite's) becomes `outline: []`."""
+    out, skip = [], None
+    for line in meta.splitlines(keepends=True):
+        if skip is not None:
+            if line.startswith(' ' * (skip + 1)) or line.startswith(' ' * skip + '- '):
+                continue
+            skip = None
+        m = re.match(r'^( *)outline:\s*$', line)
+        if m:
+            out.append(f'{m.group(1)}outline: []\n')
+            skip = len(m.group(1))
+            continue
+        out.append(line)
+    return ''.join(out)
 
 
 def _f(v):
@@ -153,7 +185,7 @@ def _single_to_sheet(meta, s):
     name = s['sprite']
     meta = re.sub(r'^  fileIDToRecycleName: \{\}', f'  fileIDToRecycleName:\n    21300000: {name}', meta, flags=re.M)
     meta = re.sub(r'^  spriteMode: 1', '  spriteMode: 2', meta, flags=re.M)
-    entry = (f'    - name: {name}\n      rect:\n        serializedVersion: 2\n        x: {_f(x)}\n        y: {_f(y)}\n'
+    entry = (f'    - serializedVersion: 2\n      name: {name}\n      rect:\n        serializedVersion: 2\n        x: {_f(x)}\n        y: {_f(y)}\n'
              f'        width: {_f(w)}\n        height: {_f(h)}\n      alignment: 9\n'
              f'      pivot: {{x: {_f(s["pivot"][0])}, y: {_f(s["pivot"][1])}}}\n      border: {{x: 0, y: 0, z: 0, w: 0}}\n'
              f'      outline: []\n      tessellationDetail: 0\n')
@@ -167,7 +199,7 @@ def _check_sheet(meta, group):
     """Rect and pivot of each named sheet sprite against the game's."""
     fixed = 0
     for s in group:
-        m = re.search(rf'^    - name: {re.escape(s["sprite"])}\n((?:      .*\n|        .*\n)+)', meta, re.M)
+        m = re.search(rf'^    - serializedVersion: 2\n      name: {re.escape(s["sprite"])}\n((?:      (?!- ).*\n|        .*\n)+)', meta, re.M)
         if not m:
             continue
         body = m.group(1)

@@ -19,6 +19,7 @@ import paths
 from common import log, sha256
 
 REPO = Path(__file__).resolve().parents[2]
+# globalgamemanagers is copied fresh on every prepare: check.py switches its audio off.
 LEFT_OUT = {'Savegame.nekro', 'output_log.txt', 'steam_api64.dll', 'steam_api.dll', 'CSteamworks.dll',
             'steam_api64.lib', 'steam_autocloud.vdf'}
 
@@ -40,7 +41,8 @@ def prepare():
             continue
         target = dst / f.relative_to(src)
         st = f.stat()
-        if target.is_file() and target.stat().st_size == st.st_size and int(target.stat().st_mtime) == int(st.st_mtime):
+        if f.name != 'globalgamemanagers' and target.is_file() and target.stat().st_size == st.st_size and \
+                int(target.stat().st_mtime) == int(st.st_mtime):
             continue
         target.parent.mkdir(parents=True, exist_ok=True)
         shutil.copy2(f, target)

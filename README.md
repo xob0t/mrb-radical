@@ -4,11 +4,12 @@
 
 MRB shipped on **Unity 5.3.6p5 (Mono)**. Radical runs Unity 6 data, so this port first upgrades the game to **Unity 6000.3.23f1**: it exports your copy of the game as a Unity project, repairs what the export loses, and rebuilds it as a Windows Mono player with the Unity 6 editor. Radical then runs that build through its direct-Mono `dn2cpp` pipeline, as it does for Rubinite.
 
-**Status:** U0 in progress (the upgrade pipeline, [docs/upgrade.md](docs/upgrade.md)): export, shaders, code and project stages work, and the real game's reference captures run headless. The Unity 6 build waits on an editor license on the build PC. See [docs/plan.md](docs/plan.md).
+**Status:** U0 is done: the pipeline ([docs/upgrade.md](docs/upgrade.md)) turns your installed game into a Unity 6000.3.23f1 Windows Mono player. On a route through the menu and seven levels it matches the real game shot for shot, with no exceptions in either. Next: running that build in Radical (U1). See [docs/plan.md](docs/plan.md).
 
 ```
 python -I tools/upgrade/pipeline.py all      # rip, shaders, code, project, build
-python -I tools/upgrade/pipeline.py check    # the Unity 6 player through a route of scenes, with screenshots
+python -I tools/upgrade/pipeline.py check    # the Unity 6 player through a route of scenes, silent, with screenshots
+python -I tools/upgrade/pipeline.py check --real    # the same route on a copy of the real 5.3 game
 ```
 
 There are no game files in this repository. You bring your own copy of Mother Russia Bleeds, and the pipeline only reads it.

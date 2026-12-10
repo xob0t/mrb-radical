@@ -3,7 +3,7 @@
     Unity.exe -batchmode -nographics -quit -projectPath work/project -buildTarget win64
               -executeMethod MrbBuild.Windows -mrbOut work/build/player -logFile work/logs/editor-build.log
 
-The editor runs at below-normal priority, never with -accept-apiupdate (the code stage already wrote 6000.3 code, and
+The editor runs at below-normal priority, with -disable-assembly-updater and never -accept-apiupdate (the code stage already wrote 6000.3 code, and
 the editor's API updater stays out of the pipeline). Only one editor may have the project open: the stage refuses to
 start while the project's lock file is held. The imported project (Library/) stays, so a rerun reimports only what
 the project stage changed.
@@ -72,7 +72,7 @@ def run(development=False):
     if out.exists():
         shutil.rmtree(out)
     args = [str(paths.unity()), '-batchmode', '-nographics', '-quit', '-projectPath', str(proj), '-buildTarget', 'win64',
-            '-job-worker-count', '5', '-executeMethod', 'MrbBuild.Windows', '-mrbOut', str(out), '-logFile', str(log_file)]
+            '-job-worker-count', '5', '-disable-assembly-updater', '-executeMethod', 'MrbBuild.Windows', '-mrbOut', str(out), '-logFile', str(log_file)]
     if development:
         args.append('-mrbDevelopment')
     log('build: ' + ' '.join(args))

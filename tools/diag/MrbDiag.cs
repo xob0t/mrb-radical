@@ -13,7 +13,10 @@
 //   -mrb-fps <n>                  game time advances 1/n s a frame whatever the real frame time (Time.captureFramerate),
 //                                 so the same frame number is the same game time on every machine (default 60)
 //   -mrb-res <w>x<h>              windowed at this size (default 1280x720)
-//   -mrb-mute                     AudioListener volume 0, every frame
+//   -mrb-pace                     also hold the real frame rate at -mrb-fps (Application.targetFrameRate)
+//   -mrb-mute                     AudioListener volume 0 and paused, every frame; video sound muted
+//   -mrb-seed <n>                 UnityEngine.Random seeded with n before each scene load
+//   -mrb-dump                     beside each shot, a table of every renderer (<shot>.renderers.tsv)
 //   -mrb-no-shots                 don't take screenshots (Radical takes its own: RADICAL_RENDER_SHOT)
 //
 // Log lines: "MRB_DIAG ..." in the player log. diag.json: per step, the scene, the frames shot, the frame the scene
@@ -90,6 +93,7 @@ namespace MrbDiag
         string outDir;
         bool mute, shots;
         int width = 1280, height = 720;
+        int pace;
 
         void Awake()
         {
@@ -100,9 +104,14 @@ namespace MrbDiag
             int fps;
             if (!int.TryParse(Args.Get("-mrb-fps", "60"), out fps)) fps = 60;
             Time.captureFramerate = fps;
+            // -mrb-pace: real time too, one frame per 1/fps s, so what runs on its own clock (video decoding,
+            // streaming loads) keeps up with game time as it would for a player. Held every frame (Apply), since
+            // the game applies its own options.
+            pace = Args.Has("-mrb-pace") && fps > 0 ? fps : 0;
             var res = Args.Get("-mrb-res", "1280x720").Split('x');
             if (res.Length == 2) { int.TryParse(res[0], out width); int.TryParse(res[1], out height); }
             Application.runInBackground = true;
+            if (mute) Mute();
             foreach (var part in Args.Get("-mrb-route", "").Split(';'))
             {
                 if (part.Trim().Length == 0) continue;
@@ -124,11 +133,41 @@ namespace MrbDiag
 
         void Apply()
         {
-            if (mute) AudioListener.volume = 0f;
+            if (mute) Mute();
+            if (pace > 0 && (QualitySettings.vSyncCount != 0 || Application.targetFrameRate != pace))
+            {
+                QualitySettings.vSyncCount = 0;
+                Application.targetFrameRate = pace;
+            }
             if (Screen.width != width || Screen.height != height || Screen.fullScreen) Screen.SetResolution(width, height, false);
         }
 
         Step Current() => index >= 0 && index < steps.Count ? steps[index] : null;
+
+        // Silence: the listener at volume 0 and paused, every frame (the game sets the listener's volume from its
+        // options when a scene starts), and the splash VideoPlayers' sound muted. The check runs also switch Unity's
+        // audio off in the player's settings (tools/upgrade/check.py, m_DisableAudio); this is the second layer.
+        static void Mute()
+        {
+            AudioListener.volume = 0f;
+            AudioListener.pause = true;
+#if !UNITY_5_3
+            foreach (var vp in UnityEngine.Object.FindObjectsByType<UnityEngine.Video.VideoPlayer>(FindObjectsSortMode.None))
+            {
+                for (ushort i = 0; i < vp.audioTrackCount; i++)
+                {
+                    vp.SetDirectAudioMute(i, true);
+                    var src = vp.GetTargetAudioSource(i);
+                    if (src != null) src.mute = true;
+                }
+            }
+#endif
+        }
+
+        void LateUpdate()
+        {
+            if (mute) Mute();
+        }
 
         void OnLog(string message, string stack, LogType type)
         {
@@ -186,6 +225,7 @@ namespace MrbDiag
             {
                 var file = Path.Combine(outDir, string.Format("{0:D2}-{1}-f{2:D5}.png", index, s.Scene.Replace(' ', '_'), sceneFrame));
                 if (shots) Capture(file);
+                if (Args.Has("-mrb-dump")) Dump(Path.ChangeExtension(file, ".renderers.tsv"));
                 s.Files.Add(file);
                 Debug.Log("MRB_DIAG shot " + file + " scene=" + s.Scene + " frame=" + sceneFrame + " t=" + Time.time.ToString("F2"));
             }
@@ -204,7 +244,49 @@ namespace MrbDiag
             Debug.Log("MRB_DIAG load " + step.Scene + " frame=" + frame);
             loading = true;
             sceneFrame = -1;
+            // The same random sequence in every player from each scene load on (the game's random events: trains,
+            // enemy choices), so shots of two players line up.
+            int seed;
+            if (int.TryParse(Args.Get("-mrb-seed", ""), out seed))
+            {
+#if UNITY_5_3
+                UnityEngine.Random.seed = seed;
+#else
+                UnityEngine.Random.InitState(seed);
+#endif
+            }
             SceneManager.LoadScene(step.Scene);
+        }
+
+        // -mrb-dump: beside each shot, every renderer: path, type, enabled/visible, sorting, materials and shaders,
+        // sprite, colour, position. For comparing what two players draw.
+        static void Dump(string file)
+        {
+            var sb = new StringBuilder("path\ttype\tenabled\tvisible\tlayer\torder\tmaterials\tsprite\tcolor\tposition\n");
+            var rows = new List<string>();
+            foreach (var r in UnityEngine.Object.FindObjectsOfType<Renderer>())
+            {
+                var path = r.name;
+                for (var t = r.transform.parent; t != null; t = t.parent) path = t.name + "/" + path;
+                var mats = new StringBuilder();
+                foreach (var m in r.sharedMaterials)
+                    mats.Append(m == null ? "null" : m.name + "(" + (m.shader == null ? "null" : m.shader.name) + ")").Append(';');
+                var sr = r as SpriteRenderer;
+                rows.Add(path + "\t" + r.GetType().Name + "\t" + (r.enabled && r.gameObject.activeInHierarchy) + "\t" + r.isVisible + "\t" +
+                         r.sortingLayerName + "\t" + r.sortingOrder + "\t" + mats + "\t" + (sr != null && sr.sprite != null ? sr.sprite.name : "") +
+                         "\t" + (sr != null ? sr.color.ToString() : "") + "\t" + r.transform.position.ToString("F2"));
+            }
+            foreach (var l in UnityEngine.Object.FindObjectsOfType<Light>())
+                rows.Add("~light " + l.name + "\t" + l.type + "\t" + (l.enabled && l.gameObject.activeInHierarchy) + "\t" + l.renderMode +
+                         "\t" + l.intensity.ToString("F2") + "\t" + l.range.ToString("F1") + "\t" + l.color + "\t" + l.cullingMask +
+                         "\t" + l.transform.position.ToString("F2") + "\t" + l.transform.forward.ToString("F2"));
+            foreach (var c in UnityEngine.Object.FindObjectsOfType<Camera>())
+                foreach (var b in c.GetComponents<Behaviour>())
+                    rows.Add("~camera " + c.name + "\t" + b.GetType().Name + "\t" + b.enabled + "\t" + c.clearFlags + "\t" + c.depth);
+            rows.Add("~ambient\t" + RenderSettings.ambientMode + "\t" + RenderSettings.ambientLight + "\t" + QualitySettings.pixelLightCount);
+            rows.Sort(StringComparer.Ordinal);
+            foreach (var row in rows) sb.Append(row).Append('\n');
+            File.WriteAllText(file, sb.ToString());
         }
 
         static void Capture(string file)

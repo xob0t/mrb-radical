@@ -32,13 +32,23 @@ def project_settings(ctx):
 
 
 def packages(ctx):
-    """uGUI is a package since 2019.2; the game's UI needs it. AssetRipper's manifest has the built-in modules only."""
+    """uGUI is a package since 2019.2; the game's UI needs it. AssetRipper's manifest has the built-in modules only.
+
+    The project also says it is a 6000.3.23f1 project (ProjectVersion.txt). Opened as a 5.3 project, the 6000.3
+    package manager migrates it as a pre-package project and adds Analytics, Purchasing, Collaborate, the IDE
+    integrations, Timeline, XR legacy input and more, and the Collaborate it picks doesn't compile in 6000.3. The
+    assets' own upgrades go by each object's serialized version, not by this file. Both files are kept as written
+    (ctx.force)."""
     rel = 'Packages/manifest.json'
-    manifest = json.loads(ctx.text(rel))
+    manifest = json.loads((ctx.exported / rel).read_text(encoding='utf-8'))
     deps = manifest.setdefault('dependencies', {})
     deps['com.unity.ugui'] = '2.0.0'
     ctx.overlay[rel] = json.dumps(manifest, indent=2) + '\n'
-    log('  packages: com.unity.ugui 2.0.0 added')
+    ctx.force.add(rel)
+    ver = 'ProjectSettings/ProjectVersion.txt'
+    ctx.overlay[ver] = f'm_EditorVersion: {paths.TARGET_VERSION}\n'
+    ctx.force.add(ver)
+    log(f'  packages: com.unity.ugui 2.0.0 added; project version {paths.TARGET_VERSION}')
 
 
 def editor_settings(ctx):

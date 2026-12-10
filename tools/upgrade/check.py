@@ -5,7 +5,9 @@
 The Unity 6 player (work/build/player) or, with --real, the real 5.3 game (a copy, realgame.py) runs:
 - on its own desktop at below-normal priority, in a kill-on-close job (hidden_launch.py), so nothing appears on the
   user's screen and a timeout ends the whole process tree;
-- muted (-mrb-mute), windowed at 1280x720, with game time advancing 1/60 s a frame (-mrb-fps 60), so a shot at
+- silent: Unity's audio is switched off in the player's settings (m_DisableAudio in a patched copy of its
+  globalgamemanagers, so no audio device opens), and MrbDiag also holds the listener at volume 0 and paused
+  (-mrb-mute) and mutes video sound, windowed at 1280x720, with game time advancing 1/60 s a frame (-mrb-fps 60), so a shot at
   frame N of a scene is the same game time in both players;
 - with its working directory in the run folder, so the game's Savegame.nekro (written to the working directory) and
   the Steam check (steam_api*.dll in the working directory) see only the run folder, and its log in the run folder
@@ -33,9 +35,53 @@ import hidden_launch
 import paths
 from common import log, sha256
 
-DEFAULT_ROUTE = ('Menu@60,240,600,1200;Level 1-1@120,600;Level 2-1@120,600;Level 4-3@120,600;Level 4-4@120,600;'
+DEFAULT_ROUTE = ('Menu@30,60,120,240,600,1200;Level 1-1@120,600;Level 2-1@120,600;Level 4-3@120,600;Level 4-4@120,600;'
                  'Level 5-2@120,600;Level 7-2@120,600;Level 8-4@120,600')
 REG_KEY = rf'Software\{paths.COMPANY}\{paths.PRODUCT}'
+
+
+def disable_audio(ggm: Path):
+    """Sets AudioManager.m_DisableAudio in a player's globalgamemanagers, in place: Unity then opens no audio device
+    and plays nothing. The byte is found from the AudioManager's layout (UnityPy's class tree for the file's version),
+    and the bytes around it are checked before writing."""
+    import UnityPy
+
+    env = UnityPy.load(str(ggm))
+    obj = next(o for o in env.objects if o.type.name == 'AudioManager')
+    tree = obj.read_typetree()
+    keys = list(tree)
+    # Eight 4-byte fields, then the strings before m_DisableAudio (empty in this game: a 4-byte length each).
+    strings = keys[keys.index('m_RealVoiceCount') + 1:keys.index('m_DisableAudio')]
+    if keys.index('m_RealVoiceCount') != 7 or any(tree[k] != '' for k in strings):
+        raise SystemExit(f'check: unexpected AudioManager layout in {ggm}: {keys}')
+    raw = obj.get_raw_data()
+    offset = 32 + 4 * len(strings)
+    if raw[offset] not in (0, 1) or raw[offset + 1] != int(tree['m_VirtualizeEffects']):
+        raise SystemExit(f'check: AudioManager bytes in {ggm} are not as expected')
+    if raw[offset] == 1:
+        return
+    with open(ggm, 'r+b') as f:
+        f.seek(obj.byte_start + offset)
+        f.write(b'\x01')
+    env = UnityPy.load(str(ggm))
+    assert next(o for o in env.objects if o.type.name == 'AudioManager').read_typetree()['m_DisableAudio'] is True
+
+
+def silent_copy(player_dir: Path, out: Path) -> Path:
+    """A copy of a player for check runs, with Unity's audio switched off: hard links to its files (the player only
+    reads them) and a real copy of globalgamemanagers with m_DisableAudio set. The built player stays as built."""
+    if out.exists():
+        shutil.rmtree(out)
+    for f in player_dir.rglob('*'):
+        if f.is_file():
+            target = out / f.relative_to(player_dir)
+            target.parent.mkdir(parents=True, exist_ok=True)
+            if f.name == 'globalgamemanagers':
+                shutil.copy2(f, target)
+                disable_audio(target)
+            else:
+                os.link(f, target)
+    return out / paths.EXE_NAME
 TIMEOUT_S = 900
 
 
@@ -112,6 +158,12 @@ def _tree_hashes(root):
     return {f.relative_to(root).as_posix(): sha256(f) for f in root.rglob('*') if f.is_file()}
 
 
+def _audio_modules(pid):
+    r = subprocess.run(['tasklist', '/M', '/FI', f'PID eq {pid}', '/FO', 'CSV', '/NH'], capture_output=True, text=True)
+    mods = {m.strip().strip('"').lower() for m in r.stdout.replace('\n', ',').split(',')}
+    return sorted(m for m in mods if m in ('audioses.dll', 'mmdevapi.dll', 'dsound.dll', 'xaudio2_9.dll'))
+
+
 def _mrb_running():
     r = subprocess.run(['tasklist', '/FI', f'IMAGENAME eq {paths.EXE_NAME}', '/FO', 'CSV', '/NH'],
                        capture_output=True, text=True)
@@ -124,12 +176,13 @@ def run(scenes=None, real=False, frames=None):
         import realgame
 
         exe = realgame.prepare()
+        disable_audio(exe.parent / paths.DATA_DIR_NAME / 'globalgamemanagers')
         kind = 'real53'
     else:
         exe = build.exe()
         if not exe.is_file():
             raise SystemExit('check: no Unity 6 player; run the build stage')
-        # The player's MrbDiag is the plugin built into it; make sure it matches the code stage's.
+        exe = silent_copy(build.player_dir(), paths.work() / 'check' / 'player-silent')
         kind = 'unity6'
     stamp = dt.datetime.now().strftime('%Y%m%d-%H%M%S')
     out = paths.work() / 'check' / f'{kind}-{stamp}'
@@ -156,15 +209,24 @@ def run(scenes=None, real=False, frames=None):
     cwd.mkdir()
     args = [str(exe), '-logFile', str(out / 'player.log'), '-screen-width', '1280', '-screen-height', '720',
             '-screen-fullscreen', '0', '-mrb-diag', '-mrb-route', route, '-mrb-out', str(out), '-mrb-mute',
-            '-mrb-fps', '60', '-mrb-res', '1280x720']
+            '-mrb-fps', os.environ.get('MRB_CHECK_FPS', '60'), '-mrb-res', '1280x720', '-mrb-pace', '-mrb-dump', '-mrb-seed', '1986']
     env = dict(os.environ)
     env['SteamAppId'] = env['SteamGameId'] = paths.APP_ID  # never a relaunch through Steam, whatever runs
     t0 = time.monotonic()
     code = None
+    audio_modules = None
     try:
         with hidden_launch.HiddenProcess(args, cwd, env=env) as p:
             log(f'check: {kind} pid {p.pid}, route {route}')
-            code = p.wait(TIMEOUT_S)
+            # Proof of silence: 2 s in, the Windows audio stack (AudioSes.dll, MMDevAPI.dll) must not be loaded.
+            code = p.wait(2)
+            if code is None:
+                audio_modules = _audio_modules(p.pid)
+                log(f'check: audio modules loaded by the player: {audio_modules or "none"}')
+                if audio_modules:
+                    p.kill()
+                    raise SystemExit('check: the player opened the audio stack; stopped it')
+                code = p.wait(TIMEOUT_S)
             if code is None:
                 log(f'check: timed out after {TIMEOUT_S} s; killing the run')
     finally:
@@ -195,7 +257,7 @@ def run(scenes=None, real=False, frames=None):
             shutil.copytree(low_backup, low)
     diag = out / 'diag.json'
     summary = {'player': kind, 'exe': str(exe), 'route': route, 'exit': code, 'seconds': round(seconds),
-               'problems': problems, 'diag': json.loads(diag.read_text()) if diag.is_file() else None}
+               'problems': problems, 'audio_modules': audio_modules, 'diag': json.loads(diag.read_text()) if diag.is_file() else None}
     (out / 'summary.json').write_text(json.dumps(summary, indent=1))
     log(f'check: {kind} exit {code} after {seconds:.0f} s; {out}')
     for p in problems:

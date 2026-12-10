@@ -1,7 +1,8 @@
 """Movies: the splash logos, MovieTextures in 5.3, become VideoClips played into RenderTextures (compat/Movies.cs).
 
 For each exported movie (Assets/MovieTexture/<name>.ogv, Ogg Theora):
-- the video moves to Assets/Resources/MrbMovies/<name>.ogv with a VideoClipImporter .meta (its GUID kept);
+- the video moves to Assets/Resources/MrbMovies/<name>.ogv with a VideoClipImporter .meta (its GUID kept), transcoded
+  to VP8 on import: the 6000.3 player can't play the Theora stream itself ("VideoPlayer cannot play clip");
 - a RenderTexture asset of the video's picture size, named <name>, takes its place at
   Assets/MovieTexture/<name>.renderTexture;
 - every reference to the movie (the Menu scene's SplashScreen.movies) points at the RenderTexture.
@@ -73,7 +74,7 @@ RenderTexture:
 '''
 
 
-def video_meta(guid):
+def video_meta(guid, w, h):
     return f'''fileFormatVersion: 2
 guid: {guid}
 VideoClipImporter:
@@ -88,7 +89,16 @@ VideoClipImporter:
   flipVertical: 0
   flipHorizontal: 0
   importAudio: 1
-  targetSettings: {{}}
+  targetSettings:
+    -2:
+      enableTranscoding: 1
+      codec: 2
+      resizeFormat: 0
+      aspectRatio: 0
+      customWidth: {w}
+      customHeight: {h}
+      bitrateMode: 2
+      spatialQuality: 2
   userData:
   assetBundleName:
   assetBundleVariant:
@@ -107,7 +117,7 @@ def apply(ctx):
         ctx.overlay[rel] = None
         ctx.overlay[rel + '.meta'] = None
         ctx.overlay[f'Assets/Resources/MrbMovies/{ogv.name}'] = data
-        ctx.overlay[f'Assets/Resources/MrbMovies/{ogv.name}.meta'] = video_meta(guid)
+        ctx.overlay[f'Assets/Resources/MrbMovies/{ogv.name}.meta'] = video_meta(guid, w, h)
         rt_guid = stable_guid('movie-rt', ogv.stem)
         rt = f'Assets/MovieTexture/{ogv.stem}.renderTexture'
         ctx.overlay[rt] = render_texture(ogv.stem, w, h)

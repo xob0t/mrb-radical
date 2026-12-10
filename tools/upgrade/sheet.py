@@ -17,7 +17,7 @@ def main():
     ap.add_argument('--scale', type=float, default=0.5)
     ap.add_argument('--match', default='')
     a = ap.parse_args()
-    names = sorted(p.name for p in a.runs[0].glob('*.png') if a.match in p.name)
+    names = sorted(p.name for p in a.runs[0].glob('*.png') if a.match in p.name and not p.name.startswith('sheet'))
     if not names:
         sys.exit('no shots')
     first = Image.open(a.runs[0] / names[0])

@@ -12,7 +12,7 @@ from pathlib import Path
 import paths
 import rip
 from common import log, sync_tree
-from rules import assets, movies, plugins, settings, sprites
+from rules import animators, assets, clips, lighting, movies, names, plugins, settings, sprites
 from rules.unityyaml import stable_guid
 
 HERE = Path(__file__).resolve().parent
@@ -27,7 +27,12 @@ RULES = [
     ('duplicate ids', assets.duplicate_ids),
     ('removed components', assets.removed_components),
     ('movies', movies.apply),
+    ('lighting', lighting.apply),
+    ('cameras', lighting.cameras),
+    ('animators', animators.apply),
+    ('clips', clips.apply),
     ('sprites', sprites.apply),
+    ('names', names.apply),
     ('project settings', settings.project_settings),
     ('packages', settings.packages),
     ('editor settings', settings.editor_settings),
@@ -42,6 +47,7 @@ class Context:
     def __init__(self, exported: Path):
         self.exported = exported
         self.overlay = {}
+        self.force = set()
         self._yaml = None
 
     def text(self, rel):
@@ -77,5 +83,5 @@ def run():
     editor_scripts(ctx)
     out = out_dir()
     out.mkdir(parents=True, exist_ok=True)
-    written, deleted = sync_tree(ctx.exported, out, ctx.overlay)
+    written, deleted = sync_tree(ctx.exported, out, ctx.overlay, force=ctx.force)
     log(f'project: {out}: {written} files written, {deleted} deleted, {time.monotonic() - t0:.0f} s')

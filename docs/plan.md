@@ -2,15 +2,22 @@
 
 MRB is Radical's test of a second, unrelated 2D game: an older Unity (5.3.6p5), a different middleware set (Rewired, Steamworks.NET, legacy image effects, ForwardAdd pixel lights on sprites), and a beat-'em-up's crowds.
 
-## U0: upgrade to Unity 6000.3.23f1, running on PC
+## U0: upgrade to Unity 6000.3.23f1, running on PC (done)
 
 The pipeline is `tools/upgrade/pipeline.py`; [upgrade.md](upgrade.md) explains each stage and rule.
 
-1. **Export.** Done: AssetRipper exports the shipped 5.3 game as a Unity project (115 s, cached).
-2. **Repair.** Done: rules regenerate what the export loses. Shaders as source (the earlier port's translator as a separate program, then 6000.3 rules), sprite pivots (279) and rects (20) from the game's own Sprites, duplicate file IDs, wav headers, batching, removed components (GUILayer), movies as VideoClips.
-3. **Code.** Done: the game's assemblies are plugins, rewritten by a table-driven Cecil pass (no Unity API updater). Steamworks is stubbed, and the pass fails on unresolved references.
-4. **Build.** Written; blocked on an editor license on the build PC. The 6000.3.23f1 editor imports the project in batch mode and builds a Windows x64 Mono player.
-5. **Check.** The harness works: MrbDiag drives a route of scenes on a hidden desktop. The real game's reference shots are taken (8 scenes, 0 exceptions). The Unity 6 player's run and the side-by-side comparison come after the build.
+1. **Export.** AssetRipper exports the shipped 5.3 game as a Unity project (115 s, cached).
+2. **Repair.** Rules on the exported data restore what the export loses or 6000.3 reads differently:
+   - shaders as source;
+   - sprite pivots, rects and meshes from the game's own Sprites;
+   - synced animator layers and script animation bindings from the game's compiled data;
+   - asset names, wav headers and duplicate IDs;
+   - realtime lights, removed components, movies as VideoClips, batching, packages.
+3. **Code.** A table-driven Cecil pass rewrites the game's assemblies for 6000.3, without Unity's API updater. Steamworks is stubbed, and the pass fails on any unresolved reference.
+4. **Build.** The 6000.3.23f1 editor imports the project in batch mode and builds a Windows x64 Mono player: 4.1 min the first time, 1-3 min after.
+5. **Check.** MrbDiag drives the same seeded route through the real game and the Unity 6 player, silently, on a hidden desktop. Every level shot matches to under 0.65/255 per channel, with 0 exceptions in either.
+
+Left for later: the LECARTEL splash clip (its transcode is 0.12 s), loading real PC saves, and input driven in a test.
 
 ## U1: Radical runs the Unity 6 build on PC
 
