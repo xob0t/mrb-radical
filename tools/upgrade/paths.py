@@ -151,6 +151,39 @@ def editor_data(version=TARGET_VERSION) -> Path:
     return unity(version).parent / 'Data'
 
 
+class UnityRuntime:
+    """Unity 6000.3's player-side files the code stage compiles against and the player ships: the Windows x64 Mono
+    player's UnityEngine modules, its Mono class libraries (unityjit-win32, .NET Framework API) and the com.unity.ugui
+    package's source. Files only; nothing of Unity runs.
+
+    MRB_UNITY_RUNTIME names a folder with Managed/, unityjit-win32/ and com.unity.ugui/ (extracted from Unity's
+    Windows Mono player support and the ugui package, docs/converter.md, "Outside the serialized files"). Without it,
+    an installed 6000.3.23f1 editor's Data folder is read in place."""
+
+    def __init__(self, managed: Path, bcl: Path, ugui: Path, source: str):
+        self.managed, self.bcl, self.ugui, self.source = managed, bcl, ugui, source
+
+
+@cache
+def unity_runtime() -> UnityRuntime:
+    env = os.environ.get('MRB_UNITY_RUNTIME')
+    if env:
+        root = Path(env)
+        rt = UnityRuntime(root / 'Managed', root / 'unityjit-win32', root / 'com.unity.ugui', f'MRB_UNITY_RUNTIME {root}')
+    else:
+        data = editor_data()
+        rt = UnityRuntime(
+            data / 'PlaybackEngines' / 'windowsstandalonesupport' / 'Variations' / 'win64_player_nondevelopment_mono'
+            / 'Data' / 'Managed',
+            data / 'MonoBleedingEdge' / 'lib' / 'mono' / 'unityjit-win32',
+            data / 'Resources' / 'PackageManager' / 'BuiltInPackages' / 'com.unity.ugui',
+            f'the {TARGET_VERSION} editor\'s Data folder')
+    for d in (rt.managed / 'UnityEngine.CoreModule.dll', rt.bcl / 'mscorlib.dll', rt.ugui / 'package.json'):
+        if not d.is_file():
+            fail(f'Unity {TARGET_VERSION} runtime files: no {d} ({rt.source})')
+    return rt
+
+
 @cache
 def kit() -> Path:
     """The shared tool kit (AssetRipper, .NET, Mono.Cecil)."""
