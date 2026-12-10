@@ -32,7 +32,7 @@ RESERVED = ("pack", "work", "game", "backend")
 
 
 def player() -> Path:
-    """U0's Unity 6 player (MRB_PLAYER overrides)."""
+    """The Unity 6 player: U0's (work/build/player), or MRB_PLAYER (U2's is work/u2/player)."""
     p = Path(os.environ["MRB_PLAYER"]) if os.environ.get("MRB_PLAYER") else paths.work() / "build" / "player"
     if not (p / paths.DATA_DIR_NAME / "Managed" / "MRB.Game.dll").is_file():
         sys.exit(f"{p} is not U0's player (no {paths.DATA_DIR_NAME}/Managed/MRB.Game.dll): "
@@ -66,7 +66,11 @@ def write_pack(game: Path) -> Path:
     files = {f"{data['game']['managed_dir']}/{f.name}": sha256(f) for f in sorted(managed.glob("*.dll"))}
     stamp = hashlib.sha256(json.dumps(files, sort_keys=True).encode()).hexdigest()[:12]
     data["game"]["install"] = str(game)
-    data["game"]["builds"] = [{"name": f"U0 player {stamp}", "files": files}]
+    data["game"]["builds"] = [{"name": f"player {stamp}", "files": files}]
+    # Pack assemblies the player doesn't have are left out: U2's player has no Unity.TextMeshPro or
+    # Unity.InternalAPIEngineBridge.004 (the 5.3 game never used them; U0's editor adds them with the ugui package).
+    have = {f.stem for f in managed.glob("*.dll")}
+    data["assemblies"] = [a for a in data["assemblies"] if a.get("replacement") or a["name"] in have]
     for key in ("rules", "pass_sources"):
         if key in data:
             data[key] = [_repath(v) for v in data[key]]

@@ -19,14 +19,13 @@ PLAYER_DEFINES = [
 
 
 def player_managed() -> Path:
-    """The Windows x64 Mono player's UnityEngine modules."""
-    return (paths.editor_data() / 'PlaybackEngines' / 'windowsstandalonesupport' / 'Variations'
-            / 'win64_player_nondevelopment_mono' / 'Data' / 'Managed')
+    """The Windows x64 Mono player's UnityEngine modules (paths.unity_runtime)."""
+    return paths.unity_runtime().managed
 
 
 def player_bcl() -> Path:
-    """The player's Mono class libraries (Api Compatibility Level .NET Framework)."""
-    return paths.editor_data() / 'MonoBleedingEdge' / 'lib' / 'mono' / 'unityjit-win32'
+    """The player's Mono class libraries, Api Compatibility Level .NET Framework (paths.unity_runtime)."""
+    return paths.unity_runtime().bcl
 
 
 def bcl_refs(extra=()):
