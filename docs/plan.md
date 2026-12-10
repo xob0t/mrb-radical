@@ -19,9 +19,12 @@ The pipeline is `tools/upgrade/pipeline.py`; [upgrade.md](upgrade.md) explains e
 
 Left for later: the LECARTEL splash clip (its transcode is 0.12 s), loading real PC saves, and input driven in a test.
 
-## U1: Radical runs the Unity 6 build on PC
+## U1: Radical runs the Unity 6 build on PC (boots and runs the route; lights and text left)
 
-A game pack for Radical's direct-Mono pipeline, `dn2cpp` GameAssembly, then menus and levels in `radical.exe`, compared with the Unity 6 player. Engine gaps go to Radical as generic PRs.
+A game pack for Radical's direct-Mono pipeline, `dn2cpp` GameAssembly, then menus and levels in `radical.exe`, compared with the Unity 6 player. Engine gaps go to Radical as generic PRs. [radical.md](radical.md) has how to build and run it, the result and the gap list.
+
+- Done: the pack (`radical/`), the platform pass (Steamworks' leftovers) and the save redirect (`MrbSaves`), `radical/run.py` (U0's check route in `radical.exe`, MrbDiag unchanged, side-by-side sheets). With radical#438-#441, MRB runs the whole route with 2 exceptions per level (AudioMixer, one `GameManager.Start`), and the levels start as in Unity.
+- Left, ranked: lights (every lit sprite draws black), legacy `Text` (no text; needs a font rasterizer, which needs the user's OK), AudioMixer, IMA ADPCM audio, one `GameManager.Start` exception per level, video.
 
 ## U2: our own converter, no Unity editor
 

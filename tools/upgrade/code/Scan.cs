@@ -144,8 +144,8 @@ namespace MrbUpgrade
             }
             foreach (var t in AllTypes(module))
                 foreach (var m in t.Methods)
-                    if (m.IsPInvokeImpl && m.PInvokeInfo != null)
-                        Add("pinvoke", m.FullName, m.PInvokeInfo.Module.Name, t.FullName);
+                    if (m.IsPInvokeImpl)
+                        Add("pinvoke", m.FullName, m.PInvokeInfo?.Module?.Name ?? "(no module)", t.FullName);
             return found.Values.OrderBy(p => p.Kind).ThenBy(p => p.What, StringComparer.Ordinal).ToList();
         }
 
