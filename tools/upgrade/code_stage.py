@@ -21,8 +21,11 @@ REPO = HERE.parents[1]
 UGUI_DEFINES = ['PACKAGE_UITOOLKIT', 'PACKAGE_PHYSICS', 'PACKAGE_PHYSICS2D', 'PACKAGE_TILEMAP', 'PACKAGE_ANIMATION']
 
 
+OUT = None  # another output folder (U2 builds its own: work/u2/code)
+
+
 def out_dir() -> Path:
-    return paths.work() / 'code'
+    return OUT or paths.work() / 'code'
 
 
 def managed() -> Path:
@@ -35,7 +38,7 @@ def ugui() -> Path:
 
 
 def build_ugui():
-    src = paths.editor_data() / 'Resources' / 'PackageManager' / 'BuiltInPackages' / 'com.unity.ugui' / 'Runtime' / 'UGUI'
+    src = paths.unity_runtime().ugui / 'Runtime' / 'UGUI'
     csharp.compile_library(ugui(), sorted(src.rglob('*.cs')), csharp.bcl_refs() + csharp.engine_refs(),
                            csharp.PLAYER_DEFINES + UGUI_DEFINES)
 

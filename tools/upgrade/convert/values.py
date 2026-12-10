@@ -97,8 +97,19 @@ class Defaults:
     def get(self, cls, path, node):
         key = f'{cls}.{path}'
         if key in self.table:
-            return self.table[key]
+            return _decode(self.table[key])
         return zero(node, self, cls, path)
+
+
+def _decode(v):
+    """A table value: JSON, with bytes as {"bytes": hex}; copied, since callers may change it."""
+    if isinstance(v, dict):
+        if len(v) == 1 and 'bytes' in v:
+            return bytes.fromhex(v['bytes'])
+        return {k: _decode(x) for k, x in v.items()}
+    if isinstance(v, list):
+        return [_decode(x) for x in v]
+    return v
 
 
 def zero(n, defaults=None, cls='', path=''):
@@ -120,6 +131,11 @@ def zero(n, defaults=None, cls='', path=''):
     return out
 
 
+# Conversions by the target node's type, run before a value is fitted to a node of that type (whatever class it is
+# in): {type name: function(source value, target node) -> source value}. migrate.py fills it.
+TYPE_RULES = {}
+
+
 def fit(src, n, defaults: Defaults, cls: str, path: str = '', missing=None):
     """src (a value of the old layout, or None) shaped to node n of the new layout.
 
@@ -129,6 +145,13 @@ def fit(src, n, defaults: Defaults, cls: str, path: str = '', missing=None):
             missing.add(path)
         return defaults.get(cls, path, n) if path else zero(n, defaults, cls, path)
     t = n.m_Type
+    rule = TYPE_RULES.get(t)
+    if rule is not None:
+        src = rule(src, n)
+    if (t in _PRIM or t == 'string') and isinstance(src, (dict, list, tuple)):
+        if missing is not None:
+            missing.add(path + ' (retyped)')
+        return defaults.get(cls, path, n)
     if t in _PRIM:
         if t == 'bool':
             return bool(src)
@@ -139,6 +162,10 @@ def fit(src, n, defaults: Defaults, cls: str, path: str = '', missing=None):
         return src
     if is_vector(n):
         sub = n.m_Children[0].m_Children[1]
+        if not isinstance(src, (list, bytes, bytearray)):
+            if missing is not None:
+                missing.add(path + ' (retyped)')
+            return defaults.get(cls, path, n)
         if isinstance(src, (bytes, bytearray)) or (sub.m_Type in _PRIM and not sub.m_Children):
             return src
         ep = f'{path}[]'
@@ -148,7 +175,11 @@ def fit(src, n, defaults: Defaults, cls: str, path: str = '', missing=None):
         return (fit(src[0], a, defaults, cls, f'{path}.first', missing),
                 fit(src[1], b, defaults, cls, f'{path}.second', missing))
     if not isinstance(src, dict):
-        raise TypeError(f'{cls}.{path}: {type(src).__name__} for {t}')
+        # A field that changed type (a 5.3 float that became a curve, ...) without a rule: it takes the default,
+        # and the report lists it under the missing fields, as a rule to write.
+        if missing is not None:
+            missing.add(path + ' (retyped)')
+        return defaults.get(cls, path, n)
     out = {}
     for c in n.m_Children:
         p = f'{path}.{c.m_Name}' if path else c.m_Name

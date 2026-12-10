@@ -4,6 +4,10 @@
 //       Lists what each assembly uses that the search folders (the target) don't have.
 //   MrbUpgrade rewrite --game <Managed> --out <dir> --search <dir>... --table <retarget.json> [--compat <dll>]
 //       Writes the rewritten assemblies; exits non-zero if any reference is left unresolved.
+//   MrbUpgrade layouts --unity 5.3|6000 --search <dir>... <assembly>...
+//       Prints the serialized layout of every script class (Layouts.cs; the U2 converter reads it).
+//   MrbUpgrade rtinit --search <dir>... <assembly>...   /   MrbUpgrade closure --search <dir>... <assembly>...
+//       RuntimeInitializeOnLoads.json; the referenced-assembly closure a player's Managed folder needs (Layouts.cs).
 //   MrbUpgrade il <assembly> <type or method substring>
 //       Prints the IL of matching methods (for writing rules).
 using System;
@@ -29,6 +33,9 @@ namespace MrbUpgrade
                     case "il": return Il.Run(opts);
                     case "types": return Types.Run(opts);
                     case "inject": return Inject.Run(opts);
+                    case "layouts": return Layouts.Run(opts);
+                    case "rtinit": return RuntimeInit.Run(opts);
+                    case "closure": return Closure.Run(opts);
                     default: return Usage();
                 }
             }

@@ -143,23 +143,41 @@ The Vita needs Cg for each pass (Radical's `program_source.cpp` looks it up by s
 
 ## Outside the serialized files
 
-- **Code.** The code stage (`tools/upgrade/code`) already runs without Unity's tools, but it reads three things from the 6000.3 editor install:
-  - `com.unity.ugui` 2.0.0's source, compiled into `UnityEngine.UI.dll`;
-  - the Windows Mono player's `UnityEngine.*Module.dll`;
+- **Code.** The code stage (`tools/upgrade/code`) runs without Unity's tools. It compiles against three sets of Unity's player-side files, which `paths.unity_runtime()` provides:
+  - `com.unity.ugui` 2.0.0's runtime source, compiled into `UnityEngine.UI.dll`;
+  - the Windows x64 Mono player's `UnityEngine.*Module.dll`;
   - its `unityjit-win32` class libraries.
 
-  Radical's dn2cpp build compiles the engine modules too, so a U2 machine still needs Unity 6000.3's player runtime assemblies. That means files, not the editor, and no Unity process. `paths.unity_runtime()` will take them from an extracted folder: Unity's Windows Mono player support archive and the `com.unity.ugui` package tarball, extracted without installing, as the kit holds an extracted 2018.2. It falls back to an installed editor's `Data`. Until that lands, the "no editor" proof runs with the editor folder hidden and these files copied out of it.
-- **Files the player folder needs:**
-  - `RuntimeInitializeOnLoads.json`, from the assemblies' `[RuntimeInitializeOnLoadMethod]`s (Cecil);
-  - `app.info`, from PlayerSettings;
-  - the copied `.resS` and `.resource` files;
-  - `Managed/`, from the code stage.
+  These are files, not the editor. `MRB_UNITY_RUNTIME` names a folder holding them (`Managed/`, `unityjit-win32/`, `com.unity.ugui/`, about 58 MiB). `tools/upgrade/convert/runtime.py <Editor/Data> <folder>` collects it from an editor's `Data` tree: an installed one, or the same tree extracted with 7-Zip from Unity's editor and Windows Mono support installers without running them. Without `MRB_UNITY_RUNTIME`, U0's stages read an installed editor's `Data` in place, as before.
+- **Files the player folder needs** (`tools/upgrade/u2.py`):
+  - `Managed/`: the retargeted assemblies plus the closure of what they reference (`MrbUpgrade closure`), 51 assemblies;
+  - `RuntimeInitializeOnLoads.json`, from the assemblies' `[RuntimeInitializeOnLoadMethod]`s (`MrbUpgrade rtinit`; byte-identical to U0's);
+  - `app.info`;
+  - `ScriptingAssemblies.json`, for completeness (Radical doesn't read it);
+  - the copied `.resS` and `.resource` files.
 
-  `ScriptingAssemblies.json` and `boot.config` are written for completeness, since they are small and Unity's player needs them, but Radical reads neither.
+  U2's player has no `Unity.TextMeshPro` or `Unity.InternalAPIEngineBridge.004`: the 5.3 game never used them, and U0's editor only added them with the ugui package. `radical/build.py` leaves pack assemblies the player lacks out of the pack.
 - **Not needed:**
   - AssetRipper. U2 never exports a project, and it is GPL, so dropping it simplifies the pipeline's licences;
   - the GPL shader translator, on PC;
   - the 6000.3 editor.
+
+## Running it
+
+```
+python -I tools/upgrade/convert/runtime.py <Unity 6000.3.23f1 Editor/Data> work/u2/unity-runtime   # once
+MRB_UNITY_RUNTIME=work/u2/unity-runtime python -I tools/upgrade/pipeline.py u2                       # 52 s
+MRB_PLAYER=work/u2/player MRB_RADICAL_WORK=work/u2/radical python -I radical/build.py
+MRB_PLAYER=work/u2/player MRB_RADICAL_WORK=work/u2/radical python -I radical/run.py --out <run>
+```
+
+`pipeline.py u2` writes `work/u2/code` (the code stage's output), `work/u2/layouts-*.json` and `work/u2/player`. It replaces `paths.unity()` and `paths.editor_data()` with functions that fail, so nothing in it can reach an editor.
+
+Tools for working on the converter (`tools/upgrade/convert/`):
+- `inventory.py`: the numbers on this page;
+- `stage.py --report`: converts and lists, per class, the fields that took a zero default (a rule still to write);
+- `learn_defaults.py <U0 player>_Data --layouts <5.3> <6000.3>`: rebuilds `defaults.json` from U0's player and lists the fields whose value varies (the ones that need a rule);
+- `diff.py <U2>_Data <U0>_Data`: the field-level comparison below.
 
 ## How U2 is checked against U0
 
@@ -179,6 +197,67 @@ The Vita needs Cg for each pass (Radical's `program_source.cpp` looks it up by s
 5. **Behaviour differences that are not data.** 5.3 and 6000.3 differ in behaviour, for example "Don't Clear" stencils (upgrade.md). U0 covers these with data rules, and U2 reuses them. Anything new shows up in the comparison with U0 in Radical.
 6. **Unity's runtime assemblies.** These are needed as files (above). This is a decision for the user, not a technical risk.
 
+## Result (2026-12-11)
+
+All four milestones are done on PC.
+
+**No editor.** `pipeline.py u2` ran with every editor location hidden from it:
+- `LOCALAPPDATA`, `APPDATA` and `ProgramFiles` pointed at empty folders;
+- `MRB_UNITY_6000_3_23f1` and `MRB_UNITY_5_3_6p5` pointed at files that don't exist;
+- `paths.unity()` replaced by a function that fails;
+- `MRB_UNITY_RUNTIME` set to the collected runtime files.
+
+It took 52 s: the code stage 16 s, converting 105,135 objects 30 s. `radical/build.py` then built a GameAssembly from U2's player (125 MiB; U0's is 140 MiB, with 109 assemblies against U2's 51). `radical.exe` ran the whole check route on it.
+
+**The check route in Radical.** U2's player with its own GameAssembly, against U0's player with U0's, same `radical.exe`. Mean absolute difference per channel (0-255), and exceptions:
+
+| Scene | f120 | f600 | Exceptions U2 / U0 |
+|---|---|---|---|
+| Menu (f60-f1200) | 0.40 | 0.40 | 0 / 0 |
+| Level 1-1 | 0.10 | 0.15 | 0 / 0 |
+| Level 2-1 | 0.11 | 0.11 | 0 / 0 |
+| Level 4-3 | 0.03 | 0.04 | 0 / 0 |
+| Level 4-4 | 0.03 | 0.03 | 0 / 0 |
+| Level 5-2 | 0.28 | 0.28 | 0 / 0 |
+| Level 7-2 | 0.15 | 0.15 | 0 / 0 |
+| Level 8-4 | 0.06 | 0.08 | 0 / 0 |
+
+The shots match to the pixel except for small texture-level differences.
+- The menu's scanline overlay differs by up to 9/255. U2 keeps the game's own textures, where U0's editor re-encoded some of them: 81 of the 796 paired textures have another format, for example ARGB32 → RGBA32.
+- The HUD avatar and the characters differ in under 0.2% of pixels. U0's sprite meshes are the ones the editor regenerated from AssetRipper's outlines, while U2's are the game's.
+
+Frame times were within the run-to-run noise (p50 0.37-1.12 ms).
+
+**Field level** (`diff.py`, assets paired by class and name), on the menu's files and `sharedassets1`. Per class, the differences left are expected:
+- **Mixers, PreloadData, PhysicsMaterial2D:** no differences.
+- **Fonts:** none except the editor's re-encoding.
+- **Clips and controllers:** differ, because U0's editor recompiled them from AssetRipper's curves and state machines (other binding order and curve keys). U2's are the game's own.
+- **Sprites:** U0 has regenerated meshes and its own `m_RenderDataKey`/`m_PhysicsShape`.
+- **AudioClips:** U0 has offsets into its re-encoded banks.
+- **Shaders:** U0 has the translator's sources compiled by 6000.3. U2 has the game's own DXBC.
+
+What each rule did on the full game (`stage.py --report`):
+- 47 GUILayers removed;
+- 462 lights Mixed → Realtime;
+- 2 Don't Clear cameras (4-4, 7-2) cleared to black;
+- 10 uGUI and uGUI-derived script classes converted: 8,016 MonoBehaviours;
+- 2 MovieTextures turned into RenderTextures.
+
+Fields that still take a zero default, none of which Radical reads:
+- GraphicsSettings' newer built-in shader slots;
+- `LightmapSettings.m_LightingSettings`;
+- Sprite `m_PhysicsShape`/`m_RenderDataKey`;
+- MonoManager's hashes.
+
+### What's left, ranked
+
+1. **Where the runtime files come from.** `runtime.py` collects them from an editor `Data` tree. On this PC that was the installed editor's. Taking them from Unity's installers extracted with 7-Zip, never run, is the intended source and has not been tried yet.
+2. **PlayerSettings.** The TPK's 5.3.6p5 layout doesn't fit the game's Windows build past its first fields, so the converter keeps the fields before that point. Radical reads company and product from `app.info`, which U2 writes, and the screen size and colour space take their defaults.
+3. **Mesh.** The 13 built-in meshes in `unity default resources` are refitted by name only. 5.3's vertex channel formats aren't remapped. The game draws no mesh (one MeshFilter, on an unused object).
+4. **Movies.** The two splash MovieTextures become RenderTextures, and the Theora clips aren't carried over. Radical has no VideoPlayer, and the user doesn't need the intro video.
+5. **Vita.** Not tried. The shader names and passes are the game's, so the port's Cg table keys still apply.
+6. **Routes.** Only the check route was run. Other levels' particle-heavy scenes haven't been compared shot by shot.
+
 ## Plan
 
 | Milestone | PR(s) | Done when |
@@ -187,3 +266,5 @@ The Vita needs Cg for each pass (Radical's `program_source.cpp` looks it up by s
 | 2. Menu | the converter stage for `level0` and its dependencies (globalgamemanagers, `sharedassets0`, `resources.assets`, the built-in resources): every class the menu uses, shaders, uGUI, the defaults table, the field diff | the menu in Radical from U2's data matches U0's player in Radical (shots), 0 exceptions |
 | 3. Levels | the remaining classes (particles, joints, lights, controllers in full) | 1-1, then the check route, per-scene diff against U0 in Radical |
 | 4. No editor | `pipeline.py u2` (convert + code + files), the runtime-assembly source | the pipeline builds U2's player with no editor visible, and Radical runs the check route on it |
+
+Status: all four done (above, "Result").

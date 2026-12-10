@@ -62,7 +62,6 @@ def layout_change(cid):
 def scripts_of(root: Path):
     """{MonoScript path id: 'assembly:namespace.class'} from globalgamemanagers.assets, where the player keeps them."""
     sf = sfile.load(root / 'globalgamemanagers.assets')
-    n = None
     out = {}
     for pid, o in sf.objects.items():
         if o.class_id == 115:
