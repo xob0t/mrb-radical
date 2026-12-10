@@ -33,6 +33,8 @@ U0 uses the Unity 6000.3.23f1 editor to import the export and build the player. 
 
 No Unity upgrade tools (API Updater, intermediate editor hops): code is retargeted by this repo's own Cecil passes.
 
+The design, the per-class inventory and the milestones are in [converter.md](converter.md): U2 converts the shipped 5.3 serialized files object by object (no AssetRipper export), copies the texture and audio streams, and repacks the shipped D3D11 shader programs.
+
 ## Later
 
 Vita: shaders, textures, memory, packaging, console performance.
