@@ -1,0 +1,44 @@
+{
+  "_doc": "Added to retarget.json by U2 (tools/upgrade/u2.py): the game's own Unity 5.3 uGUI (UnityEngine.UI.dll) is retargeted with the game's assemblies, so U2 needs no uGUI source (docs/converter.md, 'Outside the serialized files'). Every rule must match at least once.",
+  "inputs": [
+    "UnityEngine.UI"
+  ],
+  "members": [
+    {
+      "from": "UnityEngine.CanvasRenderer::AddUIVertexStream(System.Collections.Generic.List`1<UnityEngine.UIVertex>,System.Collections.Generic.List`1<UnityEngine.Vector3>,System.Collections.Generic.List`1<UnityEngine.Color32>,System.Collections.Generic.List`1<UnityEngine.Vector2>,System.Collections.Generic.List`1<UnityEngine.Vector2>,System.Collections.Generic.List`1<UnityEngine.Vector3>,System.Collections.Generic.List`1<UnityEngine.Vector4>)",
+      "to": "MrbCompat.Ugui53::AddUIVertexStream(System.Collections.Generic.List`1<UnityEngine.UIVertex>,System.Collections.Generic.List`1<UnityEngine.Vector3>,System.Collections.Generic.List`1<UnityEngine.Color32>,System.Collections.Generic.List`1<UnityEngine.Vector2>,System.Collections.Generic.List`1<UnityEngine.Vector2>,System.Collections.Generic.List`1<UnityEngine.Vector3>,System.Collections.Generic.List`1<UnityEngine.Vector4>)",
+      "why": "the UV streams are List<Vector4> since 2017.1; compat/Ugui53.cs converts"
+    },
+    {
+      "from": "UnityEngine.CanvasRenderer::CreateUIVertexStream(System.Collections.Generic.List`1<UnityEngine.UIVertex>,System.Collections.Generic.List`1<UnityEngine.Vector3>,System.Collections.Generic.List`1<UnityEngine.Color32>,System.Collections.Generic.List`1<UnityEngine.Vector2>,System.Collections.Generic.List`1<UnityEngine.Vector2>,System.Collections.Generic.List`1<UnityEngine.Vector3>,System.Collections.Generic.List`1<UnityEngine.Vector4>,System.Collections.Generic.List`1<System.Int32>)",
+      "to": "MrbCompat.Ugui53::CreateUIVertexStream(System.Collections.Generic.List`1<UnityEngine.UIVertex>,System.Collections.Generic.List`1<UnityEngine.Vector3>,System.Collections.Generic.List`1<UnityEngine.Color32>,System.Collections.Generic.List`1<UnityEngine.Vector2>,System.Collections.Generic.List`1<UnityEngine.Vector2>,System.Collections.Generic.List`1<UnityEngine.Vector3>,System.Collections.Generic.List`1<UnityEngine.Vector4>,System.Collections.Generic.List`1<System.Int32>)",
+      "why": "as above"
+    },
+    {
+      "from": "UnityEngine.CanvasRenderer::SplitUIVertexStreams(System.Collections.Generic.List`1<UnityEngine.UIVertex>,System.Collections.Generic.List`1<UnityEngine.Vector3>,System.Collections.Generic.List`1<UnityEngine.Color32>,System.Collections.Generic.List`1<UnityEngine.Vector2>,System.Collections.Generic.List`1<UnityEngine.Vector2>,System.Collections.Generic.List`1<UnityEngine.Vector3>,System.Collections.Generic.List`1<UnityEngine.Vector4>,System.Collections.Generic.List`1<System.Int32>)",
+      "to": "MrbCompat.Ugui53::SplitUIVertexStreams(System.Collections.Generic.List`1<UnityEngine.UIVertex>,System.Collections.Generic.List`1<UnityEngine.Vector3>,System.Collections.Generic.List`1<UnityEngine.Color32>,System.Collections.Generic.List`1<UnityEngine.Vector2>,System.Collections.Generic.List`1<UnityEngine.Vector2>,System.Collections.Generic.List`1<UnityEngine.Vector3>,System.Collections.Generic.List`1<UnityEngine.Vector4>,System.Collections.Generic.List`1<System.Int32>)",
+      "why": "as above"
+    },
+    {
+      "from": "UnityEngine.TextGenerator::get_verts()",
+      "to": "MrbCompat.Ugui53::Verts(UnityEngine.TextGenerator)",
+      "why": "until 2019.1 the generator's vertices ended with an end-of-text quad, which 5.3's Text leaves out (verts.Count - 4); compat/Ugui53.cs adds it back"
+    }
+  ],
+  "fields": [
+    {
+      "field": "UnityEngine.UIVertex::uv0",
+      "to": "UnityEngine.Vector4",
+      "read": "MrbCompat.Ugui53::UvRead(UnityEngine.Vector4)",
+      "write": "MrbCompat.Ugui53::UvWrite(UnityEngine.Vector2)",
+      "why": "UIVertex.uv0 is a Vector4 since 2017.1 (5.3: Vector2)"
+    },
+    {
+      "field": "UnityEngine.UIVertex::uv1",
+      "to": "UnityEngine.Vector4",
+      "read": "MrbCompat.Ugui53::UvRead(UnityEngine.Vector4)",
+      "write": "MrbCompat.Ugui53::UvWrite(UnityEngine.Vector2)",
+      "why": "as above"
+    }
+  ]
+}

@@ -473,20 +473,9 @@ def script_key(ctx, raw):
     return f'{s[0].removesuffix(".dll")}:{s[1]}.{s[2]}' if s else None
 
 
-def selectable(v):
-    """uGUI 2019.1 added a Selected state; the editor upgrades a 5.3 Selectable with it equal to Highlighted."""
-    colors = v.get('m_Colors')
-    if isinstance(colors, dict) and 'm_HighlightedColor' in colors:
-        colors.setdefault('m_SelectedColor', dict(colors['m_HighlightedColor']))
-    triggers = v.get('m_AnimationTriggers')
-    if isinstance(triggers, dict) and 'm_HighlightedTrigger' in triggers:
-        triggers.setdefault('m_SelectedTrigger', triggers['m_HighlightedTrigger'])
-    sprites = v.get('m_SpriteState')
-    if isinstance(sprites, dict) and 'm_HighlightedSprite' in sprites:
-        sprites.setdefault('m_SelectedSprite', dict(sprites['m_HighlightedSprite']))
-
-
-SCRIPT_RULES = [selectable]
+# Rules for script data a name match can't convert. None are needed: U2 runs the game's own uGUI, so only the
+# UnityEvent layout (from the engine module) changes, and its new field takes its default.
+SCRIPT_RULES = []
 
 
 def monobehaviour(ctx, o, raw):

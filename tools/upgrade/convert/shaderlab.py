@@ -1,4 +1,4 @@
-"""Shaders: a 5.3 Shader (compiled ShaderLab text + its GPU program blob) → 6000.3's SerializedShader.
+"""Shaders: a 5.3 Shader (compiled ShaderLab text + its GPU program blob) -> 6000.3's SerializedShader.
 
 5.3 keeps each shader as text: properties, subshaders, passes with their render state, and `Program "vp"` blocks
 whose `SubProgram "d3d11 "` entries point at programs in m_SubProgramBlob by index. Each program carries its
@@ -25,7 +25,7 @@ PIXEL_TYPES = {17, 18}
 BLOB_VERSION = 202012090  # 6000.3's program and parameter entry version
 CODE_HEADER = 38  # bytes before the DXBC in a 6000.3 D3D11 program; 5 in 5.3
 
-# 5.3 engine uniforms → their 6000.3 names (U0's shaders rule renames the same in source).
+# 5.3 engine uniforms -> their 6000.3 names (U0's shaders rule renames the same in source).
 RENAMES = {
     '_Object2World': 'unity_ObjectToWorld',
     '_World2Object': 'unity_WorldToObject',
@@ -40,7 +40,7 @@ ARRAYS = ('unity_LightColor', 'unity_LightPosition', 'unity_LightAtten', 'unity_
 # The Gamma colour space's value of unity_ColorSpaceLuminance (UnityCG.cginc).
 COLOR_SPACE_LUMINANCE = (0.22, 0.707, 0.071, 0.0)
 
-# 5.3 → 6000.3 vertex channel enums (bind channels after the code; Radical reads the DXBC's own signature).
+# 5.3 -> 6000.3 vertex channel enums (bind channels after the code; Radical reads the DXBC's own signature).
 SOURCE_CHANNELS = {0: 0, 1: 1, 2: 3, 3: 4, 4: 5, 5: 6, 6: 7, 7: 2}
 TARGET_CHANNELS = {0: 0, 1: 3, 2: 1}
 

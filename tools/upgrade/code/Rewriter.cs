@@ -30,24 +30,39 @@ namespace MrbUpgrade
         public HashSet<string> StubModules = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         public HashSet<string> StubTypes = new HashSet<string>();
         public HashSet<string> AllowedModules = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        // Fields whose type changed: "<declaring type>::<name>" -> (new type, read converter, write converter).
+        public List<(string Field, string To, string Read, string Write)> Fields = new List<(string, string, string, string)>();
 
-        public static Table Load(string file)
+        // Every section is optional; several files add up (U2 adds retarget-u2.json to retarget.json).
+        public static Table Load(IEnumerable<string> files)
         {
             var t = new Table();
-            using var doc = JsonDocument.Parse(File.ReadAllText(file));
-            var r = doc.RootElement;
-            foreach (var x in r.GetProperty("inputs").EnumerateArray()) t.Inputs.Add(x.GetString());
-            foreach (var x in r.GetProperty("assemblies").EnumerateObject()) t.Assemblies[x.Name] = x.Value.GetString();
-            foreach (var x in r.GetProperty("strings").EnumerateArray())
-                t.Strings.Add((x.GetProperty("in").GetString(), x.GetProperty("from").GetString(), x.GetProperty("to").GetString()));
-            foreach (var x in r.GetProperty("members").EnumerateArray())
-                t.Members.Add((x.GetProperty("from").GetString(), x.GetProperty("to").GetString()));
-            foreach (var x in r.GetProperty("types").EnumerateArray())
-                t.Types.Add((x.GetProperty("from").GetString(), x.GetProperty("to").GetString()));
-            var stub = r.GetProperty("stub_pinvoke");
-            foreach (var x in stub.GetProperty("modules").EnumerateArray()) t.StubModules.Add(x.GetString());
-            foreach (var x in stub.GetProperty("types").EnumerateArray()) t.StubTypes.Add(x.GetString());
-            foreach (var x in r.GetProperty("allowed_pinvoke").GetProperty("modules").EnumerateArray()) t.AllowedModules.Add(x.GetString());
+            foreach (var file in files)
+            {
+                using var doc = JsonDocument.Parse(File.ReadAllText(file));
+                var r = doc.RootElement;
+                JsonElement e;
+                if (r.TryGetProperty("inputs", out e)) foreach (var x in e.EnumerateArray()) t.Inputs.Add(x.GetString());
+                if (r.TryGetProperty("assemblies", out e)) foreach (var x in e.EnumerateObject()) t.Assemblies[x.Name] = x.Value.GetString();
+                if (r.TryGetProperty("strings", out e))
+                    foreach (var x in e.EnumerateArray())
+                        t.Strings.Add((x.GetProperty("in").GetString(), x.GetProperty("from").GetString(), x.GetProperty("to").GetString()));
+                if (r.TryGetProperty("members", out e))
+                    foreach (var x in e.EnumerateArray()) t.Members.Add((x.GetProperty("from").GetString(), x.GetProperty("to").GetString()));
+                if (r.TryGetProperty("types", out e))
+                    foreach (var x in e.EnumerateArray()) t.Types.Add((x.GetProperty("from").GetString(), x.GetProperty("to").GetString()));
+                if (r.TryGetProperty("fields", out e))
+                    foreach (var x in e.EnumerateArray())
+                        t.Fields.Add((x.GetProperty("field").GetString(), x.GetProperty("to").GetString(),
+                                      x.GetProperty("read").GetString(), x.GetProperty("write").GetString()));
+                if (r.TryGetProperty("stub_pinvoke", out e))
+                {
+                    foreach (var x in e.GetProperty("modules").EnumerateArray()) t.StubModules.Add(x.GetString());
+                    foreach (var x in e.GetProperty("types").EnumerateArray()) t.StubTypes.Add(x.GetString());
+                }
+                if (r.TryGetProperty("allowed_pinvoke", out e))
+                    foreach (var x in e.GetProperty("modules").EnumerateArray()) t.AllowedModules.Add(x.GetString());
+            }
             return t;
         }
     }
@@ -59,7 +74,7 @@ namespace MrbUpgrade
 
         public static int Run(Options o)
         {
-            var table = Table.Load(o.One("table"));
+            var table = Table.Load(o.Many("table"));
             var gameDir = o.One("game");
             var outDir = o.One("out");
             var compatFile = o.One("compat");
@@ -102,6 +117,7 @@ namespace MrbUpgrade
                         foreach (var ins in m.Body.Instructions)
                             if (ins.OpCode == OpCodes.Ldstr && (string)ins.Operand == from) { ins.Operand = to; Hit($"string {from}"); }
                 RedirectMembers(module, table, index);
+                RetypeFields(module, table, index);
                 RetargetTypes(module, table, index);
                 // 3. P/Invoke stubs.
                 StubPInvokes(module, table);
@@ -114,6 +130,7 @@ namespace MrbUpgrade
             foreach (var (_, from, _) in table.Strings) if (!Hits.ContainsKey($"string {from}")) missing.Add("string " + from);
             foreach (var (from, _) in table.Members) if (!Hits.ContainsKey("member " + from)) missing.Add("member " + from);
             foreach (var (from, _) in table.Types) if (!Hits.ContainsKey("type " + from)) missing.Add("type " + from);
+            foreach (var f in table.Fields) if (!Hits.ContainsKey("field " + f.Field)) missing.Add("field " + f.Field);
             foreach (var mod in table.StubModules) if (!Hits.ContainsKey("stub " + mod)) missing.Add("stub " + mod);
             foreach (var h in Hits.OrderBy(h => h.Key, StringComparer.Ordinal)) Console.WriteLine($"rule {h.Key}: {h.Value}");
             if (missing.Count > 0) throw new UpgradeException("rules that matched nothing (NO MATCH): " + string.Join(", ", missing));
@@ -177,6 +194,63 @@ namespace MrbUpgrade
                     ins.Operand = imported;
                     Hit("member " + key);
                 }
+            }
+        }
+
+        // ---------------------------------------------------------------- fields
+
+        // A field whose type changed in the target (UIVertex.uv0: Vector2 -> Vector4). Each ldfld reads the new type and
+        // converts back through `read`; each stfld converts through `write` first. An address of the field (ldflda,
+        // ldsflda) can't be converted, so it stops the pass.
+        static void RetypeFields(ModuleDefinition module, Table table, TypeIndex index)
+        {
+            if (table.Fields.Count == 0) return;
+            var rules = table.Fields.ToDictionary(f => f.Field);
+            foreach (var method in Scan.AllTypes(module).SelectMany(t => t.Methods).Where(m => m.HasBody))
+            {
+                var il = method.Body.GetILProcessor();
+                bool changed = false;
+                foreach (var ins in method.Body.Instructions.ToList())
+                {
+                    if (!(ins.Operand is FieldReference fr) || fr is FieldDefinition) continue;
+                    var key = $"{fr.DeclaringType.FullName}::{fr.Name}";
+                    if (!rules.TryGetValue(key, out var rule)) continue;
+                    if (ins.OpCode != OpCodes.Ldfld && ins.OpCode != OpCodes.Stfld)
+                        throw new UpgradeException($"{method.FullName}: {ins.OpCode} of {key} can't be retyped");
+                    var retyped = new FieldReference(fr.Name, module.ImportReference(index.Type(rule.To)), fr.DeclaringType);
+                    if (ins.OpCode == OpCodes.Ldfld)
+                    {
+                        ins.Operand = retyped;
+                        il.InsertAfter(ins, il.Create(OpCodes.Call, module.ImportReference(index.Method(rule.Read))));
+                    }
+                    else
+                    {
+                        // The stfld becomes the conversion and a new stfld follows, so a branch to it still converts.
+                        ins.OpCode = OpCodes.Call;
+                        ins.Operand = module.ImportReference(index.Method(rule.Write));
+                        il.InsertAfter(ins, il.Create(OpCodes.Stfld, retyped));
+                    }
+                    changed = true;
+                    Hit("field " + key);
+                }
+                if (changed) WidenBranches(method.Body);
+            }
+        }
+
+        // Inserted instructions can put a short branch's target out of its range: every short branch becomes long.
+        static void WidenBranches(MethodBody body)
+        {
+            foreach (var ins in body.Instructions)
+            {
+                if (ins.OpCode.OperandType != OperandType.ShortInlineBrTarget) continue;
+                ins.OpCode = ins.OpCode.Code switch
+                {
+                    Code.Br_S => OpCodes.Br, Code.Brfalse_S => OpCodes.Brfalse, Code.Brtrue_S => OpCodes.Brtrue,
+                    Code.Beq_S => OpCodes.Beq, Code.Bge_S => OpCodes.Bge, Code.Bgt_S => OpCodes.Bgt, Code.Ble_S => OpCodes.Ble,
+                    Code.Blt_S => OpCodes.Blt, Code.Bne_Un_S => OpCodes.Bne_Un, Code.Bge_Un_S => OpCodes.Bge_Un,
+                    Code.Bgt_Un_S => OpCodes.Bgt_Un, Code.Ble_Un_S => OpCodes.Ble_Un, Code.Blt_Un_S => OpCodes.Blt_Un,
+                    Code.Leave_S => OpCodes.Leave, _ => throw new UpgradeException($"short branch {ins.OpCode}"),
+                };
             }
         }
 
@@ -285,7 +359,28 @@ namespace MrbUpgrade
                 var canonical = module.AssemblyReferences.First(r => r.Name == a.Name);
                 if (canonical != a) tr.Scope = canonical;
             }
-            var used = new HashSet<AssemblyNameReference>(module.GetTypeReferences().Select(t => { while (t.DeclaringType != null) t = t.DeclaringType; return t.Scope as AssemblyNameReference; }).Where(n => n != null));
+            // Used: the scopes of the module's type references, and of the types that instructions name. A reference a rule
+            // imported (MrbCompat.Ugui53::UvWrite) isn't among the type references read from the file, so without the
+            // second part its assembly reference would go and the call would point nowhere.
+            static AssemblyNameReference Root(TypeReference t)
+            {
+                while (t is TypeSpecification ts) t = ts.ElementType;
+                while (t?.DeclaringType != null) t = t.DeclaringType;
+                return t?.Scope as AssemblyNameReference;
+            }
+            var used = new HashSet<AssemblyNameReference>(module.GetTypeReferences().Select(Root).Where(n => n != null));
+            foreach (var m in Scan.AllTypes(module).SelectMany(t => t.Methods).Where(m => m.HasBody))
+                foreach (var ins in m.Body.Instructions)
+                {
+                    var owner = ins.Operand switch
+                    {
+                        MemberReference mr when !(mr is TypeReference) => mr.DeclaringType,
+                        TypeReference tr => tr,
+                        _ => null,
+                    };
+                    var root = owner != null ? Root(owner) : null;
+                    if (root != null) used.Add(root);
+                }
             foreach (var r in module.AssemblyReferences.ToList())
                 if (!used.Contains(r)) module.AssemblyReferences.Remove(r);
         }

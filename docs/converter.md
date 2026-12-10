@@ -95,12 +95,11 @@ The table is committed. The pipeline never reads U0: U0 is only used to make the
 
 Game scripts are copied. A converter that copied blindly would still go wrong where Unity's serialization rules or a base class changed, so the converter computes each script class's layout under 5.3's rules (from the shipped assemblies) and under Unity 6's (from the retargeted ones). It copies when the two match and converts field by field when they don't.
 
-What changes in uGUI's data:
+U2 runs the game's own 5.3 uGUI ("Outside the serialized files"), so the uGUI components keep their layout. What does change is the layout of `UnityEvent`, which lives in the engine module, in every class that has one:
+- `UnityEventBase` drops 5.3's `m_TypeName` and `m_PersistentCalls.m_Calls[].delegates`;
+- each persistent call gains `m_TargetAssemblyTypeName`, the target object's class as `Namespace.Class, Assembly`, which takes U0's default (empty).
 
-- `UnityEventBase` drops 5.3's `m_TypeName` and `m_PersistentCalls.m_Calls[].delegates`. Each persistent call gains `m_TargetAssemblyTypeName`, the target object's class as `Namespace.Class, Assembly`. Radical's `persistent_calls.py` keys on it.
-- Components gain fields with defaults: `m_RaycastPadding`, `m_Maskable`, `m_PixelsPerUnitMultiplier`, the layout groups' `m_ChildControl*`/`m_ChildScale*` (upgrade.md, "What the editor changes on import").
-
-Their defaults come from U0's MonoBehaviours, the same way as for engine classes.
+That converts 4,290 components: Image (2,770) and Text (1,282) through `MaskableGraphic.m_OnCullStateChanged`, Button (119), EventTrigger (118) and RawImage (1). The other uGUI classes and all game classes keep their bytes.
 
 The layouts come from a new `MrbUpgrade layouts` command, which uses Cecil and is our own code. It applies Unity's field rules: public or `[SerializeField]`, not static, const, readonly or `[NonSerialized]`; serializable types; arrays and lists; and 4-byte alignment. It follows Radical's `managed_fields.cpp`, which is the reader that U2's output has to satisfy.
 
@@ -143,35 +142,62 @@ The Vita needs Cg for each pass (Radical's `program_source.cpp` looks it up by s
 
 ## Outside the serialized files
 
-- **Code.** The code stage (`tools/upgrade/code`) runs without Unity's tools. It compiles against three sets of Unity's player-side files, which `paths.unity_runtime()` provides:
-  - `com.unity.ugui` 2.0.0's runtime source, compiled into `UnityEngine.UI.dll`;
-  - the Windows x64 Mono player's `UnityEngine.*Module.dll`;
-  - its `unityjit-win32` class libraries.
+Besides the game, U2 needs two sets of files, which `tools/upgrade/convert/runtime.py <folder>` puts into the folder that `MRB_UNITY_RUNTIME` points at. The engine modules are downloaded (one Unity package), checked and unpacked. The class libraries are copied from the .NET SDK the pipeline already uses. Nothing it fetches runs: no Unity editor, Hub or installer. A second run downloads nothing.
 
-  These are files, not the editor. `MRB_UNITY_RUNTIME` names a folder holding them (`Managed/`, `unityjit-win32/`, `com.unity.ugui/`, about 58 MiB). `tools/upgrade/convert/runtime.py <Editor/Data> <folder>` collects it from an editor's `Data` tree: an installed one, or the same tree extracted with 7-Zip from Unity's editor and Windows Mono support installers without running them. Without `MRB_UNITY_RUNTIME`, U0's stages read an installed editor's `Data` in place, as before.
-- **Files the player folder needs** (`tools/upgrade/u2.py`):
-  - `Managed/`: the retargeted assemblies plus the closure of what they reference (`MrbUpgrade closure`), 51 assemblies;
-  - `RuntimeInitializeOnLoads.json`, from the assemblies' `[RuntimeInitializeOnLoadMethod]`s (`MrbUpgrade rtinit`; byte-identical to U0's);
-  - `app.info`;
-  - `ScriptingAssemblies.json`, for completeness (Radical doesn't read it);
-  - the copied `.resS` and `.resource` files.
+### What Radical's build needs, and why
 
-  U2's player has no `Unity.TextMeshPro` or `Unity.InternalAPIEngineBridge.004`: the 5.3 game never used them, and U0's editor only added them with the ugui package. `radical/build.py` leaves pack assemblies the player lacks out of the pack.
-- **Not needed:**
-  - AssetRipper. U2 never exports a project, and it is GPL, so dropping it simplifies the pipeline's licences;
-  - the GPL shader translator, on PC;
-  - the 6000.3 editor.
+| Files | Needed for | Where they come from |
+|---|---|---|
+| Unity 6000.3's engine modules (`UnityEngine.*Module.dll`, 15 of 82 reach the player) | **IL that dn2cpp transpiles.** The engine's managed half (`MonoBehaviour`, `Vector3`, events, uGUI's base classes) runs as code, and Radical implements their internal calls by the 6000.3 names. Also the reference surface the code stage compiles and checks against. | Unity's download, unavoidably (below). |
+| uGUI (`UnityEngine.UI.dll`) | IL that dn2cpp transpiles, and the type layouts of the 8,016 uGUI components in the data | **The game's own 5.3 copy**, retargeted by the code pass like the game's assemblies (`code/retarget-u2.json`, `compat/Ugui53.cs`). |
+| Class libraries (`mscorlib`, `System`, `System.Core`, `netstandard`) | Compiling and checking only: the code stage, and Radical's build compiling the port's compat assembly against `Managed/`. dn2cpp runs .NET's own CoreLib and lists these as framework, not input. | **.NET Standard 2.1's reference assemblies**, from the .NET SDK already in the kit (`packs/NETStandard.Library.Ref/2.1.0`). No download, no Unity file. |
+| Data files (`unity default resources`, `unity_builtin_extra`) | Built-in shaders and resources | The game's own copies, converted like the rest. |
+
+Unity's 5.3 `UnityEngine.dll` that the game ships can't stand in for the engine modules. Its IL calls 5.3's internal calls, and Radical implements 6000.3's. Writing a managed `UnityEngine` of our own would be a detour far larger than this whole topic.
+
+**uGUI from the game.** The 5.3 `UnityEngine.UI.dll` is retargeted to 6000.3 by the same code pass. Against Unity 6000.3's modules it has five unresolved references, all from 2017.1's change of UV channels from `Vector2` to `Vector4`:
+- `UIVertex.uv0` and `uv1` get a new rule kind (`fields`): each `ldfld` reads the `Vector4` and narrows it, and each `stfld` widens first (11 sites, all plain loads and stores; a branch to a rewritten `stfld` still reaches the conversion);
+- `CanvasRenderer`'s three vertex-stream helpers go to `MrbCompat.Ugui53`, which converts the UV lists.
+
+One behaviour change doesn't show as a reference. Until 2019.1, `TextGenerator.verts` ended with one more quad, at the end of the text. 5.3's `Text.OnPopulateMesh` draws `verts.Count - 4` vertices, so on Unity 6's engine, and Radical's, every text lost its last character ("SERGE", "PRESS STAR", the timer's digits). `TextGenerator.verts` therefore goes to `MrbCompat.Ugui53.Verts`, which appends that quad.
+
+The rewriter also needed a fix. Its last step drops assembly references nothing uses, but it only counted the type references already in the file, not the ones a rule imports. uGUI's only references to `MrbCompat` are the ones the rules add, so its reference to `MrbCompat` was dropped and dn2cpp couldn't resolve the calls. The step now counts every type an instruction names.
+
+The uGUI components' data then keeps the game's layout. The only part converted is `UnityEvent`'s, whose layout comes from the engine module (`m_TargetAssemblyTypeName` added, 5.3's `m_TypeName` and `delegates` dropped). com.unity.ugui 2.0's source isn't used, and the uGUI upgrade rule the first U2 had (the Selected colour state) is gone with it.
+
+### Sources, versions and hashes
+
+| Source | What is taken | Pinned by | Licence |
+|---|---|---|---|
+| Unity 6000.3.23f1 (changeset `09d2ecc7fb28`), "Windows Build Support (Mono)" for the macOS editor: `https://download.unity3d.com/download_unity/09d2ecc7fb28/MacEditorTargetInstaller/UnitySetup-Windows-Mono-Support-for-Editor-6000.3.23f1.pkg`, 384,206,888 bytes | `Variations/win64_player_nondevelopment_mono/Data/Managed/*.dll` (82 files, byte-identical to an installed editor's) | MD5 `d9d60b3146c13336994c14972665253a` (as Unity's `unity-6000.3.23f1-linux.ini` lists it), SHA-256 `3c67b79153fbc86b424ce88c0ca9ba378fcc1f007f77ede7c918e5afcd513a92` | Unity's software terms. Read locally as an input and never committed or redistributed by this repo, the same as the game's own files. |
+| The .NET SDK in the kit (`dotnet-8.0.425`), `packs/NETStandard.Library.Ref/2.1.0/ref/netstandard2.1` | `*.dll` (121 reference assemblies: `netstandard` and its `mscorlib`, `System`... facades) | the SDK (hashes in `<folder>/manifest.json`) | MIT (.NET). |
+| The game (installed, read-only) | its `Managed/UnityEngine.UI.dll` and the other assemblies, all its data | the install | The game's own files, run locally. Nothing is committed. |
+
+**Why the macOS package.** Windows has no separate Mono build-support installer for this version: the Windows editor installer (3.9 GB) carries the Windows Mono player. Unity's Linux and macOS editors install it as `UnitySetup-Windows-Mono-Support-for-Editor-6000.3.23f1.pkg`. That is a xar archive whose `Payload` is a gzip'd cpio, and `runtime.py` reads both formats itself, in Python's standard library, so 7-Zip isn't needed either. Unity's NSIS installers (`.exe`) didn't open with 7-Zip 26.06 ("Cannot open the file as [Nsis] archive").
+
+Not used any more: the editor's Mono class libraries (`unityjit-win32`), com.unity.ugui's source (Unity Companion License, which covers use in connection with Unity), the editor itself, AssetRipper and the GPL shader translator. U0 keeps reading an installed editor's `Data` when `MRB_UNITY_RUNTIME` isn't set.
+
+### Files the player folder gets (`tools/upgrade/u2.py`)
+
+- **`Managed/`**: 26 assemblies.
+  - the six retargeted game and port assemblies, plus uGUI;
+  - the 15 engine modules they reach (`MrbUpgrade closure`);
+  - the four .NET Standard 2.1 reference assemblies they name or Radical's pack compiles against (`mscorlib`, `System`, `System.Core`, `netstandard`). These are listed as leaves; the closure doesn't follow them.
+- **`RuntimeInitializeOnLoads.json`**: `MrbUpgrade rtinit`, byte-identical to U0's.
+- **`app.info`**.
+- **`ScriptingAssemblies.json`**: for completeness; Radical doesn't read it.
+- **The game's `.resS` and `.resource` files**, copied.
 
 ## Running it
 
 ```
-python -I tools/upgrade/convert/runtime.py <Unity 6000.3.23f1 Editor/Data> work/u2/unity-runtime   # once
-MRB_UNITY_RUNTIME=work/u2/unity-runtime python -I tools/upgrade/pipeline.py u2                       # 52 s
+python -I tools/upgrade/convert/runtime.py work/u2/runtime                      # once: a 384 MB download
+MRB_UNITY_RUNTIME=work/u2/runtime python -I tools/upgrade/pipeline.py u2         # 42 s
 MRB_PLAYER=work/u2/player MRB_RADICAL_WORK=work/u2/radical python -I radical/build.py
-MRB_PLAYER=work/u2/player MRB_RADICAL_WORK=work/u2/radical python -I radical/run.py --out <run>
+MRB_PLAYER=work/u2/player MRB_RADICAL_WORK=work/u2/radical python -I radical/run.py --out <run> --compare <U0 run>/shots
 ```
 
-`pipeline.py u2` writes `work/u2/code` (the code stage's output), `work/u2/layouts-*.json` and `work/u2/player`. It replaces `paths.unity()` and `paths.editor_data()` with functions that fail, so nothing in it can reach an editor.
+`pipeline.py u2` refuses to start without `MRB_UNITY_RUNTIME`. It writes `work/u2/code`, `work/u2/layouts-*.json` and `work/u2/player`, and it replaces `paths.unity()` and `paths.editor_data()` with functions that fail.
 
 Tools for working on the converter (`tools/upgrade/convert/`):
 - `inventory.py`: the numbers on this page;
@@ -195,7 +221,7 @@ Tools for working on the converter (`tools/upgrade/convert/`):
 3. **ParticleSystem.** 217 systems, and the modules were restructured between 5.3 and 2017 (bursts, curves, gradients). A wrong mapping makes particles look different without any error, so these need the field diff and shots of blood and dust.
 4. **uGUI data.** The UnityEvent and layout-group upgrades have to match what the editor does, or menus and layouts break. The persistent-call target names are what Radical's trimming keys on.
 5. **Behaviour differences that are not data.** 5.3 and 6000.3 differ in behaviour, for example "Don't Clear" stencils (upgrade.md). U0 covers these with data rules, and U2 reuses them. Anything new shows up in the comparison with U0 in Radical.
-6. **Unity's runtime assemblies.** These are needed as files (above). This is a decision for the user, not a technical risk.
+6. **Unity's engine modules.** They are needed as files: one Unity download, read locally and never committed (above).
 
 ## Result (2026-12-11)
 
@@ -228,6 +254,28 @@ The shots match to the pixel except for small texture-level differences.
 
 Frame times were within the run-to-run noise (p50 0.37-1.12 ms).
 
+### Without any Unity download beyond the engine modules (2026-12-11)
+
+The clean environment was the same as above: `LOCALAPPDATA`, `APPDATA` and `ProgramFiles` pointed at empty folders, the `MRB_UNITY_*` variables pointed at files that don't exist, and `paths.unity()` failed. `MRB_UNITY_RUNTIME` was the folder `runtime.py` wrote: the engine modules from Unity's package, and .NET Standard from the SDK. In it:
+- `pipeline.py u2` took 46 s and built a player with 26 assemblies;
+- `radical/build.py` built a 110.5 MiB GameAssembly (125.4 MiB with com.unity.ugui and Mono's libraries);
+- `radical/run.py --compare` ran the check route.
+
+0 exceptions in every scene. Against U0's player in Radical:
+
+| Scene | f120 | f600 | Exceptions |
+|---|---|---|---|
+| Menu (f60-f1200) | 0.40 | 0.40 | 0 |
+| Level 1-1 | 0.10 | 0.15 | 0 |
+| Level 2-1 | 0.15 | 0.15 | 0 |
+| Level 4-3 | 0.07 | 0.08 | 0 |
+| Level 4-4 | 0.07 | 0.07 | 0 |
+| Level 5-2 | 0.32 | 0.32 | 0 |
+| Level 7-2 | 0.19 | 0.19 | 0 |
+| Level 8-4 | 0.11 | 0.12 | 0 |
+
+The 0.04 added per level is one HUD text: the player's name sits a pixel to the right with 5.3's uGUI, 325 pixels per shot. That is 5.3's layout, and it is closer to the real game. Measured against the real 5.3 game's shot of 2-1 at f120 (`check --real`), the name's box differs by 7.3/255 with U2. With com.unity.ugui 2.0 it differs by 17.8 (U0's player in Radical) and by 17.6 (U0's Unity 6 player). On the whole frame: U2 0.48, U0 in Radical 0.63.
+
 **Field level** (`diff.py`, assets paired by class and name), on the menu's files and `sharedassets1`. Per class, the differences left are expected:
 - **Mixers, PreloadData, PhysicsMaterial2D:** no differences.
 - **Fonts:** none except the editor's re-encoding.
@@ -251,7 +299,7 @@ Fields that still take a zero default, none of which Radical reads:
 
 ### What's left, ranked
 
-1. **Where the runtime files come from.** `runtime.py` collects them from an editor `Data` tree. On this PC that was the installed editor's. Taking them from Unity's installers extracted with 7-Zip, never run, is the intended source and has not been tried yet.
+1. **The engine modules are still Unity's.** That is one pinned 384 MB download ("Outside the serialized files"). Doing without them would take a managed `UnityEngine` of our own against Radical's internal calls.
 2. **PlayerSettings.** The TPK's 5.3.6p5 layout doesn't fit the game's Windows build past its first fields, so the converter keeps the fields before that point. Radical reads company and product from `app.info`, which U2 writes, and the screen size and colour space take their defaults.
 3. **Mesh.** The 13 built-in meshes in `unity default resources` are refitted by name only. 5.3's vertex channel formats aren't remapped. The game draws no mesh (one MeshFilter, on an unused object).
 4. **Movies.** The two splash MovieTextures become RenderTextures, and the Theora clips aren't carried over. Radical has no VideoPlayer, and the user doesn't need the intro video.
