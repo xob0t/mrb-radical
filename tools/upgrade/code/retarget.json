@@ -1,0 +1,43 @@
+{
+  "_doc": "Rules of the code pass (docs/upgrade.md, Code). Member and type names are as the 5.3 assemblies write them. Every rule must match at least once, or the pass fails.",
+  "inputs": ["Assembly-CSharp", "Assembly-CSharp-firstpass", "Rewired_Core", "Rewired_Windows_Lib"],
+  "assemblies": {
+    "Assembly-CSharp": "MRB.Game",
+    "Assembly-CSharp-firstpass": "MRB.Firstpass"
+  },
+  "strings": [
+    {"in": "Rewired_Core", "from": "Assembly-CSharp", "to": "MRB.Game",
+     "why": "Rewired looks up the game's types in the assembly of that name"},
+    {"in": "Rewired_Core", "from": "Assembly-CSharp-firstpass", "to": "MRB.Firstpass",
+     "why": "the same for the firstpass assembly"}
+  ],
+  "members": [
+    {"from": "UnityEngine.Camera::get_hdr()", "to": "UnityEngine.Camera::get_allowHDR()",
+     "why": "renamed in 5.6 (Camera.hdr -> allowHDR), removed in 2018"},
+    {"from": "UnityEngine.Graphics::DrawProceduralIndirect(UnityEngine.MeshTopology,UnityEngine.ComputeBuffer,System.Int32)",
+     "to": "UnityEngine.Graphics::DrawProceduralIndirectNow(UnityEngine.MeshTopology,UnityEngine.ComputeBuffer,System.Int32)",
+     "why": "the immediate-mode draw was renamed ...Now in 2019.1; the old name now queues a draw for a camera"},
+    {"from": "UnityEngine.MovieTexture::Play()", "to": "MrbCompat.Movies::Play(UnityEngine.Texture)",
+     "why": "MovieTexture removed in 2020.1; compat/Movies.cs plays the clip with a VideoPlayer"},
+    {"from": "UnityEngine.MovieTexture::get_duration()", "to": "MrbCompat.Movies::Duration(UnityEngine.Texture)",
+     "why": "as above"},
+    {"from": "UnityEngine.MovieTexture::get_audioClip()", "to": "MrbCompat.Movies::AudioClip(UnityEngine.Texture)",
+     "why": "as above; the VideoPlayer plays the sound"}
+  ],
+  "types": [
+    {"from": "UnityEngine.MovieTexture", "to": "UnityEngine.Texture",
+     "why": "SplashScreen.movies becomes Texture[]; the scene points it at RenderTextures (rules/movies.py)"},
+    {"from": "UnityEngine.GUIText", "to": "MrbCompat.GUIText", "why": "removed in 2019.3; no scene has one"},
+    {"from": "UnityEngine.GUITexture", "to": "MrbCompat.GUITexture", "why": "removed in 2019.3; no scene has one"},
+    {"from": "UnityEngine.GUIElement", "to": "MrbCompat.GUIElement", "why": "removed in 2019.3"}
+  ],
+  "stub_pinvoke": {
+    "modules": ["CSteamworks", "sdkencryptedappticket"],
+    "types": ["Steamworks.DllCheck"],
+    "why": "Steamworks.NET's native calls return defaults: SteamAPI.Init answers false and the game runs its own Steam-free path"
+  },
+  "allowed_pinvoke": {
+    "modules": ["SDL2", "libSDL2-2.0.so.0"],
+    "why": "Rewired calls SDL2 only on Linux and macOS"
+  }
+}
