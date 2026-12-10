@@ -1,0 +1,10 @@
+Third-party code in mrb-radical
+
+This repo's own code is MIT (LICENSE). Code adapted from other MIT projects is credited in each file and listed here.
+
+LICENSE BOUNDARY: the earlier Unity 2018.2 Vita port (mother-russia-bleeds-vita) and vita-port-kit are GPL-3.0.
+Nothing of theirs is copied here; the pipeline only runs their tools as separate programs (the shader translator)
+and reads their docs.
+
+- tools/upgrade/hidden_launch.py: from rubinite-radical (https://github.com/xob0t/rubinite-radical),
+  tools/reference-capture/hidden_launch.py, MIT, Copyright (c) 2026 xob0t.

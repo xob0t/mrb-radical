@@ -4,11 +4,13 @@ MRB is Radical's test of a second, unrelated 2D game: an older Unity (5.3.6p5), 
 
 ## U0: upgrade to Unity 6000.3.23f1, running on PC
 
-1. **Export.** AssetRipper exports the shipped 5.3 game as a Unity project (the MRB Vita port's settings are the starting point).
-2. **Repair.** Rules regenerate everything the export loses: shaders as source (from the D3D9 programs), sprite pivots and rects, duplicate fileIDs, wav headers, batching and quality settings.
-3. **Code.** The game's compiled assemblies go in as plugins. Cecil passes retarget 5.3 APIs that Unity 6 removed and stub Steamworks and other native-only paths. The pipeline fails on unresolved references.
-4. **Build.** The 6000.3.23f1 editor imports the project in batch mode and builds a Windows x64 Mono player.
-5. **Check.** The Unity 6 player boots, reaches the menu and plays levels on PC, and screenshots match the real game.
+The pipeline is `tools/upgrade/pipeline.py`; [upgrade.md](upgrade.md) explains each stage and rule.
+
+1. **Export.** Done: AssetRipper exports the shipped 5.3 game as a Unity project (115 s, cached).
+2. **Repair.** Done: rules regenerate what the export loses. Shaders as source (the earlier port's translator as a separate program, then 6000.3 rules), sprite pivots (279) and rects (20) from the game's own Sprites, duplicate file IDs, wav headers, batching, removed components (GUILayer), movies as VideoClips.
+3. **Code.** Done: the game's assemblies are plugins, rewritten by a table-driven Cecil pass (no Unity API updater). Steamworks is stubbed, and the pass fails on unresolved references.
+4. **Build.** Written; blocked on an editor license on the build PC. The 6000.3.23f1 editor imports the project in batch mode and builds a Windows x64 Mono player.
+5. **Check.** The harness works: MrbDiag drives a route of scenes on a hidden desktop. The real game's reference shots are taken (8 scenes, 0 exceptions). The Unity 6 player's run and the side-by-side comparison come after the build.
 
 ## U1: Radical runs the Unity 6 build on PC
 
