@@ -22,6 +22,10 @@ UGUI_DEFINES = ['PACKAGE_UITOOLKIT', 'PACKAGE_PHYSICS', 'PACKAGE_PHYSICS2D', 'PA
 
 
 OUT = None  # another output folder (U2 builds its own: work/u2/code)
+# U2: uGUI is the game's own 5.3 UnityEngine.UI.dll, retargeted with the game's assemblies by these extra rules,
+# instead of com.unity.ugui 2.0 compiled from source.
+UGUI_FROM_GAME = False
+UGUI_TABLE = HERE / 'code' / 'retarget-u2.json'
 
 
 def out_dir() -> Path:
@@ -34,6 +38,8 @@ def managed() -> Path:
 
 
 def ugui() -> Path:
+    if UGUI_FROM_GAME:
+        return managed() / 'UnityEngine.UI.dll'
     return out_dir() / 'ugui' / 'UnityEngine.UI.dll'
 
 
@@ -78,19 +84,22 @@ def tool() -> Path:
 
 
 def search_dirs():
-    bcl = csharp.player_bcl()
-    return [ugui().parent, csharp.player_managed(), bcl, bcl / 'Facades']
+    return ([] if UGUI_FROM_GAME else [ugui().parent]) + [csharp.player_managed(), *paths.unity_runtime().bcl_dirs()]
 
 
 def run():
     t0 = time.monotonic()
     managed().mkdir(parents=True, exist_ok=True)
-    build_ugui()
+    if not UGUI_FROM_GAME:
+        build_ugui()
     compat = build_compat()
-    build_diag()
+    if not UGUI_FROM_GAME:
+        build_diag()
     exe = tool()
     args = [str(paths.dotnet()), str(exe), 'rewrite', '--game', str(paths.game_data() / 'Managed'),
             '--out', str(managed()), '--table', str(HERE / 'code' / 'retarget.json'), '--compat', str(compat)]
+    if UGUI_FROM_GAME:
+        args += ['--table', str(UGUI_TABLE)]
     for d in search_dirs():
         args += ['--search', str(d)]
     r = subprocess.run(args, capture_output=True, text=True)
@@ -101,6 +110,8 @@ def run():
             log('  ' + line)
     if r.returncode != 0:
         raise SystemExit(f'code: the rewrite failed (exit {r.returncode}); see {report}\n{r.stderr}')
+    if UGUI_FROM_GAME:
+        build_diag()  # against the rewritten uGUI
     log(f'code: done in {time.monotonic() - t0:.0f} s')
 
 

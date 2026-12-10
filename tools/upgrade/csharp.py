@@ -29,9 +29,9 @@ def player_bcl() -> Path:
 
 
 def bcl_refs(extra=()):
-    bcl = player_bcl()
-    names = ['mscorlib', 'System', 'System.Core', 'System.Xml', *extra]
-    return [bcl / f'{n}.dll' for n in names] + [bcl / 'Facades' / 'netstandard.dll']
+    rt = paths.unity_runtime()
+    names = ['mscorlib', 'System', 'System.Core', 'System.Xml', *extra, 'netstandard']
+    return [rt.bcl_file(f'{n}.dll') for n in names]
 
 
 def engine_refs():

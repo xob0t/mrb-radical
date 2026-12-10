@@ -1,4 +1,4 @@
-"""U2's convert stage: the shipped 5.3 player data → 6000.3.23f1 player data, without Unity (docs/converter.md).
+"""U2's convert stage: the shipped 5.3 player data -> 6000.3.23f1 player data, without Unity (docs/converter.md).
 
     python -I tools/upgrade/convert/stage.py [--out <dir>] [--only level0,sharedassets0.assets,...]
 

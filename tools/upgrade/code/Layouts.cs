@@ -275,13 +275,16 @@ namespace MrbUpgrade
 namespace MrbUpgrade
 {
     // The files a player's Managed folder needs: the given assemblies and every assembly they reference, transitively,
-    // found in the search folders (first match wins). One path per line.
-    //   MrbUpgrade closure --search <dir>... <assembly>...
+    // found in the search folders (first match wins). One path per line. An assembly found in a --framework folder
+    // (the class libraries) is listed but not followed.
+    //   MrbUpgrade closure --search <dir>... [--framework <dir>...] <assembly>...
     static class Closure
     {
         public static int Run(Options o)
         {
             var dirs = o.Many("search").ToList();
+            var framework = new HashSet<string>(o.Many("framework").Select(d => Path.GetFullPath(d).TrimEnd('\\', '/')),
+                                                 StringComparer.OrdinalIgnoreCase);
             using var resolver = new Resolver(dirs);
             var found = new SortedDictionary<string, string>(StringComparer.OrdinalIgnoreCase);
             var queue = new Queue<string>(o.Positional.Select(Path.GetFullPath));
@@ -298,6 +301,7 @@ namespace MrbUpgrade
                     if (found.ContainsKey(r.Name)) continue;
                     var p = resolver.Find(r.Name);
                     if (p == null) { Console.Error.WriteLine($"unresolved: {r.Name} (from {name})"); missing++; continue; }
+                    if (framework.Contains(Path.GetDirectoryName(Path.GetFullPath(p)))) { found[r.Name] = p; continue; }
                     queue.Enqueue(p);
                 }
             }

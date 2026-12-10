@@ -35,7 +35,7 @@ No Unity upgrade tools (API Updater, intermediate editor hops): code is retarget
 
 The design, the per-class inventory and the milestones are in [converter.md](converter.md): U2 converts the shipped 5.3 serialized files object by object (no AssetRipper export), copies the texture and audio streams, and repacks the shipped D3D11 shader programs.
 
-Done on PC (2026-12-11): `pipeline.py u2` builds the player in 52 s with every editor location hidden; Radical runs the whole check route on it with 0 exceptions, within 0.03-0.40/255 per channel of U0's player in Radical. It still needs Unity 6000.3's player runtime files (`MRB_UNITY_RUNTIME`, collected by `convert/runtime.py`).
+Done on PC (2026-12-11): `pipeline.py u2` builds the player in 52 s with every editor location hidden; Radical runs the whole check route on it with 0 exceptions, within 0.03-0.40/255 per channel of U0's player in Radical. The only Unity files it reads are the 6000.3 engine modules, from one pinned Unity download (`convert/runtime.py`). uGUI is the game's own 5.3 copy, retargeted, and the class libraries are .NET Standard's, from the .NET SDK.
 
 ## Later
 
