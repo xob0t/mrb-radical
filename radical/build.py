@@ -7,7 +7,8 @@ pipeline (tools/recovered/build.py) and dn2cpp, into a GameAssembly.dll that rad
 The game pack is radical/pack.json plus the build identity of the player it runs on. The player is this repo's own
 build, and every U0 rebuild changes its assemblies' bytes, so the pack's game.builds isn't kept in git: this script
 hashes the player's Managed/*.dll and writes the full pack to work/radical/pack/game-pack.json (paths in it point
-back here through ${MRB_RADICAL}). Radical's build identity check then holds the build to exactly those files.
+back here through ${MRB_RADICAL}). MRB_RADICAL_WORK replaces work/radical, so two builds (main's and a branch's) don't
+overwrite each other; the GameAssembly is then <MRB_RADICAL_WORK>/recovered-build/x64-dn2cpp/GameAssembly.dll. Radical's build identity check then holds the build to exactly those files.
 
 --pack, --work, --game and --backend are this wrapper's (work/radical, the player, dn2cpp) and are refused.
 Defaults: --arch x64, --backend dn2cpp. Builds run at idle priority (Windows).
@@ -40,7 +41,9 @@ def player() -> Path:
 
 
 def work() -> Path:
-    return paths.work() / "radical"
+    """This wrapper's work folder: work/radical, or MRB_RADICAL_WORK (a gate building main and a branch side by side)."""
+    w = os.environ.get("MRB_RADICAL_WORK")
+    return Path(w).resolve() if w else paths.work() / "radical"
 
 
 def sha256(path: Path) -> str:

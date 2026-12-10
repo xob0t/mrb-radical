@@ -34,3 +34,5 @@ MRB shipped on Unity 5.3.6p5 (Mono, .NET 3.5). Radical runs Unity 6 data, so thi
 - Repo `xob0t/mrb-radical`, default branch `main`. Like Radical, it holds no local setup: console addresses, host names, user paths and lock paths stay in the local config and the gitignored `AGENTS.local.md`, never in tracked files, commits or PR text.
 - Work in your own git worktree on a branch named `<area>/<short-topic>`. Push and open a PR against `main` with `gh pr create` describing what changed, how you verified it, and what's left.
 - If a PR changes what is drawn and you already have before/after screenshots from verifying it, attach them to the PR with `gh pr create --attach <file>` or `gh pr edit <n> --attach <file>`. Never commit screenshots to the branch.
+
+Running MRB in Radical (build, the check route, A/B of a Radical change): [docs/radical.md](docs/radical.md).
