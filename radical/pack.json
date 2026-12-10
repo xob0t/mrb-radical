@@ -1,0 +1,67 @@
+{
+  "format": 1,
+  "name": "mrb",
+  "game": {
+    "scripting": "mono",
+    "managed_dir": "Mother Russia Bleeds_Data/Managed"
+  },
+  "toolchain": {
+    "cecil": "${MRB_CECIL}"
+  },
+  "pass_sources": [
+    "passes/*.cs"
+  ],
+  "assemblies": [
+    {
+      "name": "MrbRadical",
+      "replacement": {
+        "sources": [
+          "compat/*.cs"
+        ],
+        "references": [
+          "mscorlib.dll",
+          "netstandard.dll",
+          "System.dll",
+          "System.Core.dll",
+          "UnityEngine.CoreModule.dll",
+          "MRB.Firstpass.dll",
+          "MRB.Game.dll"
+        ],
+        "new_assembly": true
+      }
+    },
+    {
+      "name": "MrbCompat"
+    },
+    {
+      "name": "MRB.Firstpass",
+      "passes": [
+        "Platform"
+      ]
+    },
+    {
+      "name": "MRB.Game",
+      "passes": [
+        "Platform"
+      ]
+    },
+    {
+      "name": "Rewired_Core"
+    },
+    {
+      "name": "Rewired_Windows_Lib"
+    },
+    {
+      "name": "UnityEngine.UI"
+    },
+    {
+      "name": "Unity.TextMeshPro"
+    },
+    {
+      "name": "Unity.InternalAPIEngineBridge.004"
+    },
+    {
+      "name": "MrbDiag"
+    }
+  ]
+}

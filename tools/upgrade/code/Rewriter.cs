@@ -210,8 +210,10 @@ namespace MrbUpgrade
                     var mod = m.PInvokeInfo.Module.Name;
                     bool byModule = table.StubModules.Contains(mod);
                     if (!byModule && !table.StubTypes.Contains(type.FullName)) continue;
-                    m.IsPInvokeImpl = false;
+                    // Cecil's PInvokeInfo setter sets IsPInvokeImpl, so the info goes first. In the other order the
+                    // method stayed a P/Invoke, and Cecil wrote it without the new body.
                     m.PInvokeInfo = null;
+                    m.IsPInvokeImpl = false;
                     m.IsPreserveSig = false;
                     m.ImplAttributes = MethodImplAttributes.IL | MethodImplAttributes.Managed;
                     var body = new MethodBody(m);
