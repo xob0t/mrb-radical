@@ -14,6 +14,12 @@ MRB is Radical's test of a second, unrelated 2D game: an older Unity (5.3.6p5), 
 
 A game pack for Radical's direct-Mono pipeline, `dn2cpp` GameAssembly, then menus and levels in `radical.exe`, compared with the Unity 6 player. Engine gaps go to Radical as generic PRs.
 
+## U2: our own converter, no Unity editor
+
+U0 uses the Unity 6000.3.23f1 editor to import the export and build the player. That is the quick way to a working Unity 6 reference, not the end state. U2 replaces the editor with our own converter, which rewrites the game's 5.3 serialized data (scenes, prefabs, assets, shaders) straight into the 6000.3 format that Radical loads. U0's repair rules work on the exported data, not through editor features, so U2 reuses them. The U0 player stays as the reference to check U2's output against.
+
+No Unity upgrade tools (API Updater, intermediate editor hops): code is retargeted by this repo's own Cecil passes.
+
 ## Later
 
 Vita: shaders, textures, memory, packaging, console performance.
