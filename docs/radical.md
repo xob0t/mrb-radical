@@ -66,7 +66,7 @@ Exceptions per scene, as MrbDiag counts them through `logMessageReceived` (the U
 | Level 7-2 | 2 | 0.34 / 4.2 |
 | Level 8-4 | 2 | 0.34 / 1.1 |
 
-Both per-level exceptions come from the AudioMixer gap (item 2 below): `Soundbank.ResetSnapshots`, and one that reaches `GameManager.Start`. The frame times are from before lights (radical#442). With lights, back to back with main on a quiet PC, they stay within 0.06 ms at p50 in every level (1-1 0.36, 2-1 0.40, 4-3 0.31, 4-4 0.33, 5-2 0.34, 7-2 0.30, 8-4 0.29 ms).
+The 2 per level were `Soundbank.ResetSnapshots` and one that reached `GameManager.Start`, both from the AudioMixer gap. Both are gone with the audio changes ("Audio" below), and every scene of the route now has 0. The frame times are from before lights (radical#442). With lights, back to back with main on a quiet PC, they stay within 0.06 ms at p50 in every level (1-1 0.36, 2-1 0.40, 4-3 0.31, 4-4 0.33, 5-2 0.34, 7-2 0.30, 8-4 0.29 ms).
 
 **What the screenshots show:**
 - The menu's title (f600, f1200) matches the Unity 6 player's to 0.38/255 per channel, except for "PRESS START", which is text.
@@ -100,11 +100,25 @@ How each earlier blocker was found and fixed:
 | `ParticleBlood.Start` and other particle scripts: NREs | dn2cpp dropped `ParticleSystemRenderer`, which MRB's IL never names | radical#440 |
 | levels black; `Character.FixedUpdate`: 6548 NREs | no `SpringJoint2D`, so `Character.Start`, and `GameManager.Start` before the fade-in, threw | radical#441 |
 
+## Audio
+
+With radical#445 (Unity's AudioMixer, and scene AudioSources with Play On Awake) and radical#443 (IMA ADPCM), the route runs with 0 exceptions in every scene, and the game is heard for the first time.
+
+- **Why it was silent.** `Soundbank.Start` threw at its first line (`mixer_master.audioMixer` was null), before the game started any sound, so not one `Play` reached the mixer. And the scenes' AudioSources (779 of them, 293 routed to a mixer group, 413 playing on awake, the levels' ambience among them) loaded in Radical as placeholders, so every call the game made on them did nothing. The `GameManager.Start` exception went away with these changes too: radical#446's managed stack shows it was `Soundbank.ChangeSnapshot` (a null `AudioMixerSnapshot`) < `GameManager.EndStart`, which also cut `EndStart` short (`dead_bodies.Clear()`, the `InitPlayers` coroutine). Both now run.
+- **The mixers.** 14 AudioMixers: `Master` (18 groups, 7 snapshots, 6 exposed parameters: `musicVol`, `sfxVol` and the music's EQ and low-pass), one per character (berserk snapshots), one per character's hits, the fatalities, and `OutsideWindow`. The game's music and sound options are `SetFloat("musicVol")` and `SetFloat("sfxVol")` (`Toolbox.UpdateVolume`); the pause menu lowers them by 11 dB the same way.
+- **What Radical models:** each group's volume, pitch and mute, snapshots and their transitions (one, or the weighted blends the berserk mode and `OutsideWindow` use), exposed parameters, and mixers playing into a group of `Master`. **Not modelled:** the effects. MRB's mixers use a compressor on Master, duck volume on the music and the SFX (sidechained from sends), ParamEQ and low-pass on the music (the pause menu's muffled music), echo on the hits and the `Echo` group, and SFX reverb, chorus, flange, distortion, pitch shifter and high-pass on the characters' berserk and `Aux Crisis Player` chains. Their parameters still move with the snapshots and answer `GetFloat`, but no effect runs, so berserk mode and the crisis don't sound different yet.
+- **ADPCM.** 89 clips (footsteps, jumps and landings on stone, metal and carpet, grabs, focus hits) are IMA ADPCM; all 89 decode sample for sample as vgmstream decodes them.
+
+How it was checked (`python -I radical/run.py --wav`, which mixes to `<run>/out.wav` frame by frame and leaves MrbDiag's mute off; `--save` starts from a save with other options):
+
+- The menu's title music in the capture is the clip itself scaled by exactly -4.00 dB, the `Music_mix` group's volume in the default snapshot (least-squares gain 0.6310, residual 2e-9).
+- A save with the music volume at 0.5 puts the whole capture 24.08 dB lower, as `Toolbox.UpdateVolume` asks: `Lerp(-80, 0, log10(0.5) + 1)`.
+
 ## What Radical lacks for MRB, most important first
 
-1. **Legacy uGUI `Text`.** There is no text anywhere: "PRESS START", the chapter subtitle, the HUD's score, timer and name, the dialogue. MRB's five fonts are dynamic TTF/OTF pixel fonts. That needs a glyph rasterizer for `Font` assets (`Font.RequestCharactersInTexture`, `GetCharacterInfo`, a font texture) and `TextGenerator`'s layout: alignment, wrapping, rich text, best fit, line spacing. radical#439 only stops the exceptions. It's font rasterization, so it needs the user's go-ahead first.
-2. **AudioMixer.** `AudioMixerGroup.audioMixer`, `AudioMixer.SetFloat` and snapshots (`AudioMixerSnapshot` has no class in Radical) are stubs. MRB's `Soundbank.Start` and `ResetSnapshots` throw. Radical leaves every `AudioMixerSnapshot` field null (the log's `PPtr ... is a UnityEngine.Object, not a UnityEngine.Audio.AudioMixerSnapshot: left null`), so `snapshot_default.TransitionTo` throws a `NullReferenceException` in `Soundbank.ChangeSnapshot`. Both exceptions per level come from it. The second one's managed stack (radical#446) is `Soundbank.ChangeSnapshot` < `GameManager.EndStart` < `WaitSpawn` < `InitStart` < `Start`. That throw ends `EndStart` early: every level skips `saved_end_pos`, `dead_bodies.Clear()` and the `InitPlayers` coroutine (`nb_dead = 0`, `friendly_fire`, the language's plural). Loading snapshots fixes both. The game's music and sound volumes go through the mixer. The runs are silent, so this wasn't listened to.
-3. **Audio codecs.** IMA ADPCM clips aren't decoded (footsteps, grabs, landings: about 20 clips), and one Vorbis clip's setup header isn't supported.
+1. **Legacy uGUI `Text`.** There is no text anywhere: "PRESS START", the chapter subtitle, the HUD's score, timer and name, the dialogue. In progress: radical#454 (the user approved the font rasterizer).
+2. **AudioMixer effects** ("Audio" above): the mixer's volumes, snapshots and parameters work; its effects don't run.
+3. **Two Vorbis clips** (`PL_Wiff_DashKick_Metal_03` and `_04`, 22050 and 24000 Hz) have a setup header no libvorbis VBR mode rebuilds, so they play nothing.
 4. **`VideoPlayer`**: the splash logos don't play, so menu frames f60 to f240 differ. The user doesn't need the intro video.
 5. **Smaller ones:**
    - `Application.unityVersion` is hard-coded `6000.0.60f1`.
