@@ -135,19 +135,26 @@ def main():
     ap.add_argument("--compare", type=Path, help="a check run of the Unity 6 player (work/check/unity6-*) to put "
                     "side by side with this run's shots")
     ap.add_argument("--name", default="")
+    ap.add_argument("--game-assembly", type=Path, help="the GameAssembly.dll to run (default: radical/build.py's, "
+                    "under MRB_RADICAL_WORK or work/radical)")
+    ap.add_argument("--out", type=Path, help="the run folder (default: work/radical/runs/radical-<stamp>[-<name>]); "
+                    "must not exist yet")
     a = ap.parse_args()
 
     radical_root = locate.radical(needs=("pipeline",), exe=True)
     exe = radical_root / "build" / "radical.exe"
     game = Path(os.environ["MRB_PLAYER"]) if os.environ.get("MRB_PLAYER") else paths.work() / "build" / "player"
-    ga = paths.work() / "radical" / "recovered-build" / "x64-dn2cpp" / "GameAssembly.dll"
+    build_work = Path(os.environ["MRB_RADICAL_WORK"]) if os.environ.get("MRB_RADICAL_WORK") else paths.work() / "radical"
+    ga = a.game_assembly or build_work / "recovered-build" / "x64-dn2cpp" / "GameAssembly.dll"
     if not ga.is_file():
         sys.exit(f"no {ga}: run python -I radical/build.py first")
     schemas = Path(os.environ.get("MRB_SCHEMAS") or (radical_root / "work" / "typetrees"))
     if not (schemas / "6000.3.23f1.bin").is_file():
         sys.exit(f"no {schemas / '6000.3.23f1.bin'}: generate Radical's schemas (Radical's AGENTS.md) or set MRB_SCHEMAS")
     stamp = dt.datetime.now().strftime("%Y%m%d-%H%M%S")
-    out = paths.work() / "radical" / "runs" / (f"radical-{stamp}" + (f"-{a.name}" if a.name else ""))
+    out = a.out or paths.work() / "radical" / "runs" / (f"radical-{stamp}" + (f"-{a.name}" if a.name else ""))
+    if a.out and out.exists():
+        sys.exit(f"{out} exists: give a new run folder (Radical keeps saves in it between runs)")
     (out / "shots").mkdir(parents=True)
     frames = a.frames or route_frames(a.scenes)
     env = dict(os.environ, RADICAL_WINDOW="hidden", RADICAL_AUDIO="null", RADICAL_FIXED_DT=str(FPS))

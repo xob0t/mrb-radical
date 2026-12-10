@@ -33,6 +33,22 @@ Assemblies, in order (the first is dn2cpp's root): `MrbRadical` (the port's comp
 
 The Radical it needs: `main` plus radical#438 (dn2cpp: `Assembly.GetAssembly`, no HTTP behind XML), #439 (Unity APIs: `GameObject.Find`, `ScreenCapture`, `logMessageReceived`, input, `TextGenerator`), #440 (dn2cpp keeps the engine classes in the data) and #441 (`SpringJoint2D`). With `main` alone, the transpile stops on `Assembly.GetAssembly`.
 
+### For gate tools (A/B of a Radical change)
+
+The route is deterministic: game time is 1/60 s a frame and MrbDiag seeds `Random` (1986). A/B of a Radical change:
+
+```
+# once per side; RADICAL_ROOT picks the Radical checkout (its build/radical.exe and tools/recovered)
+RADICAL_ROOT=<radical side> MRB_RADICAL_WORK=<side dir>/build python -I radical/build.py
+RADICAL_ROOT=<radical side> MRB_RADICAL_WORK=<side dir>/build python -I radical/run.py --out <side dir>/run \
+    [--compare work/check/unity6-<stamp>]
+```
+
+- Needs U0's player (`work/build/player`, or `MRB_PLAYER`) and Radical's schemas (`MRB_SCHEMAS`, default `<radical>/work/typetrees`).
+- Rebuild the GameAssembly on each side only when the change touches dn2cpp or `tools/recovered`; otherwise both sides can share one (`--game-assembly`).
+- Compare: `<run>/summary.json` (exit code, per scene: MrbDiag's and Radical's exception counts, frame time p50/p99) and `<run>/shots/*.png` (shots at fixed frames per scene, byte-comparable between sides; `--compare` adds a sheet against the Unity 6 player).
+- The default route is 5584 frames.
+
 ## Result (2026-12-10)
 
 MRB boots in Radical and runs the whole check route: the menu, then levels 1-1, 2-1, 4-3, 4-4, 5-2, 7-2 and 8-4. Each level starts as in Unity: Sergei, the HUD, the chapter card, the enemies. The route takes 5584 frames at 1/60 s of game time each, with exit code 0.
