@@ -66,7 +66,7 @@ Exceptions per scene, as MrbDiag counts them through `logMessageReceived` (the U
 | Level 7-2 | 2 | 0.34 / 4.2 |
 | Level 8-4 | 2 | 0.34 / 1.1 |
 
-The 2 per level are `Soundbank.ResetSnapshots` (the AudioMixer gap) and one `GameManager.Start` exception (gap 4). The frame times are from before lights (radical#442). With lights, back to back with main on a quiet PC, they stay within 0.06 ms at p50 in every level (1-1 0.36, 2-1 0.40, 4-3 0.31, 4-4 0.33, 5-2 0.34, 7-2 0.30, 8-4 0.29 ms).
+Both per-level exceptions come from the AudioMixer gap (item 2 below): `Soundbank.ResetSnapshots`, and one that reaches `GameManager.Start`. The frame times are from before lights (radical#442). With lights, back to back with main on a quiet PC, they stay within 0.06 ms at p50 in every level (1-1 0.36, 2-1 0.40, 4-3 0.31, 4-4 0.33, 5-2 0.34, 7-2 0.30, 8-4 0.29 ms).
 
 **What the screenshots show:**
 - The menu's title (f600, f1200) matches the Unity 6 player's to 0.38/255 per channel, except for "PRESS START", which is text.
@@ -103,11 +103,10 @@ How each earlier blocker was found and fixed:
 ## What Radical lacks for MRB, most important first
 
 1. **Legacy uGUI `Text`.** There is no text anywhere: "PRESS START", the chapter subtitle, the HUD's score, timer and name, the dialogue. MRB's five fonts are dynamic TTF/OTF pixel fonts. That needs a glyph rasterizer for `Font` assets (`Font.RequestCharactersInTexture`, `GetCharacterInfo`, a font texture) and `TextGenerator`'s layout: alignment, wrapping, rich text, best fit, line spacing. radical#439 only stops the exceptions. It's font rasterization, so it needs the user's go-ahead first.
-2. **AudioMixer.** `AudioMixerGroup.audioMixer`, `AudioMixer.SetFloat` and snapshots (`AudioMixerSnapshot` has no class in Radical) are stubs. MRB's `Soundbank.Start` and `ResetSnapshots` throw: one of the 2 exceptions per level. The game's music and sound volumes go through the mixer. The runs are silent, so this wasn't listened to.
+2. **AudioMixer.** `AudioMixerGroup.audioMixer`, `AudioMixer.SetFloat` and snapshots (`AudioMixerSnapshot` has no class in Radical) are stubs. MRB's `Soundbank.Start` and `ResetSnapshots` throw. Radical leaves every `AudioMixerSnapshot` field null (the log's `PPtr ... is a UnityEngine.Object, not a UnityEngine.Audio.AudioMixerSnapshot: left null`), so `snapshot_default.TransitionTo` throws a `NullReferenceException` in `Soundbank.ChangeSnapshot`. Both exceptions per level come from it. The second one's managed stack (radical#446) is `Soundbank.ChangeSnapshot` < `GameManager.EndStart` < `WaitSpawn` < `InitStart` < `Start`. That throw ends `EndStart` early: every level skips `saved_end_pos`, `dead_bodies.Clear()` and the `InitPlayers` coroutine (`nb_dead = 0`, `friendly_fire`, the language's plural). Loading snapshots fixes both. The game's music and sound volumes go through the mixer. The runs are silent, so this wasn't listened to.
 3. **Audio codecs.** IMA ADPCM clips aren't decoded (footsteps, grabs, landings: about 20 clips), and one Vorbis clip's setup header isn't supported.
-4. **One `GameManager.Start` exception per level**, the other of the 2. Its cause isn't found yet: a dn2cpp build gives exceptions no managed stack trace in Radical's log, and dn2cpp's `--shadow-stack` frames aren't read by Radical's exception formatter. That's a tooling gap worth closing on its own.
-5. **`VideoPlayer`**: the splash logos don't play, so menu frames f60 to f240 differ. The user doesn't need the intro video.
-6. **Smaller ones:**
+4. **`VideoPlayer`**: the splash logos don't play, so menu frames f60 to f240 differ. The user doesn't need the intro video.
+5. **Smaller ones:**
    - `Application.unityVersion` is hard-coded `6000.0.60f1`.
    - `Renderer.isVisible` is always true.
    - 4-4's camera sits 0.70 units higher than in Unity, so the level is offset vertically, the largest difference left in a lit level. Not looked into yet. The cause is probably in the camera-follow code.
