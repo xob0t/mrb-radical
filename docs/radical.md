@@ -69,7 +69,7 @@ Exceptions per scene, as MrbDiag counts them through `logMessageReceived` (the U
 The 2 per level were `Soundbank.ResetSnapshots` and one that reached `GameManager.Start`, both from the AudioMixer gap. Both are gone with the audio changes ("Audio" below), and every scene of the route now has 0. The frame times are from before lights (radical#442). With lights, back to back with main on a quiet PC, they stay within 0.06 ms at p50 in every level (1-1 0.36, 2-1 0.40, 4-3 0.31, 4-4 0.33, 5-2 0.34, 7-2 0.30, 8-4 0.29 ms).
 
 **What the screenshots show:**
-- The menu's title (f600, f1200) matches the Unity 6 player's to 0.38/255 per channel, except for "PRESS START", which is text.
+- The menu's title (f600, f1200) matches the Unity 6 player's to 0.38/255 per channel, except for "PRESS START", which is text (drawn since radical#454).
 - The splash frames (f60 to f240) show the title where Unity shows the splash videos.
 - The levels are lit since radical#442: the lit shaders (`Sprites/Diffuse`, `Pixel-Tint Diffuse`) get the scene's directional lights by culling mask, the flat ambient, and one ForwardAdd pass per point or spot light. Mean per-channel difference from the Unity 6 player (check run `unity6-20261210-144931`), f120 / f600:
 
@@ -83,7 +83,7 @@ The 2 per level were `Soundbank.ResetSnapshots` and one that reached `GameManage
   | 7-2 | 29.92 / 29.80 | 0.87 / 0.78 | HUD text |
   | 8-4 | 62.96 / 60.05 | 0.70 / 23.28 | at f600 Unity dims the screen for a dialogue box, which Radical doesn't draw |
 
-  No text is drawn yet (gap 1 below).
+  Text is drawn since radical#454 ("Text" below); the "What is left" column predates it.
 
 How each earlier blocker was found and fixed:
 
@@ -114,11 +114,15 @@ How it was checked (`python -I radical/run.py --wav`, which mixes to `<run>/out.
 - The menu's title music in the capture is the clip itself scaled by exactly -4.00 dB, the `Music_mix` group's volume in the default snapshot (least-squares gain 0.6310, residual 2e-9).
 - A save with the music volume at 0.5 puts the whole capture 24.08 dB lower, as `Toolbox.UpdateVolume` asks: `Lerp(-80, 0, log10(0.5) + 1)`.
 
+## Text
+
+radical#454 draws legacy uGUI `Text`. MRB's five fonts are dynamic TTF/OTF pixel fonts (all in Unity's Smooth mode); MRB has 1282 `UI.Text` and no TextMesh or GUIText. radical#454 renders their glyphs into each font's texture and lays text out as Unity 6's `TextGenerator` does. On the check route the chapter card is pixel-identical to the Unity 6 player's, and the HUD's name, score and timer match it. Left: the level subtitle ("ABDUCTED") is laid out but stays hidden at f120 (it looks like game-side state, not text); the menu's world-space "PRESS START" is about 4% wider than the player's; the dialogue's ellipsis (U+2026, not in PIXELA CYR) draws as three of the font's periods, where the player takes it from an operating system font. The Russian chapter titles are sprites, not text.
+
 ## What Radical lacks for MRB, most important first
 
-1. **Legacy uGUI `Text`.** There is no text anywhere: "PRESS START", the chapter subtitle, the HUD's score, timer and name, the dialogue. In progress: radical#454 (the user approved the font rasterizer).
-2. **AudioMixer effects** ("Audio" above): the mixer's volumes, snapshots and parameters work; its effects don't run.
-3. **Two Vorbis clips** (`PL_Wiff_DashKick_Metal_03` and `_04`, 22050 and 24000 Hz) have a setup header no libvorbis VBR mode rebuilds, so they play nothing.
+1. **AudioMixer effects** ("Audio" above): the mixer's volumes, snapshots and parameters work; its effects don't run.
+2. **Two Vorbis clips** (`PL_Wiff_DashKick_Metal_03` and `_04`, 22050 and 24000 Hz) have a setup header no libvorbis VBR mode rebuilds, so they play nothing.
+3. **Text leftovers** ("Text" above): the 1-1 subtitle "ABDUCTED" stays hidden at f120, the menu's world-space "PRESS START" is about 4% wider, the ellipsis draws as three periods; on the Vita, glyphs render the first time they appear (prewarm during load) and every dirty font texture re-uploads whole (partial uploads).
 4. **`VideoPlayer`**: the splash logos don't play, so menu frames f60 to f240 differ. The user doesn't need the intro video.
 5. **Smaller ones:**
    - `Application.unityVersion` is hard-coded `6000.0.60f1`.
