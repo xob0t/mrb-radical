@@ -24,7 +24,8 @@ Left for later: the LECARTEL splash clip (its transcode is 0.12 s), loading real
 A game pack for Radical's direct-Mono pipeline, `dn2cpp` GameAssembly, then menus and levels in `radical.exe`, compared with the Unity 6 player. Engine gaps go to Radical as generic PRs. [radical.md](radical.md) has how to build and run it, the result and the gap list.
 
 - Done: the pack (`radical/`), the platform pass (Steamworks' leftovers) and the save redirect (`MrbSaves`), `radical/run.py` (U0's check route in `radical.exe`, MrbDiag unchanged, side-by-side sheets). With radical#438-#441, MRB runs the whole route with 2 exceptions per level (AudioMixer, one `GameManager.Start`), and the levels start as in Unity.
-- Left, ranked: lights (every lit sprite draws black), legacy `Text` (no text; needs a font rasterizer, which needs the user's OK), AudioMixer, IMA ADPCM audio, one `GameManager.Start` exception per level, video.
+- Lights: done in radical#442 (2-1, 5-2, 7-2, 8-4 f120 within 1.2/255 of the Unity 6 player).
+- Left, ranked: legacy `Text` (no text; needs a font rasterizer, which needs the user's OK), AudioMixer, IMA ADPCM audio, one `GameManager.Start` exception per level, video.
 
 ## U2: our own converter, no Unity editor
 

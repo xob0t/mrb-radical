@@ -50,12 +50,24 @@ Exceptions per scene, as MrbDiag counts them through `logMessageReceived` (the U
 | Level 7-2 | 2 | 0.34 / 4.2 |
 | Level 8-4 | 2 | 0.34 / 1.1 |
 
-The 2 per level are `Soundbank.ResetSnapshots` (the AudioMixer gap) and one `GameManager.Start` exception (gap 5). The frame times aren't comparable with Unity yet: the lit sprites, which are most of what a level draws, take a cheap path while Radical has no lights.
+The 2 per level are `Soundbank.ResetSnapshots` (the AudioMixer gap) and one `GameManager.Start` exception (gap 4). The frame times are from before lights (radical#442). With lights, back to back with main on a quiet PC, they stay within 0.06 ms at p50 in every level (1-1 0.36, 2-1 0.40, 4-3 0.31, 4-4 0.33, 5-2 0.34, 7-2 0.30, 8-4 0.29 ms).
 
 **What the screenshots show:**
 - The menu's title (f600, f1200) matches the Unity 6 player's to 0.38/255 per channel, except for "PRESS START", which is text.
 - The splash frames (f60 to f240) show the title where Unity shows the splash videos.
-- The levels draw everything unlit: the HUD's sprites, the chapter card, the sky and sun of 4-3. Every sprite that uses MRB's lit shaders (`Sprites/Diffuse`, `Pixel-Tint Diffuse`) is black, which is the characters and most of each level's scenery, and no text is drawn.
+- The levels are lit since radical#442: the lit shaders (`Sprites/Diffuse`, `Pixel-Tint Diffuse`) get the scene's directional lights by culling mask, the flat ambient, and one ForwardAdd pass per point or spot light. Mean per-channel difference from the Unity 6 player (check run `unity6-20261210-144931`), f120 / f600:
+
+  | Level | Without lights | With lights | What is left |
+  |---|---|---|---|
+  | 1-1 | 6.90 / 24.96 | 1.93 / 4.52 | dialogue text; the background light's scripted fade-in is ahead of Unity's (0.60 vs 0.46) at f600 |
+  | 2-1 | 11.57 / 11.38 | 1.17 / 0.96 | HUD text |
+  | 4-3 | 102.17 / 102.32 | 5.11 / 5.51 | HUD text, sub-pixel camera offset on the striped ground, the tumbleweed at f600 is missing |
+  | 4-4 | 32.82 / 32.33 | 23.57 / 23.05 | the camera sits 0.70 units higher than in Unity (`Camera/PauseSprite` at y 0 vs -0.70), so the whole scene is offset |
+  | 5-2 | 52.37 / 52.35 | 0.94 / 0.94 | HUD text |
+  | 7-2 | 29.92 / 29.80 | 0.87 / 0.78 | HUD text |
+  | 8-4 | 62.96 / 60.05 | 0.70 / 23.28 | at f600 Unity dims the screen for a dialogue box, which Radical doesn't draw |
+
+  No text is drawn yet (gap 1 below).
 
 How each earlier blocker was found and fixed:
 
@@ -74,19 +86,18 @@ How each earlier blocker was found and fixed:
 
 ## What Radical lacks for MRB, most important first
 
-1. **Lights** (the biggest visual gap: every lit sprite is black). Radical has no `Light` component: lights load as placeholders, and every `Light` icall is a stub. `RenderSettings.ambientMode`/`ambientLight` and `QualitySettings.pixelLightCount` are stubs too. The renderer draws only the `Always` and `ForwardBase` passes, with no light uniforms, so MRB's `Sprites/Diffuse` ForwardBase pass sees no light and no ambient and draws black. What MRB needs:
-   - **ForwardBase.** Per renderer, the main directional light by culling mask, which takes per-renderer layer selection: each level has two directional lights split by culling mask, "World Light" on every layer but one and "World Light - Background" on that layer alone. Also flat ambient as SH (`unity_SHA*`) and up to 4 vertex point lights (`VERTEXLIGHT_ON`, `unity_4LightPos*`, `unity_LightColor`).
-   - **ForwardAdd.** One additive pass per pixel light (`POINT`/`SPOT`/`DIRECTIONAL` keywords, `_LightColor0`, `_WorldSpaceLightPos0`, `unity_WorldToLight`), and Unity's attenuation and spot textures (`_LightTexture0`, `_LightTextureB0`). Levels 4-3, 4-4 and 5-2 use ForcePixel point and spot lights; 5-2 has 68 point lights and 24 spots.
-   - **The sprite fast paths.** `submit_plain_sprite_draw` and the cached `PassDrawPlan`s assume per-material uniforms; lit draws need per-draw light uniforms and a pass per light.
-   - **The Light API** (`intensity`, `range`, `color`, `type`, `cullingMask`, `renderMode`): the game sets intensity and range every frame (flicker).
-2. **Legacy uGUI `Text`.** There is no text anywhere: "PRESS START", the chapter subtitle, the HUD's score, timer and name, the dialogue. MRB's five fonts are dynamic TTF/OTF pixel fonts. That needs a glyph rasterizer for `Font` assets (`Font.RequestCharactersInTexture`, `GetCharacterInfo`, a font texture) and `TextGenerator`'s layout: alignment, wrapping, rich text, best fit, line spacing. radical#439 only stops the exceptions. It's font rasterization, so it needs the user's go-ahead first.
-3. **AudioMixer.** `AudioMixerGroup.audioMixer`, `AudioMixer.SetFloat` and snapshots (`AudioMixerSnapshot` has no class in Radical) are stubs. MRB's `Soundbank.Start` and `ResetSnapshots` throw: one of the 2 exceptions per level. The game's music and sound volumes go through the mixer. The runs are silent, so this wasn't listened to.
-4. **Audio codecs.** IMA ADPCM clips aren't decoded (footsteps, grabs, landings: about 20 clips), and one Vorbis clip's setup header isn't supported.
-5. **One `GameManager.Start` exception per level**, the other of the 2. Its cause isn't found yet: a dn2cpp build gives exceptions no managed stack trace in Radical's log, and dn2cpp's `--shadow-stack` frames aren't read by Radical's exception formatter. That's a tooling gap worth closing on its own.
-6. **`VideoPlayer`**: the splash logos don't play, so menu frames f60 to f240 differ. The user doesn't need the intro video.
-7. **Smaller ones:**
+1. **Legacy uGUI `Text`.** There is no text anywhere: "PRESS START", the chapter subtitle, the HUD's score, timer and name, the dialogue. MRB's five fonts are dynamic TTF/OTF pixel fonts. That needs a glyph rasterizer for `Font` assets (`Font.RequestCharactersInTexture`, `GetCharacterInfo`, a font texture) and `TextGenerator`'s layout: alignment, wrapping, rich text, best fit, line spacing. radical#439 only stops the exceptions. It's font rasterization, so it needs the user's go-ahead first.
+2. **AudioMixer.** `AudioMixerGroup.audioMixer`, `AudioMixer.SetFloat` and snapshots (`AudioMixerSnapshot` has no class in Radical) are stubs. MRB's `Soundbank.Start` and `ResetSnapshots` throw: one of the 2 exceptions per level. The game's music and sound volumes go through the mixer. The runs are silent, so this wasn't listened to.
+3. **Audio codecs.** IMA ADPCM clips aren't decoded (footsteps, grabs, landings: about 20 clips), and one Vorbis clip's setup header isn't supported.
+4. **One `GameManager.Start` exception per level**, the other of the 2. Its cause isn't found yet: a dn2cpp build gives exceptions no managed stack trace in Radical's log, and dn2cpp's `--shadow-stack` frames aren't read by Radical's exception formatter. That's a tooling gap worth closing on its own.
+5. **`VideoPlayer`**: the splash logos don't play, so menu frames f60 to f240 differ. The user doesn't need the intro video.
+6. **Smaller ones:**
    - `Application.unityVersion` is hard-coded `6000.0.60f1`.
    - `Renderer.isVisible` is always true.
+   - 4-4's camera sits 0.70 units higher than in Unity, so the level is offset vertically, the largest difference left in a lit level. Not looked into yet. The cause is probably in the camera-follow code.
+   - 8-4 at f600: Unity dims the screen behind a dialogue box, and Radical draws neither (maybe tied to the missing text).
+   - 4-3 at f600: a tumbleweed Unity shows isn't drawn.
+   - Lights: the `ForwardAdd` and `VERTEXLIGHT_ON` variants aren't prewarmed, lit sprites don't batch, and the legacy `Vertex` pass (`Alpha-VertexLit`) isn't drawn (radical#442 "Left").
    - Only `SpringJoint2D` among the 2D joints, and joints don't break.
    - `persistent_calls.py` finds none of the menu's `EventTrigger` calls in this 5.3-upgraded data. Harmless now, because dn2cpp keeps every method of the game's assemblies, but it would matter under `--trim-reflection` (the Vita).
 
