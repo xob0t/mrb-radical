@@ -102,7 +102,7 @@ How each earlier blocker was found and fixed:
 
 ## Audio
 
-With radical#AUDIO_MIXER_PR (Unity's AudioMixer, and scene AudioSources with Play On Awake) and radical#ADPCM_PR (IMA ADPCM), the route runs with 0 exceptions in every scene, and the game is heard for the first time.
+With radical#445 (Unity's AudioMixer, and scene AudioSources with Play On Awake) and radical#443 (IMA ADPCM), the route runs with 0 exceptions in every scene, and the game is heard for the first time.
 
 - **Why it was silent.** `Soundbank.Start` threw at its first line (`mixer_master.audioMixer` was null), before the game started any sound, so not one `Play` reached the mixer. And the scenes' AudioSources (779 of them, 293 routed to a mixer group, 413 playing on awake, the levels' ambience among them) loaded in Radical as placeholders, so every call the game made on them did nothing. The `GameManager.Start` exception went away with these changes too; which line threw isn't known (no managed stack traces yet, gap 5), but `GameManager.Start` works on the ambience sources and runs after a `Soundbank` whose `Start` had stopped at its first line.
 - **The mixers.** 14 AudioMixers: `Master` (18 groups, 7 snapshots, 6 exposed parameters: `musicVol`, `sfxVol` and the music's EQ and low-pass), one per character (berserk snapshots), one per character's hits, the fatalities, and `OutsideWindow`. The game's music and sound options are `SetFloat("musicVol")` and `SetFloat("sfxVol")` (`Toolbox.UpdateVolume`); the pause menu lowers them by 11 dB the same way.
