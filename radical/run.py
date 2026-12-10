@@ -1,6 +1,7 @@
 """Runs MRB in Radical through a route of scenes, as tools/upgrade/check.py runs the Unity 6 player, and compares.
 
     python -I radical/run.py [--scenes "Menu@60,600;Level 1-1@120,600"] [--compare <unity6 check run>] [--frames N]
+                             [--wav] [--save <Savegame.nekro>]
 
 radical.exe runs the Unity 6 player's data (work/build/player) with the GameAssembly.dll that radical/build.py built,
 hidden and silent (RADICAL_WINDOW=hidden, RADICAL_AUDIO=null), at idle priority, with game time at 1/60 s a frame
@@ -12,6 +13,11 @@ them with the Unity 6 player's.
 Radical runs the game in <run>/work/run as its working directory, with PlayerPrefs and the game's user folders in
 <run>/work/sandbox: the game's save (Savegame.nekro, written to the working directory) and the real game's PlayerPrefs
 are never touched.
+
+--wav writes the mix to <run>/out.wav instead (RADICAL_AUDIO=wav: frame-driven, so the same route mixes the same
+samples every time) and leaves MrbDiag's mute off, so the game's own volumes are heard. Analyse the file; never play it
+on this PC. --save starts the run from a copy of a save in this port's format (radical/compat/MrbSaves.cs), for
+example one with other volume options.
 
 Per scene, summary.json has MrbDiag's own counts (exceptions the game logs) and the exceptions Radical logged: those
 the engine caught around a script call (`exception in`) and Debug.LogException lines, which MrbDiag doesn't see
@@ -139,6 +145,8 @@ def main():
                     "under MRB_RADICAL_WORK or work/radical)")
     ap.add_argument("--out", type=Path, help="the run folder (default: work/radical/runs/radical-<stamp>[-<name>]); "
                     "must not exist yet")
+    ap.add_argument("--wav", action="store_true", help="mix to <run>/out.wav (frame-driven) and don't mute the game")
+    ap.add_argument("--save", type=Path, help="a Savegame.nekro (this port's format) to start the run from")
     a = ap.parse_args()
 
     radical_root = locate.radical(needs=("pipeline",), exe=True)
@@ -156,12 +164,16 @@ def main():
     if a.out and out.exists():
         sys.exit(f"{out} exists: give a new run folder (Radical keeps saves in it between runs)")
     (out / "shots").mkdir(parents=True)
+    if a.save:
+        (out / "work" / "run").mkdir(parents=True)
+        (out / "work" / "run" / "Savegame.nekro").write_bytes(a.save.read_bytes())
     frames = a.frames or route_frames(a.scenes)
-    env = dict(os.environ, RADICAL_WINDOW="hidden", RADICAL_AUDIO="null", RADICAL_FIXED_DT=str(FPS))
+    audio = f"wav:{(out / 'out.wav').resolve()}" if a.wav else "null"
+    env = dict(os.environ, RADICAL_WINDOW="hidden", RADICAL_AUDIO=audio, RADICAL_FIXED_DT=str(FPS))
     cmd = [str(exe), "--game", str(game), "--game-assembly", str(ga), "--work", str(out / "work"), "--schemas",
            str(schemas), "--frames", str(frames), "--",
-           "-mrb-diag", "-mrb-route", a.scenes, "-mrb-out", str(out / "shots"), "-mrb-mute", "-mrb-fps", str(FPS),
-           "-mrb-res", "1280x720", "-mrb-dump", "-mrb-seed", "1986"]
+           "-mrb-diag", "-mrb-route", a.scenes, "-mrb-out", str(out / "shots")] + ([] if a.wav else ["-mrb-mute"]) + [
+           "-mrb-fps", str(FPS), "-mrb-res", "1280x720", "-mrb-dump", "-mrb-seed", "1986"]
     print(f"run: {out} ({frames} frames)")
     flags = 0x00000040 | 0x08000000 if os.name == "nt" else 0  # IDLE_PRIORITY_CLASS, CREATE_NO_WINDOW
     with (out / "radical-stdout.txt").open("wb") as so:
