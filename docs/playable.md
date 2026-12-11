@@ -122,11 +122,11 @@ The same MrbPlay route (bot, god mode, `-mrb-skip`, seed 1986) per level, in Rad
 | 0-1 → 1-Intro → 1-1 (chained) | 1-Intro: 1 exception (`Player.Update` NRE) | 1-Intro: none | **Radical**; 0-1's `Enemy.ManageAI` NREs are in both (9 / 5) |
 | 5-4 → 5-5 → 6-1 (chained) | 6-1 natural, 523 s, 1 exception (`AnimatedSprite.Activate` NRE) | 6-1 natural, 489 s, none | **Radical** (the exception); 6-1 ends in both this way |
 
-**6-1 in Radical, started on its own:** by 20 s Radical's bot is already at the three cops (x 14) while Unity's is still walking in; from there the runs part. The bot ends at the left edge of the locked camera (x 5.4, camera at 14.2) holding a destroyed target, with two targets left, and the cop at 14.7 stays `Idle` though it is visible, has its controls and targets the bot; in Unity the fight stays at x 14-24 and the level goes on. Not root-caused yet; `-mrb-dump-every 5` on both sides shows it. Reached from 5-4, 6-1 ends in both engines, so the stall depends on how the run gets there.
+**6-1 in Radical, started on its own:** the stall above was on a Radical from before radical#493 (script start order), #486 (Unity's first frame) and #497 (the frame audio clock). It is gone on main `0fe20e59` with the same GameAssembly, bot and seed: 6-1 alone ends naturally there at 399 s (Unity: 384 s), and at 438 s with the fixes below. The runs parted by timing (the bot reached the cops early), so it was one of those three; which one wasn't bisected.
 
-**The two Radical-only exceptions:**
-- 1-Intro: `Player.Update` throws once, on the frame 1-Intro loads, in the player carried over from 0-1. dn2cpp gives no line, so the null field isn't known yet.
-- 6-1: `AnimatedSprite.Activate` throws because `sprite_renderer`, which is set in its `Awake`, is null. It comes from `CameraCheckpoint.CheckObjects`, which sends `Activate` to an `active_objects` entry that is already active. The candidates (the `Moto` objects and `KidFlyingprefab0`) all start inactive and have a SpriteRenderer. So in Radical one of them is active, but its `AnimatedSprite.Awake` hasn't run, or hasn't run yet, when the message arrives.
+**The two Radical-only exceptions: Radical's, fixed in Radical (MRB needs no change):**
+- 1-Intro, `Player.Update`: the null is `GameManager.camera_following` (found with gdb on `dn2cpp_throw_null_reference`). 1-Intro's `GameManager.Awake` sets it from a camera with no CameraFollowing, then `ResetPlayers()` `Destroy`s the player carried over from 0-1. Unity disables a destroyed object's scripts at once, so that player never updates again; Radical destroyed after LateUpdate and ran its Update. Fixed by radical#504 (Unity's Destroy timing, with the `destroy-timing` conformance probe): the 0-1 → 1-Intro chain has no exception in 1-Intro.
+- 6-1, `AnimatedSprite.Activate`: one `CameraCheckpoint`'s `active_objects` holds the **Moto prefab asset** (the scene data references `Moto.prefab` by GUID), not a scene object. `CheckObjects` sees it `activeSelf` and sends it `Activate`. Unity sends nothing to an asset (it is in no hierarchy); Radical ran the asset's script, which had never woken. Fixed by radical#505 (the `asset-object` conformance probe): the 5-4 → 5-5 → 6-1 chain plays 6-1 to its end (387 s) with no exception.
 
 ## The gate route
 
@@ -213,10 +213,10 @@ The real game's saves (BinaryFormatter, 5.3 type names: `Assembly-CSharp`, `msco
 
 ## What is left, most important first
 
-1. **6-1 stalls in Radical and not in Unity** (above): the one level where the A/B points at Radical. The other stalls (2-1, 3-2, 4-2) and the bosses end the same way in Unity's player: the bot's limits, not Radical's.
+1. **No level stalls only in Radical** now: 6-1 started on its own ends on Radical's main (above). The stalls in 2-1, 3-2 and 4-2 and the bosses end the same way in Unity's player: the bot's limits, not Radical's.
 2. **8-1's `Storm` NRE** is the game's own race, not Radical's: the checkpoint at the end of the street sends `Activate` to `Storm` (no new storms) and to `CrossfadeLights1`, which destroys `World Light` and `World Light - Background` (the two lights `Storm` fades) once the camera passes it. A storm still flashing at that moment reads a destroyed `Light` every frame; Unity would throw the same. A deterministic rerun of 8-1 (`-mrb-story 'Level 8-1'`) destroys the lights at the same point with no storm running and no exception.
 3. **Bosses**: the bot can't beat 1-3, 3-4 (the Machine), 5-5, 7-3, 8-4, 8-5, in Unity's player either; scripted inputs per boss would prove them.
 4. **Survival**: 0-9 load and play in both engines, but with god mode a survival never ends, so its score screen isn't reached.
-5. **The 1-Intro and 6-1 exceptions** (one each, Radical-only; what is known is above).
+5. **The 1-Intro and 6-1 exceptions** (one each, Radical-only): causes found, fixed by radical#504 and #505 (above), until those merge.
 6. **Gamepads**: an XInput pad plays the menus and the Tutorial by script ("Input"); other pads (DualShock through DirectInput names) not tried.
 7. **U2's player** (`pipeline.py u2`): the full story runs on it as on U0's, the same through 5-1 ("U0 and U2"); from 5-2 on they part through Radical's sub-emitter seeding, which takes the target system's instance id (not a data difference).
