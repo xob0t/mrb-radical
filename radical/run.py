@@ -29,6 +29,7 @@ import datetime as dt
 import json
 import os
 import re
+import shlex
 import statistics
 import subprocess
 import sys
@@ -43,6 +44,9 @@ import paths  # noqa: E402
 from check import DEFAULT_ROUTE  # noqa: E402
 
 FPS = 60
+# Unity's persistentDataPath is <LocalLow>/<company>/<product>; Radical's is the same under <work>/sandbox.
+SAVE_COMPANY = "Le Cartel Studio"
+SAVE_PRODUCT = "Mother Russia Bleeds"
 
 
 def route_frames(route):
@@ -55,13 +59,14 @@ def route_frames(route):
 
 
 def scene_spans(lines):
-    """[(scene, first line, last line)] from MrbDiag's load/loaded markers; the boot scene starts at line 0."""
+    """[(scene, first line, last line)] from MrbDiag's load/loaded markers (MrbPlay's scene markers in a play run);
+    the boot scene starts at line 0."""
     spans, cur, start = [], None, 0
     for i, line in enumerate(lines):
-        m = re.search(r"MRB_DIAG (?:start .*route=([^@;]+)@|load (.+?) frame=)", line)
+        m = re.search(r"MRB_DIAG (?:start .*route=([^@;]+)@|load (.+?) frame=)|MRB_PLAY scene (.+?) frame=", line)
         if not m:
             continue
-        name = m.group(1) or m.group(2)
+        name = m.group(1) or m.group(2) or m.group(3)
         if cur is not None:
             spans.append((cur, start, i))
         cur, start = name.strip(), i
@@ -71,9 +76,14 @@ def scene_spans(lines):
 
 
 def frame_spans(lines):
-    """{scene: (first frame, last frame)} from MrbDiag's load markers."""
+    """{scene: (first frame, last frame)} from MrbDiag's load markers (MrbPlay's in a play run: the first span of each
+    scene)."""
     loads = []
     for line in lines:
+        m = re.search(r"MRB_PLAY scene (.+?) frame=(\d+)", line)
+        if m:
+            loads.append((m.group(1).strip(), int(m.group(2))))
+            continue
         m = re.search(r"MRB_DIAG loaded (.+) frame=(\d+)", line)
         if m:
             loads.append((m.group(1).strip(), int(m.group(2))))
@@ -83,7 +93,7 @@ def frame_spans(lines):
             loads.append((m.group(1).strip(), 0))
     out = {}
     for i, (name, f) in enumerate(loads):
-        out[name] = (f, loads[i + 1][1] if i + 1 < len(loads) else 1 << 30)
+        out.setdefault(name, (f, loads[i + 1][1] if i + 1 < len(loads) else 1 << 30))
     return out
 
 
@@ -147,7 +157,13 @@ def main():
                     "must not exist yet")
     ap.add_argument("--wav", action="store_true", help="mix to <run>/out.wav (frame-driven) and don't mute the game")
     ap.add_argument("--save", type=Path, help="a Savegame.nekro (this port's format) to start the run from")
+    ap.add_argument("--play", metavar="ARGS", help="play instead of the scene route: MrbPlay's flags "
+                    "(radical/compat/MrbPlay.cs), for example \"-mrb-story 'Level 1-1' -mrb-bot -mrb-god\"; needs --frames")
+    ap.add_argument("--input", type=Path, help="a Radical input script (RADICAL_INPUT_SCRIPT) to drive the keyboard and pads")
+    ap.add_argument("--shots-at", metavar="FRAMES", help="Radical's own screenshots at these frames (RADICAL_RENDER_SHOT)")
     a = ap.parse_args()
+    if a.play is not None and not a.frames:
+        sys.exit("--play needs --frames: MrbPlay quits by itself (-mrb-until), --frames caps a run that doesn't get there")
 
     radical_root = locate.radical(needs=("pipeline",), exe=True)
     exe = radical_root / "build" / "radical.exe"
@@ -165,22 +181,38 @@ def main():
         sys.exit(f"{out} exists: give a new run folder (Radical keeps saves in it between runs)")
     (out / "shots").mkdir(parents=True)
     if a.save:
-        (out / "work" / "run").mkdir(parents=True)
-        (out / "work" / "run" / "Savegame.nekro").write_bytes(a.save.read_bytes())
+        # The game keeps its save in persistentDataPath (radical/compat/MrbSaves.cs): Radical's sandbox.
+        save_dir = out / "work" / "sandbox" / SAVE_COMPANY / SAVE_PRODUCT
+        save_dir.mkdir(parents=True)
+        (save_dir / "Savegame.nekro").write_bytes(a.save.read_bytes())
     frames = a.frames or route_frames(a.scenes)
     audio = f"wav:{(out / 'out.wav').resolve()}" if a.wav else "null"
     env = dict(os.environ, RADICAL_WINDOW="hidden", RADICAL_AUDIO=audio, RADICAL_FIXED_DT=str(FPS))
+    if a.input:
+        env["RADICAL_INPUT_SCRIPT"] = str(a.input.resolve())
+    if a.shots_at:
+        env["RADICAL_RENDER_SHOT"] = a.shots_at
+        env["RADICAL_RENDER_PROBE_DIR"] = str((out / "frames").resolve())
     cmd = [str(exe), "--game", str(game), "--game-assembly", str(ga), "--work", str(out / "work"), "--schemas",
-           str(schemas), "--frames", str(frames), "--",
-           "-mrb-diag", "-mrb-route", a.scenes, "-mrb-out", str(out / "shots")] + ([] if a.wav else ["-mrb-mute"]) + [
-           "-mrb-fps", str(FPS), "-mrb-res", "1280x720", "-mrb-dump", "-mrb-seed", "1986"]
+           str(schemas), "--frames", str(frames), "--"]
+    if a.play is not None:
+        cmd += ["-mrb-play", "-mrb-play-out", str((out / "play").resolve())] + shlex.split(a.play)
+    else:
+        cmd += ["-mrb-diag", "-mrb-route", a.scenes, "-mrb-out", str(out / "shots")] + ([] if a.wav else ["-mrb-mute"]) + [
+                "-mrb-fps", str(FPS), "-mrb-res", "1280x720", "-mrb-dump", "-mrb-seed", "1986"]
     print(f"run: {out} ({frames} frames)")
     flags = 0x00000040 | 0x08000000 if os.name == "nt" else 0  # IDLE_PRIORITY_CLASS, CREATE_NO_WINDOW
     with (out / "radical-stdout.txt").open("wb") as so:
         rc = subprocess.run(cmd, env=env, stdout=so, stderr=subprocess.STDOUT, creationflags=flags).returncode
     scenes = summarize(out, out / "work" / "run" / "radical.log")
-    summary = {"exit": rc, "frames": frames, "route": a.scenes, "sources": locate.sources(), "scenes": scenes}
+    summary = {"exit": rc, "frames": frames, "route": a.scenes if a.play is None else None, "play": a.play,
+               "sources": locate.sources(), "scenes": scenes}
+    if (out / "play" / "play.json").is_file():
+        summary["levels"] = json.loads((out / "play" / "play.json").read_text(encoding="utf-8"))["levels"]
     (out / "summary.json").write_text(json.dumps(summary, indent=1) + "\n", encoding="utf-8")
+    for lv in summary.get("levels", []):
+        print(f"  level {lv['scene']:<14} {lv['end']:<8} {lv['time_s']:>6} s  restarts {lv['restarts']}  "
+              f"exceptions {lv['exceptions']}  errors {lv['errors']}")
     for s in scenes:
         print(f"  {s['scene']:<12} engine-caught {s['engine_caught_exceptions']:>4}  logged {s['logged_exceptions']:>4}  "
               f"mrbdiag {s['mrbdiag_exceptions']}  p50 {s.get('p50_ms', '-')} ms  p99 {s.get('p99_ms', '-')} ms")

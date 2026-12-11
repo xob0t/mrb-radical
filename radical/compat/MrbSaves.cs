@@ -5,6 +5,11 @@
 // so the port takes BinaryFormatter out of the save path (radical/passes/Platform.cs): SaveData.Save and Load still open
 // Savegame.nekro in the working directory as the game does, but its Serialize and Deserialize calls come here.
 //
+// Where: SaveData opens "Savegame.nekro" in the working directory; the platform pass sends that File.Open here
+// (Open below), which keeps a relative path under Application.persistentDataPath. So the save is in Radical's sandbox
+// (<work>/sandbox/<company>/<product>/) on PC and in the app's data folder on the Vita, never in the folder the player
+// was started from, which for the real game holds the player's real save.
+//
 // The format is this port's own (a magic, a version, then SaveData's fields in order). A file in another format, such
 // as the real game's BinaryFormatter save, is refused with a SerializationException, which SaveData.Load already
 // catches: the game then starts from defaults, as it does with no save. Radical runs the game in its own sandboxed
@@ -21,6 +26,22 @@ namespace MrbRadical
     {
         const uint Magic = 0x5242524D;  // "MRBR"
         const int Format = 1;
+
+        // In place of File.Open(path, mode, access, share) in SaveData.Save and Load: a relative path goes under
+        // persistentDataPath.
+        public static FileStream Open(string path, FileMode mode, FileAccess access, FileShare share)
+        {
+            return File.Open(SavePath(path), mode, access, share);
+        }
+
+        public static string SavePath(string path)
+        {
+            if (Path.IsPathRooted(path)) return path;
+            string dir = UnityEngine.Application.persistentDataPath;
+            if (string.IsNullOrEmpty(dir)) return path;
+            Directory.CreateDirectory(dir);
+            return Path.Combine(dir, path);
+        }
 
         // In place of BinaryFormatter.Serialize(Stream, object) (the formatter is the call's receiver, unused).
         public static void Serialize(BinaryFormatter formatter, Stream stream, object graph)

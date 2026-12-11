@@ -11,6 +11,10 @@
 //   - SaveData.Save and SaveData.Load call BinaryFormatter.Serialize and Deserialize, which Radical's frozen
 //     BinaryFormatter can't do for SaveData (ISerializable, Dictionary). Those two calls go to MrbRadical.MrbSaves
 //     (radical/compat/MrbSaves.cs), which takes the same stack: the formatter, the stream, the object.
+//   - Both open "Savegame.nekro" with File.Open, a path relative to the working directory. A player started from the
+//     game's own folder would then read and overwrite the real game's save there. The File.Open calls go to
+//     MrbSaves.Open, which puts a relative path under Application.persistentDataPath (Radical's sandbox on PC, the
+//     app's data folder on the Vita), whatever the working directory.
 using System.Collections.Generic;
 using System.Linq;
 using Mono.Cecil;
@@ -51,11 +55,20 @@ static class Platform
         {
             MethodDefinition m = save.Methods.SingleOrDefault(x => x.Name == name && !x.HasParameters);
             if (m == null || !m.HasBody) { errors.Add("platform saves: NO MATCH (SaveData." + name + ")"); continue; }
-            int hits = 0;
+            int hits = 0, opens = 0;
             foreach (Instruction ins in m.Body.Instructions)
             {
                 var callee = ins.Operand as MethodReference;
                 if ((ins.OpCode != OpCodes.Callvirt && ins.OpCode != OpCodes.Call) || callee == null) continue;
+                if (callee.DeclaringType.FullName == "System.IO.File" && callee.Name == "Open" && callee.Parameters.Count == 4)
+                {
+                    var open = new MethodReference("Open", callee.ReturnType, saves) { HasThis = false };
+                    foreach (ParameterDefinition p in callee.Parameters) open.Parameters.Add(new ParameterDefinition(p.ParameterType));
+                    ins.Operand = open;
+                    opens++;
+                    log.Add("platform saves: SaveData." + name + ": File.Open -> " + Compat + ".MrbSaves.Open (persistentDataPath)");
+                    continue;
+                }
                 if (callee.DeclaringType.FullName != "System.Runtime.Serialization.Formatters.Binary.BinaryFormatter") continue;
                 if (callee.Name != "Serialize" && callee.Name != "Deserialize") continue;
                 var redirect = new MethodReference(callee.Name, callee.ReturnType, saves) { HasThis = false };
@@ -67,6 +80,7 @@ static class Platform
                 log.Add("platform saves: SaveData." + name + ": BinaryFormatter." + callee.Name + " -> " + Compat + ".MrbSaves." + callee.Name);
             }
             if (hits != 1) errors.Add("platform saves: SaveData." + name + ": " + hits + " BinaryFormatter calls, expected 1");
+            if (opens != 1) errors.Add("platform saves: SaveData." + name + ": " + opens + " File.Open calls, expected 1");
             changed.Add(m);
             n += hits;
         }
