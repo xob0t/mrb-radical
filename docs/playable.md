@@ -39,9 +39,25 @@ Boss levels: 1-3, 2-3, 3-4, 4-4, 5-5, 6-3, 7-3, 8-5 (each ends on the score scre
 - a level still running after `-mrb-level-time` seconds of game time is ended as the debug key N ends it (**forced**);
 - `play.json` per level: how it ended, its game time, restarts, assists, the furthest x, exceptions.
 
+What it logs when the bot is stuck (`MRB_PLAY stuck`): the colliders ahead, the camera checkpoints and their spawn groups, the camera, and the enemies the game counts, each with its Animator state. Options for looking into a level (all flags are in `MrbPlay.cs`'s header):
+
+- `-mrb-dump-every <s>`: every s seconds, every Enemy (life, AI type and state, Animator state, `is_visible` and `Renderer.isVisible`, the 15 s off-screen destroy timer, its target, whether `GameManager` counts it), the players (position, controls, Animator state, the bot's targets, its target, a weapon it seeks), the camera, and the colliders 4 units ahead of the bot;
+- `-mrb-boss-assist`: an enemy that outlives its assist (a boss whose code refuses damage outside its windows) is offered the same damage once a second until it dies; the boss's own `Damage` still decides which hit counts;
+- `-mrb-fps <n>`: `Time.captureFramerate`, for Unity's player (below).
+
 ```
 python -I radical/run.py --play "-mrb-story Tutorial -mrb-bot -mrb-god -mrb-skip -mrb-level-time 600 -mrb-until Menu -mrb-seed 1986" --frames 1500000
 ```
+
+### The same route in Unity's player (A/B)
+
+`radical/unity_play.py` runs a MrbPlay route in U0's Unity 6 player: a silent copy of the player (`tools/upgrade/check.py`'s, with its hidden desktop, muted audio, PlayerPrefs, real save and LocalLow kept and put back) with the `MRB.Game.dll`, `MRB.Firstpass.dll` and `MrbRadical.dll` that `radical/build.py` made, so the hooks are in, at 1/60 s a frame (`-mrb-fps 60`). A level that ends in one engine and stalls in the other with the same bot and seed points at the engine; the same stall in both is the bot or the game. Unity plays 600 s of a level in about a minute.
+
+```
+python -I radical/unity_play.py --play "-mrb-story 'Level 6-1' -mrb-bot -mrb-god -mrb-skip -mrb-level-time 600 -mrb-until 'Level 6-2' -mrb-seed 1986"
+```
+
+Output in `<main checkout>/work/check/unity6-play-<time>/` (`player.log` has the `MRB_PLAY` lines, `play/` the shots). MrbSaves' save goes to Unity's persistentDataPath (LocalLow): check.py reports it as a LocalLow change and puts LocalLow back.
 
 ## Level by level (2026-12-11)
 
@@ -86,7 +102,31 @@ The whole story from the Tutorial to Level 8-5 and back to the menu in one run (
 
 22 of 34 scenes end by themselves; the 12 forced ones are 8 boss fights and 4 levels where the bot stalls. In the first full pass (before radical#479 and the assists) 4-4 ended naturally, 4-3 didn't (its trains never left: `Renderer.isVisible` was always true). Every level's shots (one a minute) show it drawn, lit and with its HUD, with no black or missing screens; side by side with the Unity 6 player only on the check route's seven levels ([radical.md](radical.md)), not yet for the others.
 
-Survival 0-9 are not played yet.
+### Radical against Unity, level by level (2026-12-11)
+
+The same MrbPlay route (bot, god mode, `-mrb-skip`, seed 1986) per level, in Radical (main with radical#473, #489-#492) and in Unity's player (`unity_play.py`); end, game time and furthest x:
+
+| Level | Radical | Unity | Verdict |
+|---|---|---|---|
+| 2-1 | natural, 491 s, x 274 | forced, x 180 | not Radical (the bot gets further in Radical) |
+| 3-2 | forced, x 29.9 | forced, x 29.9 | the bot |
+| 4-2 | forced, x 122.1 | forced, x 122.0 | the bot |
+| 4-4 | natural, 289 s | natural, 232 s | ends in both |
+| 6-2 | natural, 475 s, 216 exceptions | natural, 385 s, 184 exceptions | ends in both; `Enemy.UpdateAI` NRE in both: the game's |
+| 6-1 | **forced, x 14.3** | natural, 375 s, x 145.9 | **Radical** (below) |
+| 1-3, 3-4, 5-5, 7-3, 8-5 | forced | forced, same x | the bot (bosses) |
+| 8-4 | forced | forced | the bot: the Father can only be hit from the air while he climbs his ladder, and the bot never jumps |
+| 8-6 (good ending) | natural, 36 s, then the menu | natural, 37 s | ends in both |
+| Survival 0-9 | forced at 300 s (god mode: no end) | the same, same x | play in both; Survival 5's exceptions in both (72 / 107) |
+| 1-Intro (started on its own) | natural, no exception | natural, no exception | its exception needs the run from 0-1 (below) |
+| 0-1 → 1-Intro → 1-1 (chained) | 1-Intro: 1 exception (`Player.Update` NRE) | 1-Intro: none | **Radical**; 0-1's `Enemy.ManageAI` NREs are in both (9 / 5) |
+| 5-4 → 5-5 → 6-1 (chained) | 6-1 natural, 523 s, 1 exception (`AnimatedSprite.Activate` NRE) | 6-1 natural, 489 s, none | **Radical** (the exception); 6-1 ends in both this way |
+
+**6-1 in Radical, started on its own:** by 20 s Radical's bot is already at the three cops (x 14) while Unity's is still walking in; from there the runs part. The bot ends at the left edge of the locked camera (x 5.4, camera at 14.2) holding a destroyed target, with two targets left, and the cop at 14.7 stays `Idle` though it is visible, has its controls and targets the bot; in Unity the fight stays at x 14-24 and the level goes on. Not root-caused yet; `-mrb-dump-every 5` on both sides shows it. Reached from 5-4, 6-1 ends in both engines, so the stall depends on how the run gets there.
+
+**The two Radical-only exceptions:**
+- 1-Intro: `Player.Update` throws once, on the frame 1-Intro loads, in the player carried over from 0-1. dn2cpp gives no line, so the null field isn't known yet.
+- 6-1: `AnimatedSprite.Activate` throws because `sprite_renderer`, which is set in its `Awake`, is null. It comes from `CameraCheckpoint.CheckObjects`, which sends `Activate` to an `active_objects` entry that is already active. The candidates (the `Moto` objects and `KidFlyingprefab0`) all start inactive and have a SpriteRenderer. So in Radical one of them is active, but its `AnimatedSprite.Awake` hasn't run, or hasn't run yet, when the message arrives.
 
 ## The gate route
 
@@ -98,7 +138,7 @@ Survival 0-9 are not played yet.
            "-mrb-level-time", "15", "-mrb-until", "Menu", "-mrb-seed", "1986", "-mrb-play-shots", "10"]}
 ```
 
-with `"traces": ["MRB_PLAY "]` and, in the game's `env`, `RADICAL_FIXED_DT=60` and `RADICAL_AUDIO_CLOCK=frames` (without the second the route doesn't replay: [radical.md](radical.md)). `gate.py --games mrb --routes story-warp,check --replay 3` on a Radical with the fixes above: both routes PASS, all three runs identical; 34 scenes, one exception (1-Intro's).
+with `"traces": ["MRB_PLAY "]` and, in the game's `env`, `RADICAL_FIXED_DT=60` (Radical mixes the null audio output on game frames in such a run since radical#497; before it, the route didn't replay: [radical.md](radical.md)). `gate.py --games mrb --routes story-warp,check --replay 3` on a Radical with the fixes above: both routes PASS, all three runs identical; 34 scenes, one exception (1-Intro's).
 
 ## U0 and U2
 
@@ -135,10 +175,10 @@ The real game's saves (BinaryFormatter, 5.3 type names: `Assembly-CSharp`, `msco
 
 ## What is left, most important first
 
-1. **The levels the bot doesn't finish** (table): 2-1, 3-2, 4-2, 6-2 stall for reasons not yet looked into (a spawn group that doesn't trigger in 6-2 and 8-1 may be one cause); 4-4's enemies out of the level may be a physics difference. Each needs a look with `-mrb-play` and the stuck log (checkpoints, enemies, camera).
+1. **6-1 stalls in Radical and not in Unity** (above): the one level where the A/B points at Radical. The other stalls (2-1, 3-2, 4-2) and the bosses end the same way in Unity's player: the bot's limits, not Radical's.
 2. **8-1's `Storm` NRE** is the game's own race, not Radical's: the checkpoint at the end of the street sends `Activate` to `Storm` (no new storms) and to `CrossfadeLights1`, which destroys `World Light` and `World Light - Background` (the two lights `Storm` fades) once the camera passes it. A storm still flashing at that moment reads a destroyed `Light` every frame; Unity would throw the same. A deterministic rerun of 8-1 (`-mrb-story 'Level 8-1'`) destroys the lights at the same point with no storm running and no exception.
-3. **Bosses**: the bot can't beat 1-3, 3-4 (the Machine), 5-5, 7-3, 8-4 (BossFather takes no damage from the bot), 8-5; a human can. Scripted inputs per boss would prove them.
-4. **Survival 0-9**, the score screens' records and the credits after 8-6 (the good ending) aren't played yet.
-5. **The 1-Intro and 6-1 exceptions** (one each).
+3. **Bosses**: the bot can't beat 1-3, 3-4 (the Machine), 5-5, 7-3, 8-4, 8-5, in Unity's player either; scripted inputs per boss would prove them.
+4. **Survival**: 0-9 load and play in both engines, but with god mode a survival never ends, so its score screen isn't reached.
+5. **The 1-Intro and 6-1 exceptions** (one each, Radical-only; what is known is above).
 6. **Gamepads** tested only by hand.
 7. **U2's player** (`pipeline.py u2`): the warp route runs on it as on U0's (above); the full story (600 s a level) not yet.

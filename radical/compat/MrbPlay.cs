@@ -27,6 +27,13 @@
 //                                 its actions (Start, Punch, Jump, Horizontal, ...): what a keyboard or pad reaches
 //   -mrb-seed <n>                 UnityEngine.Random seeded with n at every scene change (a gate route's determinism)
 //   -mrb-play-out <dir>           where play.json and the shots go (default: mrb-play in the working directory)
+//   -mrb-boss-assist              an enemy that outlives its assist (a boss whose own code refuses damage outside its
+//                                 windows) is offered the same damage again every second of game time until it dies;
+//                                 the boss's code still decides which hit counts, so its phases and ending run as in play
+//   -mrb-dump-every <s>           every s seconds of a level, log every Enemy (life, AI type and state, Animator state,
+//                                 whether GameManager counts it) and the players: what a stall that isn't "stuck" is
+//   -mrb-fps <n>                  Time.captureFramerate = n: game time advances 1/n s a frame whatever the real time,
+//                                 for Unity's player (radical/unity_play.py); Radical runs take RADICAL_FIXED_DT instead
 //
 // Log lines: "MRB_PLAY ...". play.json: per level, how it ended (natural: the game ended it; forced: -mrb-level-time;
 // open: still running at the end), its game time, restarts, the bot's furthest x, and the exceptions and errors logged.
@@ -42,10 +49,11 @@ namespace MrbRadical
     public static class MrbPlay
     {
         static bool checkedArgs, on;
-        internal static bool God, Bot, Skip, InputLog;
+        internal static bool God, Bot, Skip, InputLog, BossAssist;
         internal static string Story, Until = "Menu", Out;
         internal static int Character = 1, Difficulty = 2, Seed = -1;
-        internal static float LevelTime, ShotEvery;
+        internal static float LevelTime, ShotEvery, DumpEvery;
+        internal static int Fps;
         internal static MrbPlayRunner Runner;
 
         static string[] args;
@@ -77,6 +85,7 @@ namespace MrbRadical
             Bot = Has("-mrb-bot");
             Skip = Has("-mrb-skip");
             InputLog = Has("-mrb-input-log");
+            BossAssist = Has("-mrb-boss-assist");
             Story = Arg("-mrb-story", null);
             Until = Arg("-mrb-until", "Menu");
             Character = (int)Float("-mrb-char", 1);
@@ -84,6 +93,8 @@ namespace MrbRadical
             Seed = (int)Float("-mrb-seed", -1);
             LevelTime = Float("-mrb-level-time", 0);
             ShotEvery = Float("-mrb-play-shots", 0);
+            DumpEvery = Float("-mrb-dump-every", 0);
+            Fps = (int)Float("-mrb-fps", 0);
             Out = Path.GetFullPath(Arg("-mrb-play-out", Path.Combine(Directory.GetCurrentDirectory(), "mrb-play")));
             return true;
         }
@@ -92,6 +103,7 @@ namespace MrbRadical
         public static void Boot()
         {
             if (!On() || Runner != null) return;
+            if (Fps > 0) Time.captureFramerate = Fps;
             var go = new GameObject("MrbPlay");
             UnityEngine.Object.DontDestroyOnLoad(go);
             Runner = go.AddComponent<MrbPlayRunner>();
@@ -323,6 +335,8 @@ namespace MrbRadical
                 // The player object carries over from the last level; it is placed at this level's spawn once it starts.
                 if (p != null && p.ground_box != null && p.controls_activated && cur.Time > 2f)
                     cur.MaxX = Mathf.Max(cur.MaxX, p.ground_box.transform.position.x);
+                if (MrbPlay.BossAssist) BossAssistStep();
+                if (MrbPlay.DumpEvery > 0f && cur.Time >= nextDump) { nextDump = cur.Time + MrbPlay.DumpEvery; DumpState(); }
                 if (MrbPlay.ShotEvery > 0 && cur.Time >= nextShot)
                 {
                     Shot("t" + ((int)cur.Time).ToString("D4"));
@@ -507,11 +521,16 @@ namespace MrbRadical
             return true;
         }
 
+        // A field of the game's code, private ones too and those of a base class, by reflection ("?" when there's none).
         static object Field(object o, string name)
         {
-            var f = o.GetType().GetField(name, System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic |
-                                               System.Reflection.BindingFlags.Public);
-            return f == null ? "?" : f.GetValue(o);
+            for (var t = o.GetType(); t != null; t = t.BaseType)
+            {
+                var f = t.GetField(name, System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic |
+                                         System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.DeclaredOnly);
+                if (f != null) return f.GetValue(o);
+            }
+            return "?";
         }
 
         // What the level's progression waits on: the camera checkpoints and their spawn groups, and the enemies the
@@ -566,8 +585,21 @@ namespace MrbRadical
             }
             var es = new StringBuilder();
             foreach (var e in GameManager.enemies)
-                if (e != null) es.Append(Path0(e.transform)).Append(string.Format(Inv, "@({0:F1},{1:F1}) ", e.transform.position.x, e.transform.position.y));
+                if (e != null) es.Append(Path0(e.transform)).Append(string.Format(Inv, "@({0:F1},{1:F1})", e.transform.position.x, e.transform.position.y))
+                    .Append('[').Append(AnimState(e.transform.parent != null ? e.transform.parent : e.transform)).Append("] ");
             Debug.Log("MRB_PLAY enemies: " + es);
+        }
+
+        // The current state of the first Animator under `root`, named when a clip of its controller has the state's name
+        // (MRB names its states after their clips), else its hash: a boss stuck in a state with no way out shows here.
+        static string AnimState(Transform root)
+        {
+            var a = root.GetComponentInChildren<Animator>();
+            if (a == null || a.runtimeAnimatorController == null || !a.isActiveAndEnabled) return "-";
+            int h = a.GetCurrentAnimatorStateInfo(0).shortNameHash;
+            foreach (var c in a.runtimeAnimatorController.animationClips)
+                if (c != null && Animator.StringToHash(c.name) == h) return c.name;
+            return "#" + h;
         }
 
         // The bot can't beat some enemies (bosses with a trick, an enemy out of its reach): after eight stuck tries in
@@ -596,7 +628,87 @@ namespace MrbRadical
                 Path0(best.transform), life, best.ground_box.transform.position.x, best.ground_box.transform.position.y, tries));
             best.Damage(life);
             if (cur != null) cur.Assists++;
+            if (MrbPlay.BossAssist && best.GetLife() > 0f && persistent != best)
+            {
+                persistent = best;
+                persistentNext = cur != null ? cur.Time + 1f : 0f;
+                Debug.Log(string.Format(Inv, "MRB_PLAY boss-assist {0} life={1:F1}: damage offered every second", Path0(best.transform), best.GetLife()));
+            }
             return true;
+        }
+
+        float nextDump;
+
+        void DumpState()
+        {
+            var sb = new StringBuilder();
+            foreach (var e in UnityEngine.Object.FindObjectsByType<Enemy>(FindObjectsSortMode.InstanceID))
+            {
+                if (e == null || !e.gameObject.activeInHierarchy) continue;
+                Vector3 at = e.ground_box != null ? e.ground_box.transform.position : e.transform.position;
+                bool counted = false;
+                foreach (var g in GameManager.enemies)
+                    if (g != null && g.transform.parent == e.transform.parent) { counted = true; break; }
+                sb.Append(Path0(e.transform)).Append(string.Format(Inv, "@({0:F1},{1:F1}) life={2:F1} ai={3}/{4} anim={5} enabled={6} counted={7} visible={8}/{9} vtimer={10} controls={11} target={12}; ",
+                    at.x, at.y, e.GetLife(), e.ai_type, e.ai != null ? e.ai.GetState().ToString() : "-", AnimState(e.transform),
+                    e.enabled, counted, e.is_visible, e.sprite_renderer != null && e.sprite_renderer.isVisible, Field(e, "visible_timer"),
+                    e.controls_activated, Named(Field(e, "target_script"))));
+            }
+            var cam = Camera.main;
+            Debug.Log(string.Format(Inv, "MRB_PLAY dump t={0:F1} camera=({3:F1},{4:F1}) enemies={1}: {2}", cur.Time, GameManager.enemies.Count, sb,
+                                    cam != null ? cam.transform.position.x : 0f, cam != null ? cam.transform.position.y : 0f));
+            var ps = new StringBuilder();
+            foreach (var p in GameManager.GetAvailablePlayers())
+                if (p != null)
+                    ps.Append(Path0(p.transform)).Append(string.Format(Inv, "@({0:F1},{1:F1}) controls={2} anim={3} special={4} run={5} sample={6} detected={7} targets={8} target={9} seek_weapon={10} vomiting={11}; ",
+                        p.ground_box != null ? p.ground_box.transform.position.x : 0f, p.ground_box != null ? p.ground_box.transform.position.y : 0f,
+                        p.controls_activated, AnimState(p.transform), p.special, p.run, p.sample, p.enemies_detected,
+                        Field(p, "targets") is System.Collections.ICollection ? ((System.Collections.ICollection)Field(p, "targets")).Count.ToString() : "?",
+                        Named(Field(p, "target_script")), Named(Field(p, "seek_weapon")), Named(Field(p, "target_vomiting"))));
+            Debug.Log("MRB_PLAY dump players: " + ps);
+            var first = FirstPlayer();
+            if (first != null && first.ground_box != null)
+            {
+                Vector2 from = first.ground_box.transform.position;
+                var sb2 = new StringBuilder();
+                foreach (var h in Physics2D.LinecastAll(from, from + new Vector2(4f, 0f)))
+                    if (h.collider != null && h.collider.transform.root != first.transform.root)
+                        sb2.Append(Path0(h.collider.transform)).Append('<').Append(h.collider.GetType().Name).Append(',')
+                           .Append(LayerMask.LayerToName(h.collider.gameObject.layer)).Append(h.collider.isTrigger ? ",trigger" : "")
+                           .Append(h.collider.enabled ? "" : ",disabled")
+                           .Append(string.Format(Inv, " ({0:F1},{1:F1})-({2:F1},{3:F1})> ", h.collider.bounds.min.x, h.collider.bounds.min.y,
+                                                 h.collider.bounds.max.x, h.collider.bounds.max.y));
+                Debug.Log("MRB_PLAY dump ahead 4: " + sb2);
+            }
+        }
+
+        static string Named(object o)
+        {
+            var c = o as Component;
+            if (c != null) return Path0(c.transform);
+            return o == null ? "null" : o.ToString();
+        }
+
+        // -mrb-boss-assist: the enemy that outlived its assist, offered its life in damage once a second (Damage, the
+        // game's own entry point; its override refuses it while the boss is invulnerable).
+        Enemy persistent;
+        float persistentNext;
+
+        void BossAssistStep()
+        {
+            if (persistent == null || cur == null) { persistent = null; return; }
+            float life = persistent.GetLife();
+            if (life <= 0f || !persistent.isActiveAndEnabled)
+            {
+                Debug.Log(string.Format(Inv, "MRB_PLAY boss-assist {0} done life={1:F1} t={2:F1}", Path0(persistent.transform), life, cur.Time));
+                persistent = null;
+                return;
+            }
+            if (cur.Time < persistentNext) return;
+            persistentNext = cur.Time + 1f;
+            persistent.Damage(life);
+            if (persistent != null && persistent.GetLife() != life)
+                Debug.Log(string.Format(Inv, "MRB_PLAY boss-assist hit {0} life {1:F1} -> {2:F1} t={3:F1}", Path0(persistent.transform), life, persistent.GetLife(), cur.Time));
         }
 
         static readonly System.Globalization.CultureInfo Inv = System.Globalization.CultureInfo.InvariantCulture;

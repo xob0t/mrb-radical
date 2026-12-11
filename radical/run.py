@@ -187,8 +187,8 @@ def main():
         (save_dir / "Savegame.nekro").write_bytes(a.save.read_bytes())
     frames = a.frames or route_frames(a.scenes)
     audio = f"wav:{(out / 'out.wav').resolve()}" if a.wav else "null"
-    # The mixer runs on game frames, not the wall clock (null output defaults to real time): when a sound stops
-    # decides when the game adds AudioSources, so a real-time mixer changes instance ids and the run doesn't replay.
+    # The mixer on game frames: Radical's default in a deterministic run since radical#497; set here for older ones (a
+    # wall-clock mixer changes when the game adds AudioSources, so instance ids shift and the run doesn't replay).
     env = dict(os.environ, RADICAL_WINDOW="hidden", RADICAL_AUDIO=audio, RADICAL_FIXED_DT=str(FPS),
                RADICAL_AUDIO_CLOCK="frames")
     if a.input:

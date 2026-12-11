@@ -170,9 +170,16 @@ def _mrb_running():
     return paths.EXE_NAME.lower() in r.stdout.lower()
 
 
-def run(scenes=None, real=False, frames=None):
+def run(scenes=None, real=False, frames=None, player=None, game_args=None, kind=None, timeout=TIMEOUT_S):
+    """player: a prepared player folder (a silent_copy) instead of the build's; game_args: the arguments after the
+    window settings instead of MrbDiag's route ('{out}' in them is the run folder); kind: the run folder's prefix."""
     route = scenes or DEFAULT_ROUTE
-    if real:
+    if player is not None:
+        exe = Path(player) / paths.EXE_NAME
+        if not exe.is_file():
+            raise SystemExit(f'check: no player at {exe}')
+        kind = kind or 'custom'
+    elif real:
         import realgame
 
         exe = realgame.prepare()
@@ -208,8 +215,12 @@ def run(scenes=None, real=False, frames=None):
     cwd = out / 'cwd'
     cwd.mkdir()
     args = [str(exe), '-logFile', str(out / 'player.log'), '-screen-width', '1280', '-screen-height', '720',
-            '-screen-fullscreen', '0', '-mrb-diag', '-mrb-route', route, '-mrb-out', str(out), '-mrb-mute',
-            '-mrb-fps', os.environ.get('MRB_CHECK_FPS', '60'), '-mrb-res', '1280x720', '-mrb-pace', '-mrb-dump', '-mrb-seed', '1986']
+            '-screen-fullscreen', '0']
+    if game_args is not None:
+        args += [a.replace('{out}', str(out)) for a in game_args]
+    else:
+        args += ['-mrb-diag', '-mrb-route', route, '-mrb-out', str(out), '-mrb-mute', '-mrb-fps',
+                 os.environ.get('MRB_CHECK_FPS', '60'), '-mrb-res', '1280x720', '-mrb-pace', '-mrb-dump', '-mrb-seed', '1986']
     env = dict(os.environ)
     env['SteamAppId'] = env['SteamGameId'] = paths.APP_ID  # never a relaunch through Steam, whatever runs
     t0 = time.monotonic()
@@ -226,9 +237,9 @@ def run(scenes=None, real=False, frames=None):
                 if audio_modules:
                     p.kill()
                     raise SystemExit('check: the player opened the audio stack; stopped it')
-                code = p.wait(TIMEOUT_S)
+                code = p.wait(timeout)
             if code is None:
-                log(f'check: timed out after {TIMEOUT_S} s; killing the run')
+                log(f'check: timed out after {timeout} s; killing the run')
     finally:
         reg_after = _reg_read()
         _reg_delete(REG_KEY)
@@ -256,7 +267,7 @@ def run(scenes=None, real=False, frames=None):
         if low_backup.exists():
             shutil.copytree(low_backup, low)
     diag = out / 'diag.json'
-    summary = {'player': kind, 'exe': str(exe), 'route': route, 'exit': code, 'seconds': round(seconds),
+    summary = {'player': kind, 'exe': str(exe), 'route': route if game_args is None else None, 'exit': code, 'seconds': round(seconds),
                'problems': problems, 'audio_modules': audio_modules, 'diag': json.loads(diag.read_text()) if diag.is_file() else None}
     (out / 'summary.json').write_text(json.dumps(summary, indent=1))
     log(f'check: {kind} exit {code} after {seconds:.0f} s; {out}')
