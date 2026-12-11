@@ -345,6 +345,18 @@ def font(ctx, v, o):
 
 
 SHAPE_BOX = 5  # ParticleSystemShapeType.Box
+MIN_LIFETIME = 1e-4  # the editor's floor for a particle's start lifetime
+UV_LAST_FRAME = 0.9999  # float32 0.9998999834060669, as U0 has it
+
+
+def procedural_53(v) -> bool:
+    """Whether 5.3 could simulate this (local-space) system procedurally, and so cull it off screen."""
+    def on(module):
+        return bool(v.get(module, {}).get('enabled'))
+    return not (on('SubModule') or on('CollisionModule') or on('ClampVelocityModule')
+                or (on('ForceModule') and v['ForceModule'].get('randomizePerFrame')))
+
+
 
 
 def particle_system(ctx, v, o):
@@ -353,11 +365,25 @@ def particle_system(ctx, v, o):
     v['autoRandomSeed'] = v['randomSeed'] == 0
     local = bool(v['moveWithTransform'])  # 5.3: true = local simulation space
     v['moveWithTransform'] = 0 if local else 1
-    # 5.5 added these; the editor's upgrade keeps how 5.3 behaved: a local system is culled when off screen
-    # (Automatic... Pause, 1) and inherits its Rigidbody's velocity; a world system always simulates (3) and takes
-    # its Transform's velocity (U0's data: 2 and 47 systems).
-    v['cullingMode'] = 1 if local else 3
+    # 5.5 added these; the editor's upgrade keeps how 5.3 behaved. 5.3 culled a system off screen only when it could
+    # simulate it procedurally: local space, and none of sub-emitters, collision, a force randomized per frame or a
+    # velocity limit. Such a system gets Pause and Catch-up (1); any other always simulates (3). It inherits its
+    # Rigidbody's velocity when local and its Transform's when world. U0's data: of 6 local systems, the 2 procedural
+    # ones get 1, and the 3 with sub-emitters and 1 with a per-frame random force get 3; all 158 world ones get 3.
+    v['cullingMode'] = 1 if local and procedural_53(v) else 3
     v['emitterVelocityMode'] = 1 if local else 0
+    # Two constants with a 0 lower bound: the editor raises it to its floor (U0's data: 7 systems, 0 -> 0.0001).
+    life = min_max_curve(v['InitialModule']['startLifetime'], None)
+    if life.get('minMaxState') == 3:
+        life['minScalar'] = max(life['minScalar'], MIN_LIFETIME)
+    v['InitialModule']['startLifetime'] = life
+    # The texture sheet's frame over time at 1.0 wraps to the first frame; the editor's upgrade sets it to 0.9999,
+    # the value 5.x itself saved later (U0's data: 201 systems 1.0 -> 0.9999; 16 shipped with 0.9999 already).
+    frames = min_max_curve(v['UVModule']['frameOverTime'], None)
+    for key in ('scalar', 'minScalar'):
+        if frames.get(key) == 1.0:
+            frames[key] = UV_LAST_FRAME
+    v['UVModule']['frameOverTime'] = frames
     e = v['EmissionModule']
     rate = e.pop('rate')
     if e.pop('m_Type') == 1:

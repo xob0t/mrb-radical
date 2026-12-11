@@ -7,7 +7,10 @@ program and none of it is copied here) rewrites each one from its Direct3D 9 pro
 
 1. Only the game's own SubShader stays. The translator adds SubShaders and an LOD for the PS Vita (one-pass lit
    sprites, an overdraw counter, an empty stand-in for the GrabPass ones); the game has one SubShader per shader and
-   the PC never runs the others.
+   the PC never runs the others. It also adds passes of its own, named MRB_..., inside the game's SubShader (fused
+   berserk and delirium passes for the Vita: LensDistortionBlur's MRB_BERSERK and MRB_BERSERK_TINT, Wiggle's
+   MRB_DELIRIUM); they go too. LensDistortionBlur blits with pass -1, which draws every pass, so a kept MRB_BERSERK
+   pass drew over the effect on PC (a flat grey frame in berserk and delirium).
 2. Renderer pragmas that name the PS Vita go (`exclude_renderers psp2`): Unity 6 has no such renderer.
 3. Built-in uniforms Unity renamed since 5.3 get their new name (BUILTIN_RENAMES). Each translation declares the
    engine uniforms 5.3 didn't declare in UnityShaderVariables itself, so a stale name would compile and silently
@@ -114,6 +117,32 @@ def _blocks(source: str):
     return out
 
 
+def _close(source: str, start: int) -> int:
+    """The index after the brace that closes the first '{' at or after start."""
+    depth, i = 0, source.index('{', start)
+    while True:
+        c = source[i]
+        if c == '{':
+            depth += 1
+        elif c == '}':
+            depth -= 1
+            if depth == 0:
+                return i + 1
+        i += 1
+
+
+def drop_added_passes(source: str) -> str:
+    """Removes the passes the translator added (Name "MRB_..."), with the line each one starts on."""
+    while True:
+        m = re.search(r'^[ \t]*Pass \{[ \t]*\n[ \t]*Name "MRB_[^"]*"', source, re.M)
+        if not m:
+            return source
+        end = _close(source, m.start())
+        if source[end:end + 1] == '\n':
+            end += 1
+        source = source[:m.start()] + source[end:]
+
+
 def original_has_lod() -> dict:
     """{(data file, path ID): the first SubShader of the game's m_Script declares an LOD}."""
     import UnityPy
@@ -137,6 +166,7 @@ def upgrade(source: str, has_lod: bool) -> str:
     first_start, first_end = blocks[0]
     tail_start = blocks[-1][1]
     source = source[:first_end] + source[tail_start:]
+    source = drop_added_passes(source)
     if not has_lod:
         source = re.sub(r'^(SubShader \{ *\n) LOD \d+\n', r'\1', source, count=1, flags=re.M)
     # 2. PS Vita renderer pragmas.
