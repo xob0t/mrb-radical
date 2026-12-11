@@ -1,0 +1,270 @@
+# MRB, Level 1-1 by keyboard (no bot): MrbPlay starts story mode at 1-1 (-mrb-story 'Level 1-1', no -mrb-bot) and
+# presses the loading screen's PRESS START; from then on only this script plays. Rewired's keyboard map: WASD moves,
+# K punches, I kicks, L jumps. The level starts around frame 340 (the menu runs 120 frames, then the load).
+# Walk right, then fight: punch bursts, a kick, a step up or down the lane, and on to the right again.
+frame 700 down D
+frame 850 up D
+frame 860 tap K 3
+frame 872 tap K 3
+frame 884 tap K 3
+frame 896 tap K 3
+frame 908 tap K 3
+frame 920 tap K 3
+frame 932 tap K 3
+frame 944 tap K 3
+frame 956 tap I 3
+frame 976 down W
+frame 996 up W
+frame 1006 tap K 3
+frame 1018 tap K 3
+frame 1030 tap K 3
+frame 1042 tap K 3
+frame 1054 tap K 3
+frame 1066 tap K 3
+frame 1078 down D
+frame 1228 up D
+frame 1238 tap K 3
+frame 1250 tap K 3
+frame 1262 tap K 3
+frame 1274 tap K 3
+frame 1286 tap K 3
+frame 1298 tap K 3
+frame 1310 tap K 3
+frame 1322 tap K 3
+frame 1334 tap I 3
+frame 1354 down S
+frame 1374 up S
+frame 1384 tap K 3
+frame 1396 tap K 3
+frame 1408 tap K 3
+frame 1420 tap K 3
+frame 1432 tap K 3
+frame 1444 tap K 3
+frame 1456 down D
+frame 1606 up D
+frame 1616 tap K 3
+frame 1628 tap K 3
+frame 1640 tap K 3
+frame 1652 tap K 3
+frame 1664 tap K 3
+frame 1676 tap K 3
+frame 1688 tap K 3
+frame 1700 tap K 3
+frame 1712 tap I 3
+frame 1732 down W
+frame 1752 up W
+frame 1762 tap K 3
+frame 1774 tap K 3
+frame 1786 tap K 3
+frame 1798 tap K 3
+frame 1810 tap K 3
+frame 1822 tap K 3
+frame 1834 down D
+frame 1984 up D
+frame 1994 tap K 3
+frame 2006 tap K 3
+frame 2018 tap K 3
+frame 2030 tap K 3
+frame 2042 tap K 3
+frame 2054 tap K 3
+frame 2066 tap K 3
+frame 2078 tap K 3
+frame 2090 tap I 3
+frame 2110 down S
+frame 2130 up S
+frame 2140 tap K 3
+frame 2152 tap K 3
+frame 2164 tap K 3
+frame 2176 tap K 3
+frame 2188 tap K 3
+frame 2200 tap K 3
+frame 2212 down D
+frame 2362 up D
+frame 2372 tap K 3
+frame 2384 tap K 3
+frame 2396 tap K 3
+frame 2408 tap K 3
+frame 2420 tap K 3
+frame 2432 tap K 3
+frame 2444 tap K 3
+frame 2456 tap K 3
+frame 2468 tap I 3
+frame 2488 down W
+frame 2508 up W
+frame 2518 tap K 3
+frame 2530 tap K 3
+frame 2542 tap K 3
+frame 2554 tap K 3
+frame 2566 tap K 3
+frame 2578 tap K 3
+frame 2590 down D
+frame 2740 up D
+frame 2750 tap K 3
+frame 2762 tap K 3
+frame 2774 tap K 3
+frame 2786 tap K 3
+frame 2798 tap K 3
+frame 2810 tap K 3
+frame 2822 tap K 3
+frame 2834 tap K 3
+frame 2846 tap I 3
+frame 2866 down S
+frame 2886 up S
+frame 2896 tap K 3
+frame 2908 tap K 3
+frame 2920 tap K 3
+frame 2932 tap K 3
+frame 2944 tap K 3
+frame 2956 tap K 3
+frame 2968 down D
+frame 3118 up D
+frame 3128 tap K 3
+frame 3140 tap K 3
+frame 3152 tap K 3
+frame 3164 tap K 3
+frame 3176 tap K 3
+frame 3188 tap K 3
+frame 3200 tap K 3
+frame 3212 tap K 3
+frame 3224 tap I 3
+frame 3244 down W
+frame 3264 up W
+frame 3274 tap K 3
+frame 3286 tap K 3
+frame 3298 tap K 3
+frame 3310 tap K 3
+frame 3322 tap K 3
+frame 3334 tap K 3
+frame 3346 down D
+frame 3496 up D
+frame 3506 tap K 3
+frame 3518 tap K 3
+frame 3530 tap K 3
+frame 3542 tap K 3
+frame 3554 tap K 3
+frame 3566 tap K 3
+frame 3578 tap K 3
+frame 3590 tap K 3
+frame 3602 tap I 3
+frame 3622 down S
+frame 3642 up S
+frame 3652 tap K 3
+frame 3664 tap K 3
+frame 3676 tap K 3
+frame 3688 tap K 3
+frame 3700 tap K 3
+frame 3712 tap K 3
+frame 3724 down D
+frame 3874 up D
+frame 3884 tap K 3
+frame 3896 tap K 3
+frame 3908 tap K 3
+frame 3920 tap K 3
+frame 3932 tap K 3
+frame 3944 tap K 3
+frame 3956 tap K 3
+frame 3968 tap K 3
+frame 3980 tap I 3
+frame 4000 down W
+frame 4020 up W
+frame 4030 tap K 3
+frame 4042 tap K 3
+frame 4054 tap K 3
+frame 4066 tap K 3
+frame 4078 tap K 3
+frame 4090 tap K 3
+frame 4102 down D
+frame 4252 up D
+frame 4262 tap K 3
+frame 4274 tap K 3
+frame 4286 tap K 3
+frame 4298 tap K 3
+frame 4310 tap K 3
+frame 4322 tap K 3
+frame 4334 tap K 3
+frame 4346 tap K 3
+frame 4358 tap I 3
+frame 4378 down S
+frame 4398 up S
+frame 4408 tap K 3
+frame 4420 tap K 3
+frame 4432 tap K 3
+frame 4444 tap K 3
+frame 4456 tap K 3
+frame 4468 tap K 3
+frame 4480 down D
+frame 4630 up D
+frame 4640 tap K 3
+frame 4652 tap K 3
+frame 4664 tap K 3
+frame 4676 tap K 3
+frame 4688 tap K 3
+frame 4700 tap K 3
+frame 4712 tap K 3
+frame 4724 tap K 3
+frame 4736 tap I 3
+frame 4756 down W
+frame 4776 up W
+frame 4786 tap K 3
+frame 4798 tap K 3
+frame 4810 tap K 3
+frame 4822 tap K 3
+frame 4834 tap K 3
+frame 4846 tap K 3
+frame 4858 down D
+frame 5008 up D
+frame 5018 tap K 3
+frame 5030 tap K 3
+frame 5042 tap K 3
+frame 5054 tap K 3
+frame 5066 tap K 3
+frame 5078 tap K 3
+frame 5090 tap K 3
+frame 5102 tap K 3
+frame 5114 tap I 3
+frame 5134 down S
+frame 5154 up S
+frame 5164 tap K 3
+frame 5176 tap K 3
+frame 5188 tap K 3
+frame 5200 tap K 3
+frame 5212 tap K 3
+frame 5224 tap K 3
+frame 5236 down D
+frame 5386 up D
+frame 5396 tap K 3
+frame 5408 tap K 3
+frame 5420 tap K 3
+frame 5432 tap K 3
+frame 5444 tap K 3
+frame 5456 tap K 3
+frame 5468 tap K 3
+frame 5480 tap K 3
+frame 5492 tap I 3
+frame 5512 down W
+frame 5532 up W
+frame 5542 tap K 3
+frame 5554 tap K 3
+frame 5566 tap K 3
+frame 5578 tap K 3
+frame 5590 tap K 3
+frame 5602 tap K 3
+frame 5614 down D
+frame 5764 up D
+frame 5774 tap K 3
+frame 5786 tap K 3
+frame 5798 tap K 3
+frame 5810 tap K 3
+frame 5822 tap K 3
+frame 5834 tap K 3
+frame 5846 tap K 3
+frame 5858 tap K 3
+frame 5870 tap I 3
+frame 5890 down S
+frame 5910 up S
+frame 5920 tap K 3
+frame 5932 tap K 3
+frame 5944 tap K 3
+frame 5956 tap K 3
+frame 5968 tap K 3
+frame 5980 tap K 3

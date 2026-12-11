@@ -19,7 +19,7 @@ Assemblies, in order (the first is dn2cpp's root): `MrbRadical` (the port's comp
 
 - **Steamworks.DllCheck** is stubbed. It reads `steam_api`'s file version through `FileVersionInfo`, a Win32 version query that dn2cpp can't compile. `Test()` answers false, as it does with no Steam library.
 - **Steamworks.NET's callback structs** get the runtime's own layout. They copy Steam's packed C structs (`Pack = 4`, a `ulong` at offset 12), which dn2cpp's C++ layout can't represent. Every native Steam call is already a stub, so nothing marshals them.
-- **Saves:** `SaveData.Save` and `Load` call `BinaryFormatter.Serialize` and `Deserialize`. Radical's BinaryFormatter is frozen and handles neither `ISerializable` nor `Dictionary`, and `SaveData` is both. Those two calls go to `MrbRadical.MrbSaves` (`radical/compat/MrbSaves.cs`), the port's own format for the same fields. The game still opens `Savegame.nekro` in its working directory. A file in another format, such as the real game's save, is refused the way `Load` already handles a bad file: the game starts from defaults. Radical runs the game in its own sandboxed working directory (`<run>/work/run`), so neither the real save nor the U0 player's is opened.
+- **Saves:** `SaveData.Save` and `Load` call `BinaryFormatter.Serialize` and `Deserialize`. Radical's BinaryFormatter is frozen and handles neither `ISerializable` nor `Dictionary`, and `SaveData` is both. Those two calls go to `MrbRadical.MrbSaves` (`radical/compat/MrbSaves.cs`), the port's own format for the same fields. The game opens `Savegame.nekro` by a relative path; the pass sends that `File.Open` to `MrbSaves.Open`, which puts it under `Application.persistentDataPath` (Radical's `<work>/sandbox/Le Cartel Studio/Mother Russia Bleeds`), so a Radical started from the game's own folder still never opens the real save there. A file in another format, such as the real game's save, is refused the way `Load` already handles a bad file: the game starts from defaults.
 
 ## Running the route
 
@@ -164,4 +164,4 @@ Left on the sheet: 4-3's bush at f600 (`Renderer.isVisible`, below), 2-1's capti
    - Only `SpringJoint2D` among the 2D joints, and joints don't break.
    - `persistent_calls.py` finds none of the menu's `EventTrigger` calls in this 5.3-upgraded data. Harmless now, because dn2cpp keeps every method of the game's assemblies, but it would matter under `--trim-reflection` (the Vita).
 
-Not tried: driving input. The route loads the scenes and lets them run, as U0's check does.
+Playing the whole game (MrbPlay, input scripts, saves, the level-by-level status) and playing it yourself (`radical/play.py`): [playable.md](playable.md).

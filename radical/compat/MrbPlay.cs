@@ -123,7 +123,7 @@ namespace MrbRadical
     sealed class LevelRun
     {
         public string Scene;
-        public int Index, StartFrame = -1, EndFrame = -1, Restarts, Exceptions, Errors, Shots;
+        public int Index, StartFrame = -1, EndFrame = -1, Restarts, Exceptions, Errors, Shots, Assists;
         public float Time, MaxX = float.NegativeInfinity;
         public string End = "open";
         public List<string> Messages = new List<string>();
@@ -279,13 +279,31 @@ namespace MrbRadical
                 GameManager.GetNbPlayers(), GameManager.GetAvailablePlayers().Length, GameManager.scene_time, Time.timeScale));
         }
 
+        bool saveLogged;
+
+        // Once the game has loaded its save (Toolbox.Start reads it): where it is, and what it holds that a player
+        // sees, so a run started from another run's save shows that it carried over.
+        void LogSave()
+        {
+            if (saveLogged || frame < 30 || Toolbox.Instance == null) return;
+            saveLogged = true;
+            string path = MrbSaves.SavePath("Savegame.nekro");
+            var unlocked = new StringBuilder();
+            for (int i = 0; i <= 8; i++) if (Toolbox.IsUnlockedLevel(i)) unlocked.Append(i).Append(' ');
+            Debug.Log(string.Format(Inv, "MRB_PLAY save path={0} exists={1} size={2} unlocked_levels=[{3}] music_volume={4:F2} sound_volume={5:F2}",
+                path, File.Exists(path), File.Exists(path) ? new FileInfo(path).Length : 0, unlocked.ToString().Trim(),
+                Toolbox.music_volume, Toolbox.sound_volume));
+        }
+
         void Update()
         {
             frame++;
             Watch();
+            LogSave();
             if (MrbPlay.InputLog) CameraStartup();
             if (MrbPlay.InputLog) LogInput();
-            if (MrbPlay.God) Cheats.invincible = true;
+            // Level 0-1 (the riot) ends when Sergei is knocked out, so god mode would keep it from ending.
+            if (MrbPlay.God) Cheats.invincible = GameManager.current_scene != "Level 0-1";
             string scene = GameManager.current_scene ?? "";
             string active = SceneManager.GetActiveScene().name;
             if (!launched)
@@ -300,7 +318,9 @@ namespace MrbRadical
             {
                 cur.Time += Time.deltaTime;
                 var p = FirstPlayer();
-                if (p != null && p.ground_box != null) cur.MaxX = Mathf.Max(cur.MaxX, p.ground_box.transform.position.x);
+                // The player object carries over from the last level; it is placed at this level's spawn once it starts.
+                if (p != null && p.ground_box != null && p.controls_activated && cur.Time > 2f)
+                    cur.MaxX = Mathf.Max(cur.MaxX, p.ground_box.transform.position.x);
                 if (MrbPlay.ShotEvery > 0 && cur.Time >= nextShot)
                 {
                     Shot("t" + ((int)cur.Time).ToString("D4"));
@@ -360,8 +380,8 @@ namespace MrbRadical
             {
                 cur.EndFrame = frame;
                 cur.End = forced ? "forced" : "natural";
-                Debug.Log("MRB_PLAY end " + cur.Scene + " " + cur.End + " t=" + cur.Time.ToString("F1") + " restarts=" + cur.Restarts +
-                          " max_x=" + cur.MaxX.ToString("F1") + " exceptions=" + cur.Exceptions + " errors=" + cur.Errors + " next=" + scene);
+                Debug.Log("MRB_PLAY end " + cur.Scene + " " + cur.End + " t=" + cur.Time.ToString("F1", Inv) + " restarts=" + cur.Restarts +
+                          " max_x=" + cur.MaxX.ToString("F1", Inv) + " assists=" + cur.Assists + " exceptions=" + cur.Exceptions + " errors=" + cur.Errors + " next=" + scene);
             }
             forced = false;
             lastScene = scene;
@@ -444,6 +464,7 @@ namespace MrbRadical
             {
                 tries++;
                 bestAt = t;
+                if (tries >= 8 && AssistEnemy(p, pos)) { tries = 0; return true; }
                 laneDir = -laneDir;
                 breaking = BreakTarget(pos);
                 roam = breaking == null && tries % 4 == 0;
@@ -547,6 +568,35 @@ namespace MrbRadical
             Debug.Log("MRB_PLAY enemies: " + es);
         }
 
+        // The bot can't beat some enemies (bosses with a trick, an enemy out of its reach): after eight stuck tries in
+        // a row (about 35 s without getting further), the enemy alive nearest to it in view takes the game's own
+        // damage for its whole life, logged as an assist, so the rest of the level is still played.
+        bool AssistEnemy(Player p, Vector2 pos)
+        {
+            var cam = Camera.main;
+            Enemy best = null;
+            float bestD = float.MaxValue;
+            foreach (var e in UnityEngine.Object.FindObjectsByType<Enemy>(FindObjectsSortMode.InstanceID))
+            {
+                if (e == null || !e.isActiveAndEnabled || e.GetLife() <= 0f || e.ground_box == null) continue;
+                Vector2 at = e.ground_box.transform.position;
+                if (cam != null)
+                {
+                    Vector3 v = cam.WorldToViewportPoint(at);
+                    if (v.x < -0.2f || v.x > 1.2f) continue;
+                }
+                float d = Mathf.Abs(at.x - pos.x) + Mathf.Abs(at.y - pos.y);
+                if (d < bestD) { bestD = d; best = e; }
+            }
+            if (best == null) return false;
+            float life = best.GetLife();
+            Debug.Log(string.Format(Inv, "MRB_PLAY assist enemy {0} life={1:F1} at ({2:F1},{3:F1}) after {4} stuck tries",
+                Path0(best.transform), life, best.ground_box.transform.position.x, best.ground_box.transform.position.y, tries));
+            best.Damage(life);
+            if (cur != null) cur.Assists++;
+            return true;
+        }
+
         static readonly System.Globalization.CultureInfo Inv = System.Globalization.CultureInfo.InvariantCulture;
         Destructible breaking;
         float breakLife;
@@ -640,6 +690,7 @@ namespace MrbRadical
                 Debug.Log("MRB_PLAY assist " + Path0(d.transform) + ": TakeDamage(" + life.ToString("F1", Inv) + ") after 3 tries without damage");
                 d.TakeDamage(life, true, false);
                 breakTries.Remove(id);
+                if (cur != null) cur.Assists++;
                 var cols = new StringBuilder();
                 foreach (var c in d.GetComponentsInChildren<Collider2D>(true))
                     cols.Append(Path0(c.transform)).Append(c.enabled && c.gameObject.activeInHierarchy ? "(on) " : "(off) ");
@@ -659,7 +710,7 @@ namespace MrbRadical
                 sb.Append("  {\"scene\": ").Append(Json(r.Scene)).Append(", \"end\": ").Append(Json(r.End))
                   .Append(", \"time_s\": ").Append(r.Time.ToString("F1", System.Globalization.CultureInfo.InvariantCulture))
                   .Append(", \"start_frame\": ").Append(r.StartFrame).Append(", \"end_frame\": ").Append(r.EndFrame)
-                  .Append(", \"restarts\": ").Append(r.Restarts)
+                  .Append(", \"restarts\": ").Append(r.Restarts).Append(", \"assists\": ").Append(r.Assists)
                   .Append(", \"max_x\": ").Append(float.IsInfinity(r.MaxX) ? "null" : r.MaxX.ToString("F1", System.Globalization.CultureInfo.InvariantCulture))
                   .Append(", \"exceptions\": ").Append(r.Exceptions).Append(", \"errors\": ").Append(r.Errors)
                   .Append(", \"messages\": [");
