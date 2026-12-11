@@ -23,6 +23,8 @@
 //                                 included) is ended as the game's debug key N ends it: EndLevel, then its next level
 //   -mrb-until <scene>            quit once this scene is loaded (default: Menu, after the first level)
 //   -mrb-play-shots <s>           a screenshot every s seconds of each level, and one as it ends
+//   -mrb-no-press                 press nothing (no Start on the loading screens, dialogs and score screens, no Next):
+//                                 an input script does it all, as a player would
 //   -mrb-input-log                log Rewired player 1's controllers once a second while they change, and each change of
 //                                 its actions (Start, Punch, Jump, Horizontal, ...): what a keyboard or pad reaches
 //   -mrb-seed <n>                 UnityEngine.Random seeded with n at every scene change (a gate route's determinism)
@@ -49,7 +51,7 @@ namespace MrbRadical
     public static class MrbPlay
     {
         static bool checkedArgs, on;
-        internal static bool God, Bot, Skip, InputLog, BossAssist;
+        internal static bool God, Bot, Skip, InputLog, BossAssist, NoPress;
         internal static string Story, Until = "Menu", Out;
         internal static int Character = 1, Difficulty = 2, Seed = -1;
         internal static float LevelTime, ShotEvery, DumpEvery;
@@ -86,6 +88,7 @@ namespace MrbRadical
             Skip = Has("-mrb-skip");
             InputLog = Has("-mrb-input-log");
             BossAssist = Has("-mrb-boss-assist");
+            NoPress = Has("-mrb-no-press");
             Story = Arg("-mrb-story", null);
             Until = Arg("-mrb-until", "Menu");
             Character = (int)Float("-mrb-char", 1);
@@ -205,7 +208,7 @@ namespace MrbRadical
 
         internal bool StartPressed()
         {
-            if (InMenu() || quitting) return false;
+            if (MrbPlay.NoPress || InMenu() || quitting) return false;
             if (frame % 21 != 0) return false;
             // The loading screen's PRESS START, and the score and credits screens, always; cinematics with -mrb-skip.
             if (!GameLoader.ready) return true;
@@ -214,7 +217,7 @@ namespace MrbRadical
 
         internal bool NextPressed()
         {
-            if (InMenu() || quitting) return false;
+            if (MrbPlay.NoPress || InMenu() || quitting) return false;
             return frame % 18 == 9;
         }
 

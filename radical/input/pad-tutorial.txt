@@ -1,0 +1,105 @@
+# MRB by XInput gamepad only, from the title into the Tutorial (run.py --play "-mrb-no-press -mrb-input-log ...":
+# MrbPlay presses nothing; this script does it all). The pad is joystick 1 with the name Unity's Windows player gives
+# an Xbox pad; Rewired matches it to its Xbox One template and the game shows Xbox button prompts. Unity's Windows
+# layout (Radical's xinput_win32.cpp): button 0 A (Jump), 2 X (Punch), 3 Y (Kick), 7 Start; axis 0 left stick X,
+# axis 1 left stick Y (up is -1). A new save, so Start goes title -> Story -> Tutorial -> Sergei.
+frame -1 connect joystick1 "Controller (Xbox One For Windows)"
+# the menus: title, mode, level, fighter select (Start each)
+frame 600 button joystick1 7 down
+frame 603 button joystick1 7 up
+frame 660 button joystick1 7 down
+frame 663 button joystick1 7 up
+frame 720 button joystick1 7 down
+frame 723 button joystick1 7 up
+frame 780 button joystick1 7 down
+frame 783 button joystick1 7 up
+frame 840 button joystick1 7 down
+frame 843 button joystick1 7 up
+frame 900 button joystick1 7 down
+frame 903 button joystick1 7 up
+frame 960 button joystick1 7 down
+frame 963 button joystick1 7 up
+# the loading screen's PRESS START
+frame 1100 button joystick1 7 down
+frame 1103 button joystick1 7 up
+frame 1140 button joystick1 7 down
+frame 1143 button joystick1 7 up
+frame 1180 button joystick1 7 down
+frame 1183 button joystick1 7 up
+# the Tutorial: walk right, punch, kick, jump, up a lane, back left, on to the right
+frame 1500 axis joystick1 0 1.0   # stick right
+frame 1650 axis joystick1 0 0.0
+frame 1660 button joystick1 2 down   # X punch
+frame 1663 button joystick1 2 up
+frame 1672 button joystick1 2 down
+frame 1675 button joystick1 2 up
+frame 1684 button joystick1 2 down
+frame 1687 button joystick1 2 up
+frame 1696 button joystick1 2 down
+frame 1699 button joystick1 2 up
+frame 1708 button joystick1 2 down
+frame 1711 button joystick1 2 up
+frame 1720 button joystick1 2 down
+frame 1723 button joystick1 2 up
+frame 1732 button joystick1 2 down
+frame 1735 button joystick1 2 up
+frame 1744 button joystick1 2 down
+frame 1747 button joystick1 2 up
+frame 1760 button joystick1 3 down   # Y kick
+frame 1763 button joystick1 3 up
+frame 1790 button joystick1 3 down
+frame 1793 button joystick1 3 up
+frame 1830 button joystick1 0 down   # A jump
+frame 1833 button joystick1 0 up
+frame 1880 axis joystick1 1 -1.0   # stick up: the lane above
+frame 1900 axis joystick1 1 0.0
+frame 1920 axis joystick1 0 -1.0   # stick left
+frame 1980 axis joystick1 0 0.0
+frame 2000 axis joystick1 0 1.0   # right, to the instructor
+frame 2300 axis joystick1 0 0.0
+frame 2310 button joystick1 2 down
+frame 2313 button joystick1 2 up
+frame 2322 button joystick1 2 down
+frame 2325 button joystick1 2 up
+frame 2334 button joystick1 2 down
+frame 2337 button joystick1 2 up
+frame 2346 button joystick1 2 down
+frame 2349 button joystick1 2 up
+frame 2358 button joystick1 2 down
+frame 2361 button joystick1 2 up
+frame 2370 button joystick1 2 down
+frame 2373 button joystick1 2 up
+frame 2382 button joystick1 2 down
+frame 2385 button joystick1 2 up
+frame 2394 button joystick1 2 down
+frame 2397 button joystick1 2 up
+frame 2450 button joystick1 7 down   # Start: pause
+frame 2453 button joystick1 7 up
+frame 2600 button joystick1 7 down   # Start: resume
+frame 2603 button joystick1 7 up
+frame 2650 axis joystick1 0 1.0   # right, to the first fight
+frame 3100 axis joystick1 0 0.0
+frame 3110 button joystick1 2 down
+frame 3113 button joystick1 2 up
+frame 3122 button joystick1 2 down
+frame 3125 button joystick1 2 up
+frame 3134 button joystick1 2 down
+frame 3137 button joystick1 2 up
+frame 3146 button joystick1 2 down
+frame 3149 button joystick1 2 up
+frame 3158 button joystick1 2 down
+frame 3161 button joystick1 2 up
+frame 3170 button joystick1 2 down
+frame 3173 button joystick1 2 up
+frame 3182 button joystick1 2 down
+frame 3185 button joystick1 2 up
+frame 3194 button joystick1 2 down
+frame 3197 button joystick1 2 up
+frame 3206 button joystick1 2 down
+frame 3209 button joystick1 2 up
+frame 3218 button joystick1 2 down
+frame 3221 button joystick1 2 up
+frame 3260 button joystick1 3 down
+frame 3263 button joystick1 3 up
+frame 3300 button joystick1 0 down
+frame 3303 button joystick1 0 up
