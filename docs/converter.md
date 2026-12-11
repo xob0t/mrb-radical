@@ -62,7 +62,7 @@ Objects in the shipped 5.3 data, including `Resources/unity default resources` a
 | MonoScript | 607 | changed | 0/1/0 | class, namespace, assembly, execution order | assembly renames (Assembly-CSharp → MRB.Game, …; `UnityEngine.UI.dll` → `UnityEngine.UI`) |
 | Light | 476 | changed | 48/2/2 | type, colour, range, shadows, … (`lighting.cpp`) | Mixed → Realtime (U0's lighting rule); new fields default |
 | SpringJoint2D | 429 | additive | 1/0/0 | joint fields | defaults |
-| ParticleSystem / Renderer | 217 / 217 | changed | 2760/137/262 | module fields (`particles/load.cpp`) | module-by-module mapping (5.3's `cnt0..3` bursts → `m_Bursts`, scalar curves gain `minScalar`, …) |
+| ParticleSystem / Renderer | 217 / 217 | changed | 2760/137/262 | module fields (`particles/load.cpp`) | module-by-module mapping (5.3's `cnt0..3` bursts → `m_Bursts`, scalar curves gain `minScalar`, the Box shape's `boxX/Y/Z` → `m_Scale` and scale 1 for the other shapes, `cullingMode` as 5.3 culled, the editor's floors for start lifetime and the last sheet frame, …) |
 | Material | 142 | changed | 53/16/4 | shader, keywords, saved properties | `{first: {name}}` property keys → strings; `m_ShaderKeywords` → `m_ValidKeywords` |
 | Shader | 133 | changed | 2294/13/1 | parsed form + D3D11 blob (`shader.cpp`) | see "Shaders" |
 | AnimatorController | 109 | changed | 8/5/7 | compiled controller constant | constant mapped field by field |

@@ -344,17 +344,46 @@ def font(ctx, v, o):
     return v
 
 
+SHAPE_BOX = 5  # ParticleSystemShapeType.Box
+MIN_LIFETIME = 1e-4  # the editor's floor for a particle's start lifetime
+UV_LAST_FRAME = 0.9999  # float32 0.9998999834060669, as U0 has it
+
+
+def procedural_53(v) -> bool:
+    """Whether 5.3 could simulate this (local-space) system procedurally, and so cull it off screen."""
+    def on(module):
+        return bool(v.get(module, {}).get('enabled'))
+    return not (on('SubModule') or on('CollisionModule') or on('ClampVelocityModule')
+                or (on('ForceModule') and v['ForceModule'].get('randomizePerFrame')))
+
+
+
+
 def particle_system(ctx, v, o):
     """The modules 5.3 -> 2017+ restructured, as the editor upgrades them (U0's data)."""
     v['simulationSpeed'] = v.pop('speed')
     v['autoRandomSeed'] = v['randomSeed'] == 0
     local = bool(v['moveWithTransform'])  # 5.3: true = local simulation space
     v['moveWithTransform'] = 0 if local else 1
-    # 5.5 added these; the editor's upgrade keeps how 5.3 behaved: a local system is culled when off screen
-    # (Automatic... Pause, 1) and inherits its Rigidbody's velocity; a world system always simulates (3) and takes
-    # its Transform's velocity (U0's data: 2 and 47 systems).
-    v['cullingMode'] = 1 if local else 3
+    # 5.5 added these; the editor's upgrade keeps how 5.3 behaved. 5.3 culled a system off screen only when it could
+    # simulate it procedurally: local space, and none of sub-emitters, collision, a force randomized per frame or a
+    # velocity limit. Such a system gets Pause and Catch-up (1); any other always simulates (3). It inherits its
+    # Rigidbody's velocity when local and its Transform's when world. U0's data: of 6 local systems, the 2 procedural
+    # ones get 1, and the 3 with sub-emitters and 1 with a per-frame random force get 3; all 158 world ones get 3.
+    v['cullingMode'] = 1 if local and procedural_53(v) else 3
     v['emitterVelocityMode'] = 1 if local else 0
+    # Two constants with a 0 lower bound: the editor raises it to its floor (U0's data: 7 systems, 0 -> 0.0001).
+    life = min_max_curve(v['InitialModule']['startLifetime'], None)
+    if life.get('minMaxState') == 3:
+        life['minScalar'] = max(life['minScalar'], MIN_LIFETIME)
+    v['InitialModule']['startLifetime'] = life
+    # The texture sheet's frame over time at 1.0 wraps to the first frame; the editor's upgrade sets it to 0.9999,
+    # the value 5.x itself saved later (U0's data: 201 systems 1.0 -> 0.9999; 16 shipped with 0.9999 already).
+    frames = min_max_curve(v['UVModule']['frameOverTime'], None)
+    for key in ('scalar', 'minScalar'):
+        if frames.get(key) == 1.0:
+            frames[key] = UV_LAST_FRAME
+    v['UVModule']['frameOverTime'] = frames
     e = v['EmissionModule']
     rate = e.pop('rate')
     if e.pop('m_Type') == 1:
@@ -369,7 +398,12 @@ def particle_system(ctx, v, o):
                        'probability': 1.0})
     e['m_Bursts'] = bursts
     s = v['ShapeModule']
-    s['m_Scale'] = {'x': s.pop('boxX'), 'y': s.pop('boxY'), 'z': s.pop('boxZ')}
+    # 2017.1 made the box size the shape's scale, which applies to every shape. 5.3 read boxX/Y/Z only for Box
+    # (type 5) and kept stale values on the others (a cone with box 2 x 4), so the editor's upgrade carries the box
+    # size over for Box only and gives the rest scale 1 (U0's data: 58 Box systems keep theirs, the 28 others whose
+    # box wasn't 1 x 1 x 1 get 1).
+    box = {'x': s.pop('boxX'), 'y': s.pop('boxY'), 'z': s.pop('boxZ')}
+    s['m_Scale'] = box if s['type'] == SHAPE_BOX else {'x': 1.0, 'y': 1.0, 'z': 1.0}
     s['randomDirectionAmount'] = 1.0 if s.pop('randomDirection') else 0.0
     sub = v['SubModule']
     emitters = []
