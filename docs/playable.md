@@ -78,7 +78,7 @@ The whole story from the Tutorial to Level 8-5 and back to the menu in one run (
 | Level 7-2 | natural | 7 | 0 | 0 | |
 | Level 7-3 | forced | 604 | 1 | 0 | boss arena |
 | Level 7-4 | natural | 23 | 0 | 0 | cutscene |
-| Level 8-1 | forced | 602 | 0 | 26202 | `Storm.Update`: its two world lights are destroyed partway, then an NRE every frame (look into) |
+| Level 8-1 | forced | 602 | 0 | 26202 | `Storm.Update`: a storm was flashing when `CrossfadeLights1` destroyed the lights it fades, then an NRE every frame (the game's own race, below) |
 | Level 8-2 | natural | 546 | 4 | 0 | |
 | Level 8-3 | natural | 148 | 0 | 0 | |
 | Level 8-4 | forced | 602 | 10 | 0 | boss: BossFather's life doesn't go down to the bot's or the assist's damage |
@@ -87,6 +87,22 @@ The whole story from the Tutorial to Level 8-5 and back to the menu in one run (
 22 of 34 scenes end by themselves; the 12 forced ones are 8 boss fights and 4 levels where the bot stalls. In the first full pass (before radical#479 and the assists) 4-4 ended naturally, 4-3 didn't (its trains never left: `Renderer.isVisible` was always true). Every level's shots (one a minute) show it drawn, lit and with its HUD, with no black or missing screens; side by side with the Unity 6 player only on the check route's seven levels ([radical.md](radical.md)), not yet for the others.
 
 Survival 0-9 are not played yet.
+
+## The gate route
+
+`story-warp` plays the whole story in about 34,000 frames (two to four minutes): every scene from the Tutorial to 8-5 and back to the menu, 15 s of game time each (`-mrb-level-time 15`), shots at 10 s and at each level's end. It proves every scene loads, starts, hands over to the next and draws, not that a level can be finished (the table above). Its gate entry (local config, `gate.games.mrb.routes`; full tier only):
+
+```
+"story-warp": {"tier": "full", "frames": 36000, "shot_dirs": ["play"],
+  "args": ["-mrb-play", "-mrb-play-out", "{out}/play", "-mrb-story", "Tutorial", "-mrb-bot", "-mrb-god", "-mrb-skip",
+           "-mrb-level-time", "15", "-mrb-until", "Menu", "-mrb-seed", "1986", "-mrb-play-shots", "10"]}
+```
+
+with `"traces": ["MRB_PLAY "]` and, in the game's `env`, `RADICAL_FIXED_DT=60` and `RADICAL_AUDIO_CLOCK=frames` (without the second the route doesn't replay: [radical.md](radical.md)). `gate.py --games mrb --routes story-warp,check --replay 3` on a Radical with the fixes above: both routes PASS, all three runs identical; 34 scenes, one exception (1-Intro's).
+
+## U0 and U2
+
+The same route on U2's player (`tools/upgrade/pipeline.py u2`, its GameAssembly built by `radical/build.py` with `MRB_PLAYER` on it): 34 scenes, the same one exception, and 61 of the 65 shots within 0.5 of U0's (mean difference per channel, 0-255). The largest: 2-2 at 10 s, a grey frame on U0 against the delirium sequence on U2 (the levels' timing parts slightly there; not looked into).
 
 ## Input
 
@@ -120,9 +136,9 @@ The real game's saves (BinaryFormatter, 5.3 type names: `Assembly-CSharp`, `msco
 ## What is left, most important first
 
 1. **The levels the bot doesn't finish** (table): 2-1, 3-2, 4-2, 6-2 stall for reasons not yet looked into (a spawn group that doesn't trigger in 6-2 and 8-1 may be one cause); 4-4's enemies out of the level may be a physics difference. Each needs a look with `-mrb-play` and the stuck log (checkpoints, enemies, camera).
-2. **8-1's `Storm` lights**: destroyed partway through the level, then an NRE every frame. Leading guess: `Delirium.DestroyScripts` takes `transform.GetChild(0)`, so a child order different from Unity's would destroy the wrong subtree.
+2. **8-1's `Storm` NRE** is the game's own race, not Radical's: the checkpoint at the end of the street sends `Activate` to `Storm` (no new storms) and to `CrossfadeLights1`, which destroys `World Light` and `World Light - Background` (the two lights `Storm` fades) once the camera passes it. A storm still flashing at that moment reads a destroyed `Light` every frame; Unity would throw the same. A deterministic rerun of 8-1 (`-mrb-story 'Level 8-1'`) destroys the lights at the same point with no storm running and no exception.
 3. **Bosses**: the bot can't beat 1-3, 3-4 (the Machine), 5-5, 7-3, 8-4 (BossFather takes no damage from the bot), 8-5; a human can. Scripted inputs per boss would prove them.
 4. **Survival 0-9**, the score screens' records and the credits after 8-6 (the good ending) aren't played yet.
 5. **The 1-Intro and 6-1 exceptions** (one each).
 6. **Gamepads** tested only by hand.
-7. **U2's player** (`pipeline.py u2`): the routes still run on U0's.
+7. **U2's player** (`pipeline.py u2`): the warp route runs on it as on U0's (above); the full story (600 s a level) not yet.

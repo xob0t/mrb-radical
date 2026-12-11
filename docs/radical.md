@@ -23,7 +23,7 @@ Assemblies, in order (the first is dn2cpp's root): `MrbRadical` (the port's comp
 
 ## Running the route
 
-`radical/run.py` runs `radical.exe` hidden and silent (`RADICAL_WINDOW=hidden`, `RADICAL_AUDIO=null`), at idle priority, with game time at 1/60 s a frame (`RADICAL_FIXED_DT=60`), on the check route `tools/upgrade/check.py` uses. MrbDiag drives it unchanged:
+`radical/run.py` runs `radical.exe` hidden and silent (`RADICAL_WINDOW=hidden`, `RADICAL_AUDIO=null`), at idle priority, with game time at 1/60 s a frame (`RADICAL_FIXED_DT=60`) and the audio mixer on game frames (`RADICAL_AUDIO_CLOCK=frames`), on the check route `tools/upgrade/check.py` uses. MrbDiag drives it unchanged:
 
 - `radical.exe` passes everything after `--` to the game without reading it, and the game gets it from `Environment.GetCommandLineArgs`;
 - MrbDiag's shots go through `ScreenCapture.CaptureScreenshot`, at 1280x720 (MrbDiag's `Screen.SetResolution`), named as in a check run, so `tools/upgrade/sheet.py` pairs them with the Unity 6 player's;
@@ -35,7 +35,7 @@ The Radical it needs: `main` (radical#438 to #441, the earlier blockers, are mer
 
 ### For gate tools (A/B of a Radical change)
 
-The route is deterministic: game time is 1/60 s a frame and MrbDiag seeds `Random` (1986). A/B of a Radical change:
+The route is deterministic: game time is 1/60 s a frame, MrbDiag seeds `Random` (1986), and the mixer runs on game frames. The last one matters: with `RADICAL_AUDIO=null` alone the mixer follows the wall clock, so when a sound ends, and so when the game adds an AudioSource, changes from run to run; instance ids shift and the run doesn't replay. A gate entry for MRB sets `RADICAL_FIXED_DT=60` and `RADICAL_AUDIO_CLOCK=frames` in its `env`. A/B of a Radical change:
 
 ```
 # once per side; RADICAL_ROOT picks the Radical checkout (its build/radical.exe and tools/recovered)
