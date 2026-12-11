@@ -162,7 +162,7 @@ namespace MrbRadical
                     Debug.Log("MRB_PLAY input Type.GetType(" + n + ") = " + (t == null ? "null" : t.AssemblyQualifiedName));
                 }
             Debug.Log("MRB_PLAY start story=" + MrbPlay.Story + " god=" + MrbPlay.God + " bot=" + MrbPlay.Bot + " skip=" +
-                      MrbPlay.Skip + " level_time=" + MrbPlay.LevelTime + " until=" + MrbPlay.Until + " out=" + MrbPlay.Out);
+                      MrbPlay.Skip + " level_time=" + MrbPlay.LevelTime + " until=" + MrbPlay.Until);  // no paths: a gate compares these lines
         }
 
         void OnLog(string message, string stack, LogType type)
@@ -290,8 +290,10 @@ namespace MrbRadical
             string path = MrbSaves.SavePath("Savegame.nekro");
             var unlocked = new StringBuilder();
             for (int i = 0; i <= 8; i++) if (Toolbox.IsUnlockedLevel(i)) unlocked.Append(i).Append(' ');
-            Debug.Log(string.Format(Inv, "MRB_PLAY save path={0} exists={1} size={2} unlocked_levels=[{3}] music_volume={4:F2} sound_volume={5:F2}",
-                path, File.Exists(path), File.Exists(path) ? new FileInfo(path).Length : 0, unlocked.ToString().Trim(),
+            // No absolute path in the line (a gate compares these lines between two run folders).
+            bool sandboxed = path.Replace('\\', '/').StartsWith(Application.persistentDataPath.Replace('\\', '/'));
+            Debug.Log(string.Format(Inv, "MRB_PLAY save in_persistent_data_path={0} exists={1} size={2} unlocked_levels=[{3}] music_volume={4:F2} sound_volume={5:F2}",
+                sandboxed, File.Exists(path), File.Exists(path) ? new FileInfo(path).Length : 0, unlocked.ToString().Trim(),
                 Toolbox.music_volume, Toolbox.sound_volume));
         }
 
