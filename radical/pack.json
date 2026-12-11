@@ -29,6 +29,7 @@
           "UnityEngine.ScreenCaptureModule.dll",
           "UnityEngine.Physics2DModule.dll",
           "UnityEngine.AudioModule.dll",
+          "UnityEngine.AnimationModule.dll",
           "UnityEngine.UI.dll",
           "Rewired_Core.dll"
         ],
