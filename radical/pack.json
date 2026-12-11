@@ -25,7 +25,12 @@
           "System.Core.dll",
           "UnityEngine.CoreModule.dll",
           "MRB.Firstpass.dll",
-          "MRB.Game.dll"
+          "MRB.Game.dll",
+          "UnityEngine.ScreenCaptureModule.dll",
+          "UnityEngine.Physics2DModule.dll",
+          "UnityEngine.AudioModule.dll",
+          "UnityEngine.UI.dll",
+          "Rewired_Core.dll"
         ],
         "new_assembly": true
       }
@@ -42,7 +47,8 @@
     {
       "name": "MRB.Game",
       "passes": [
-        "Platform"
+        "Platform",
+        "Play"
       ]
     },
     {
