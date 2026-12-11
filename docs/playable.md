@@ -26,7 +26,7 @@ It needs a Radical with these changes, until they are on Radical's main: radical
 | Story: chapters 1-8 | 1-1 to 1-3, 2-1 to 2-3, 3-1 to 3-4, 4-1 to 4-4, 5-1 to 5-5, 6-1 to 6-3, 7-1 to 7-4 (7-4 a cutscene), 8-1 to 8-6 (8-6 the good ending's cutscene) | 32 |
 | Survival (arena) | Survival 0 to 9 | 10 |
 
-Boss levels: 1-3, 2-3, 3-4, 4-4, 5-5, 6-3, 7-3, 8-5 (each ends on the score screen, EndScore merged into the level). The menu also lists PVP and Challenges, but the PC build ships no Versus or Challenge scene (the real 5.3 game doesn't either), so story and survival are the playable modes; co-op is local, players 2-4 joining with Start.
+Boss levels: 1-3, 2-3, 3-4, 4-4, 5-5, 6-3, 7-3, 8-4 (BossFather), 8-5 (each chapter's final boss ends on the score screen, EndScore merged into the level). The menu also lists PVP and Challenges, but the PC build ships no Versus or Challenge scene (the real 5.3 game doesn't either), so story and survival are the playable modes; co-op is local, players 2-4 joining with Start.
 
 ## How it is played unattended
 
@@ -128,6 +128,38 @@ The same MrbPlay route (bot, god mode, `-mrb-skip`, seed 1986) per level, in Rad
 - 1-Intro, `Player.Update`: the null is `GameManager.camera_following` (found with gdb on `dn2cpp_throw_null_reference`). 1-Intro's `GameManager.Awake` sets it from a camera with no CameraFollowing, then `ResetPlayers()` `Destroy`s the player carried over from 0-1. Unity disables a destroyed object's scripts at once, so that player never updates again; Radical destroyed after LateUpdate and ran its Update. Fixed by radical#504 (Unity's Destroy timing, with the `destroy-timing` conformance probe): the 0-1 → 1-Intro chain has no exception in 1-Intro.
 - 6-1, `AnimatedSprite.Activate`: one `CameraCheckpoint`'s `active_objects` holds the **Moto prefab asset** (the scene data references `Moto.prefab` by GUID), not a scene object. `CheckObjects` sees it `activeSelf` and sends it `Activate`. Unity sends nothing to an asset (it is in no hierarchy); Radical ran the asset's script, which had never woken. Fixed by radical#505 (the `asset-object` conformance probe): the 5-4 → 5-5 → 6-1 chain plays 6-1 to its end (387 s) with no exception.
 
+## Bosses and Survival (2026-12-13)
+
+All 9 boss levels (1-3, 2-3, 3-4, 4-4, 5-5, 6-3, 7-3, 8-4, 8-5) are beaten in Radical on PC (U2 player, `radical` `main` `688d93e8`) by deterministic pure-keyboard routes (`radical/input/bosses/boss-<lvl>.txt`) with 0 restarts, 0 assists, 0 exceptions and 0 errors, and replay identically through `RADICAL_INPUT_SCRIPT` (no pilot or Rewired hook active).
+
+- **How routes are recorded (`radical/compat/MrbRoute.cs`, `radical/passes/Play.cs`):** `Play.cs` routes `Rewired.Player` action-name queries through `MrbRoute` (pass-through unless `-mrb-pilot` or `-mrb-keys` is given). `-mrb-pilot` fights using Rewired's keyboard map only (`W A S D K L I O E`) and writes what it held to `<play-out>/route.txt` with `# mrb-anchor <frame>`. The committed route is that file fed back to `RADICAL_INPUT_SCRIPT` (`run.py --input`), without `-mrb-pilot` or `-mrb-keys`.
+- **Port-level 5.3 → 6 repair (`radical/passes/Animators.cs`):** `Character.Start` calls `anim.Rebind()` and `anim.Play("Idle")`, leaving Animator parameters at default (`Life = 0`) until `LateUpdate`. Bosses activated mid-level (1-3's Boss1; Boss2 and Boss7 share the pattern) evaluate `Any State -> Dead` on `Life == 0` in their first animator update and stay dead-posed in both Unity 6 (U0) and Radical. `Animators.cs` sets `Life` right after `Rebind()` in `Character.Start`.
+- **Engine bugs fixed in Radical along the way:**
+  - `radical#508` (`anim/exit-time-nonlooping`): fixed 8-4's BossFather freezing in `FallUp` after the first hit.
+  - `radical#543` (`player: a script turned on after the Update pass starts before the frame's end`): fixed 6-3's fleeing `Boss6Prefab` flying off-screen with `gravityScale == 0`.
+- **Determinism note (`Collider2D.bounds`):** `MrbRoute`'s pilot avoids `Collider2D.bounds` in `Update()` (it computes bottom-center from `BoxCollider2D` + `TransformPoint`) because querying `.bounds` syncs Physics2D transforms mid-Update and perturbed 7-3 relative to a pure `RADICAL_INPUT_SCRIPT` replay.
+
+| Level | Boss | Route | Next scene | Radical U2 (pure replay) | Unity 6 (`unity_play.py`, `-mrb-pilot`) | Notes |
+|---|---|---|---|---|---|---|
+| Level 1-3 | Boss1 | `radical/input/bosses/boss-1-3.txt` | Level 2-1 | natural, f5497 (87.5 s) | natural, f5175 (77.9 s) | needed `Animators.cs` in both Unity 6 and Radical |
+| Level 2-3 | Boss2 | `radical/input/bosses/boss-2-3.txt` | Level 3-1 | natural, f15865 (260.3 s) | natural, f25982 (425.7 s) | |
+| Level 3-4 | Boss3 (Machine) | `radical/input/bosses/boss-3-4.txt` | Level 4-1 | natural, f11419 (188.2 s) | natural, f31642 (520.0 s) | Focus punch (`hold K` ~0.35 s, `ejection_focus_force = 14, 8`) from his right knocks him into the Machine 3 times |
+| Level 4-4 | Boss4 | `radical/input/bosses/boss-4-4.txt` | Level 5-1 | natural, f13885 (227.3 s) | natural, f15050 (242.2 s) | |
+| Level 5-5 | Boss5 (Butcher) | `radical/input/bosses/boss-5-5.txt` | Level 6-1 | natural, f15427 (253.0 s) | natural, f21431 (348.2 s) | |
+| Level 6-3 | Tank + Boss6Prefab | `radical/input/bosses/boss-6-3.txt` | Level 7-1 | natural, f11995 (197.8 s) | forced (pilot blocked at x 23.0 reaching weapon; `-mrb-bot` ends naturally in Unity) | needed `radical#543` so Boss6Prefab lands and is beatable |
+| Level 7-3 | Boss7 | `radical/input/bosses/boss-7-3.txt` | Level 7-4 | natural, f27958 (461.8 s) | natural, f28588 (467.7 s) | hit from behind (`-dir_x`) past helmet |
+| Level 8-4 | BossFather | `radical/input/bosses/boss-8-4.txt` | Level 8-5 | natural, f6168 (98.7 s) | boss down to 3 HP, escaped on a missed ladder climb (same FallUp/ladder rules) | jump-kick on ladder (`special` 4/5); needed `radical#508` |
+| Level 8-5 | Nekro (Wall/Legs/Nekro) | `radical/input/bosses/boss-8-5.txt` | Level 8-6 → Menu | natural, f46426 (768.8 s); 8-6 f48595 (36.1 s) | walls 90 → 10 HP before closing walls trapped pilot (same phase-1 wall rules; 8-6 natural 37 s) | throw dropped heads (`O`) at `BossWall` (`weapon_damage = 1`, `npc_damage = 0`), trigger `CameraCheckpoint2`, beat `BossLeg` + `BossNekro`, plays good ending 8-6 to Menu |
+
+### Survival mode (without `-mrb-god`)
+
+Survival waves are endless (`Survival.LaunchNextWave` increments indefinitely), so a Survival run ends when all players die, merging `EndScore` (Final Score screen) and returning to `Menu`. Verified without `-mrb-god`:
+
+- **Survival 0 (Radical U2, `-mrb-bot`):** natural end at 375.8 s (f22741), `EndScore` loaded/merged at f22692 → `Menu`, 0 restarts, 0 exceptions, 0 errors.
+- **Survival 0 (Radical U2, `-mrb-pilot` and pure `RADICAL_INPUT_SCRIPT` replay of `radical/input/survival-0.txt`):** natural end at 284.8 s (f17277, exact frame match), `EndScore` at f17219 → `Menu`, 0 restarts, 0 assists, 0 exceptions, 0 errors. Backbuffer screenshot at f17250 confirms Final Score renders cleanly (Sergei spotlight, kills/combo/wave/score/total, prompt).
+- **Survival 0 (Unity 6 player, `unity_play.py`, `-mrb-pilot`):** natural end at 211.9 s (f13231) → `Menu`, 0 restarts, 0 assists, 0 exceptions, 0 errors.
+- **Survival 1 (Radical U2, `-mrb-pilot`):** natural end at 82.1 s → `Menu`, 0 restarts, 0 assists, 0 exceptions, 0 errors.
+
 ## The gate route
 
 `story-warp` plays the whole story in about 34,000 frames (two to four minutes): every scene from the Tutorial to 8-5 and back to the menu, 15 s of game time each (`-mrb-level-time 15`), shots at 10 s and at each level's end. It proves every scene loads, starts, hands over to the next and draws, not that a level can be finished (the table above). Its gate entry (local config, `gate.games.mrb.routes`; full tier only):
@@ -145,6 +177,35 @@ with `"traces": ["MRB_PLAY "]` and, in the game's `env`, `RADICAL_FIXED_DT=60` (
 **Where a forced end has to wait.** `GameManager.EndLevel` saves each player's score through `Player.player_score`, the level's `PlayerUI`, which `Player.StartLevel` finds only once the level's start animation (its opening cinematic, the camera travelling) is over. Until then the player carried over from the last level holds that level's destroyed UI, and `EndLevel` throws (`PlayerScore.ResetScore` → `Text.set_text` on a destroyed `Text`) and never loads the next level. 4-2's opening dialog runs past 15 s, so story-warp's end at 15 s raced it: `EndLevel` reaches the save 1.5 s later, and the player gets its UI 75-97 frames after the forced end, when MrbPlay's Start presses close the dialog. Which came first moved with any one-frame change (radical#486's first-frame clock flipped it on 2026-12-11), and Unity's own player loses the race the same way (`unity_play.py`: the same exception, then 4-2 until the timeout). The game's debug key N has the race too. So MrbPlay ends a level only once every player has its UI (at most 30 s late, `MRB_PLAY force_end waits for the players' UI`): story-warp waits in 4-2 alone and ends it at 25.6 s.
 
 With `-mrb-dump-every`, MrbPlay also logs `MRB_PLAY score_ui live|gone` when the first player's UI changes (and `-mrb-dump-every` now dumps in every level of a run, not only the first).
+
+### Boss and Survival gate routes (full tier)
+
+Local config entries for `gate.games.mrb.routes` (add after this PR merges; full tier only):
+
+```json
+"boss-1-3": {"tier": "full", "frames": 6500, "input": "radical/input/bosses/boss-1-3.txt", "shot_dirs": ["play"], "expect": ["MRB_PLAY end Level 1-3 natural"],
+  "args": ["-mrb-play", "-mrb-play-out", "{out}/play", "-mrb-story", "Level 1-3", "-mrb-god", "-mrb-skip", "-mrb-until", "Level 2-1", "-mrb-seed", "1986"]},
+"boss-2-3": {"tier": "full", "frames": 17500, "input": "radical/input/bosses/boss-2-3.txt", "shot_dirs": ["play"], "expect": ["MRB_PLAY end Level 2-3 natural"],
+  "args": ["-mrb-play", "-mrb-play-out", "{out}/play", "-mrb-story", "Level 2-3", "-mrb-god", "-mrb-skip", "-mrb-until", "Level 3-1", "-mrb-seed", "1986"]},
+"boss-3-4": {"tier": "full", "frames": 13000, "input": "radical/input/bosses/boss-3-4.txt", "shot_dirs": ["play"], "expect": ["MRB_PLAY end Level 3-4 natural"],
+  "args": ["-mrb-play", "-mrb-play-out", "{out}/play", "-mrb-story", "Level 3-4", "-mrb-god", "-mrb-skip", "-mrb-until", "Level 4-1", "-mrb-seed", "1986"]},
+"boss-4-4": {"tier": "full", "frames": 15500, "input": "radical/input/bosses/boss-4-4.txt", "shot_dirs": ["play"], "expect": ["MRB_PLAY end Level 4-4 natural"],
+  "args": ["-mrb-play", "-mrb-play-out", "{out}/play", "-mrb-story", "Level 4-4", "-mrb-god", "-mrb-skip", "-mrb-until", "Level 5-1", "-mrb-seed", "1986"]},
+"boss-5-5": {"tier": "full", "frames": 17000, "input": "radical/input/bosses/boss-5-5.txt", "shot_dirs": ["play"], "expect": ["MRB_PLAY end Level 5-5 natural"],
+  "args": ["-mrb-play", "-mrb-play-out", "{out}/play", "-mrb-story", "Level 5-5", "-mrb-god", "-mrb-skip", "-mrb-until", "Level 6-1", "-mrb-seed", "1986"]},
+"boss-6-3": {"tier": "full", "frames": 13500, "input": "radical/input/bosses/boss-6-3.txt", "shot_dirs": ["play"], "expect": ["MRB_PLAY end Level 6-3 natural"],
+  "args": ["-mrb-play", "-mrb-play-out", "{out}/play", "-mrb-story", "Level 6-3", "-mrb-god", "-mrb-skip", "-mrb-until", "Level 7-1", "-mrb-seed", "1986"]},
+"boss-7-3": {"tier": "full", "frames": 30000, "input": "radical/input/bosses/boss-7-3.txt", "shot_dirs": ["play"], "expect": ["MRB_PLAY end Level 7-3 natural"],
+  "args": ["-mrb-play", "-mrb-play-out", "{out}/play", "-mrb-story", "Level 7-3", "-mrb-god", "-mrb-skip", "-mrb-until", "Level 7-4", "-mrb-seed", "1986"]},
+"boss-8-4": {"tier": "full", "frames": 7500, "input": "radical/input/bosses/boss-8-4.txt", "shot_dirs": ["play"], "expect": ["MRB_PLAY end Level 8-4 natural"],
+  "args": ["-mrb-play", "-mrb-play-out", "{out}/play", "-mrb-story", "Level 8-4", "-mrb-god", "-mrb-skip", "-mrb-until", "Level 8-5", "-mrb-seed", "1986"]},
+"boss-8-5": {"tier": "full", "frames": 51000, "input": "radical/input/bosses/boss-8-5.txt", "shot_dirs": ["play"], "expect": ["MRB_PLAY end Level 8-5 natural", "MRB_PLAY end Level 8-6 natural"],
+  "args": ["-mrb-play", "-mrb-play-out", "{out}/play", "-mrb-story", "Level 8-5", "-mrb-god", "-mrb-skip", "-mrb-until", "Menu", "-mrb-seed", "1986"]},
+"survival-0": {"tier": "full", "frames": 19000, "input": "radical/input/survival-0.txt", "shot_dirs": ["play"], "expect": ["MRB_PLAY end Survival 0 natural"],
+  "args": ["-mrb-play", "-mrb-play-out", "{out}/play", "-mrb-story", "Survival 0", "-mrb-skip", "-mrb-until", "Menu", "-mrb-seed", "1986"]}
+```
+
+Verified with `gate.py --base HEAD --games mrb --routes boss-1-3,boss-2-3,boss-3-4,boss-4-4,boss-5-5,boss-6-3,boss-7-3,boss-8-4,boss-8-5,survival-0 --replay 2 --jobs 1` on Radical `688d93e8` (U2 player): **10 pass, 0 diff, 0 fail** (every route ends naturally with 0 restarts, 0 assists, 0 exceptions and 0 errors, and both replays have identical state hashes and `MRB_PLAY` traces).
 
 ## U0 and U2
 
@@ -216,13 +277,12 @@ The real game's saves (BinaryFormatter, 5.3 type names: `Assembly-CSharp`, `msco
 | The camera never followed the player in 1-1 | `StartCoroutine` returned a Coroutine for one that had ended; MRB tests it for null | radical#459 |
 | The Loading and score scenes stayed loaded and active | `SceneManager.MergeScenes` was a stub | radical#492 (`MergeScenes`, and a scene's name readable in its `sceneUnloaded`) |
 | 4-3's trains never left, so its checkpoint never released | `Renderer.isVisible` always true, no `OnBecameVisible` / `OnBecameInvisible` | radical#479 |
+| 8-4's BossFather froze in `FallUp` after the first hit | non-looping Animator exit-time transitions checked `e < 1` once and kept `e >= 1` eligible forever | radical#508 |
+| 6-3's fleeing `Boss6Prefab` flew off-screen with `gravityScale == 0` | scripts enabled after `Update` (e.g. from an AnimationEvent) did not run `Start` before end-of-frame | radical#543 |
 
 ## What is left, most important first
 
-1. **No level stalls only in Radical** now: 6-1 started on its own ends on Radical's main (above). The stalls in 2-1, 3-2 and 4-2 and the bosses end the same way in Unity's player: the bot's limits, not Radical's.
+1. **No level stalls only in Radical** now: 6-1 started on its own ends on Radical's main (above). The stalls in 2-1, 3-2 and 4-2 end the same way in Unity's player: the bot's limits, not Radical's.
 2. **8-1's `Storm` NRE** is the game's own race, not Radical's: the checkpoint at the end of the street sends `Activate` to `Storm` (no new storms) and to `CrossfadeLights1`, which destroys `World Light` and `World Light - Background` (the two lights `Storm` fades) once the camera passes it. A storm still flashing at that moment reads a destroyed `Light` every frame; Unity would throw the same. A deterministic rerun of 8-1 (`-mrb-story 'Level 8-1'`) destroys the lights at the same point with no storm running and no exception.
-3. **Bosses**: the bot can't beat 1-3, 3-4 (the Machine), 5-5, 7-3, 8-4, 8-5, in Unity's player either; scripted inputs per boss would prove them.
-4. **Survival**: 0-9 load and play in both engines, but with god mode a survival never ends, so its score screen isn't reached.
-5. **The 1-Intro and 6-1 exceptions** (one each, Radical-only): causes found, fixed by radical#504 and #505 (above), until those merge.
-6. **Gamepads**: an XInput pad plays the menus and the Tutorial by script ("Input"); other pads (DualShock through DirectInput names) not tried.
-7. **U2's player** (`pipeline.py u2`): the full story runs on it as on U0's, the same through 5-1 ("U0 and U2"); from 5-2 on they part through Radical's sub-emitter seeding, which takes the target system's instance id (not a data difference).
+3. **Gamepads**: an XInput pad plays the menus and the Tutorial by script ("Input"); other pads (DualShock through DirectInput names) not tried.
+4. **U2's player** (`pipeline.py u2`): the full story runs on it as on U0's, the same through 5-1 ("U0 and U2"); from 5-2 on they part through Radical's sub-emitter seeding, which takes the target system's instance id (not a data difference). All 9 boss routes and Survival 0 are recorded and verified on U2.
