@@ -344,6 +344,9 @@ def font(ctx, v, o):
     return v
 
 
+SHAPE_BOX = 5  # ParticleSystemShapeType.Box
+
+
 def particle_system(ctx, v, o):
     """The modules 5.3 -> 2017+ restructured, as the editor upgrades them (U0's data)."""
     v['simulationSpeed'] = v.pop('speed')
@@ -369,7 +372,12 @@ def particle_system(ctx, v, o):
                        'probability': 1.0})
     e['m_Bursts'] = bursts
     s = v['ShapeModule']
-    s['m_Scale'] = {'x': s.pop('boxX'), 'y': s.pop('boxY'), 'z': s.pop('boxZ')}
+    # 2017.1 made the box size the shape's scale, which applies to every shape. 5.3 read boxX/Y/Z only for Box
+    # (type 5) and kept stale values on the others (a cone with box 2 x 4), so the editor's upgrade carries the box
+    # size over for Box only and gives the rest scale 1 (U0's data: 58 Box systems keep theirs, the 28 others whose
+    # box wasn't 1 x 1 x 1 get 1).
+    box = {'x': s.pop('boxX'), 'y': s.pop('boxY'), 'z': s.pop('boxZ')}
+    s['m_Scale'] = box if s['type'] == SHAPE_BOX else {'x': 1.0, 'y': 1.0, 'z': 1.0}
     s['randomDirectionAmount'] = 1.0 if s.pop('randomDirection') else 0.0
     sub = v['SubModule']
     emitters = []

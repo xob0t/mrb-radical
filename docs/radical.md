@@ -162,6 +162,7 @@ Left on the sheet: 4-3's bush at f600 (`Renderer.isVisible`, below), 2-1's capti
    - Coroutines waiting on `yield return null` resume in the order they last yielded in Unity, and in the order they were started in Radical (the conformance probe `message-coroutine-order`). Not seen to matter on the route.
    - Lights: the `ForwardAdd` and `VERTEXLIGHT_ON` variants aren't prewarmed, lit sprites don't batch, and the legacy `Vertex` pass (`Alpha-VertexLit`) isn't drawn (radical#442 "Left").
    - Only `SpringJoint2D` among the 2D joints, and joints don't break.
+   - `Graphics.BlitMultiTap` is a stub: Standard Assets' `Blur` (on the main camera during berserk and delirium) gets nothing from its four-tap downsample. Found in the full-story runs ("U0 and U2" in playable.md).
    - `persistent_calls.py` finds none of the menu's `EventTrigger` calls in this 5.3-upgraded data. Harmless now, because dn2cpp keeps every method of the game's assemblies, but it would matter under `--trim-reflection` (the Vita).
 
 Playing the whole game (MrbPlay, input scripts, saves, the level-by-level status) and playing it yourself (`radical/play.py`): [playable.md](playable.md).

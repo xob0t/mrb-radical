@@ -142,7 +142,39 @@ with `"traces": ["MRB_PLAY "]` and, in the game's `env`, `RADICAL_FIXED_DT=60` (
 
 ## U0 and U2
 
-The same route on U2's player (`tools/upgrade/pipeline.py u2`, its GameAssembly built by `radical/build.py` with `MRB_PLAYER` on it): 34 scenes, the same one exception, and 61 of the 65 shots within 0.5 of U0's (mean difference per channel, 0-255). The largest: 2-2 at 10 s, a grey frame on U0 against the delirium sequence on U2 (the levels' timing parts slightly there; not looked into).
+The same route on U2's player (`tools/upgrade/pipeline.py u2`, its GameAssembly built by `radical/build.py` with `MRB_PLAYER` on it): 34 scenes, the same one exception, and 61 of the 65 shots within 0.5 of U0's (mean difference per channel, 0-255). The largest, 2-2 at 10 s, is explained below.
+
+### The full story on both (2026-12-11)
+
+The full-story run above (`-mrb-level-time 600`, seed 1986) on U0's and on U2's player, back to back on one Radical (main `e0fc381`) and this repo's `98a2693`. Both: exit 0, Tutorial to 8-5 and back to the menu.
+
+| Scene | U0 end, s | U2 end, s | |
+|---|---|---|---|
+| Tutorial to 5-1 (17 scenes) | | | **the same in every one**: end, game time to 0.1 s, assists, exceptions (1-Intro 1 each) |
+| 5-2 | natural 281.7 | natural 271.9 | the runs part here (below) |
+| 5-3 | natural 24.9 | natural 27.9 | |
+| 5-4 | natural 422.4 | natural 192.8 | |
+| 5-5 | forced | forced | |
+| 6-1 | natural 370.8 | natural 449.3 | one `AnimatedSprite.Activate` NRE on both |
+| 6-2 | forced | natural 401.1 | |
+| 6-3 | natural 247.0 | natural 241.7 | |
+| 7-1 | natural 186.4 | natural 163.6 | |
+| 7-2 | natural 7.3 | natural 7.3 | |
+| 7-3 | natural 536.0 | forced | |
+| 7-4 | natural 21.6 | natural 22.1 | |
+| 8-1 | forced | forced | no `Storm` exceptions on either this time |
+| 8-2 | natural 424.7 | natural 386.3 | |
+| 8-3 | natural 104.8 | natural 138.2 | |
+| 8-4 | forced | forced | 10 assists on both |
+| 8-5 | forced | natural 363.1 | U2: the bot beat Nekro; one `BossLeg.Update` NRE; 8-6 (the good ending) then played to the menu |
+
+Against the earlier U0 pass (`story3`, an older Radical) the U0 column itself moved (2-1, 4-3, 4-4, 6-2, 7-3 end differently), so only the two columns above, on one Radical, compare.
+
+**Where they part.** Through 5-1 the two runs give the same play trace (MrbPlay's lines, with U0's AssetRipper `_0` name suffixes and instance ids set aside). In 5-2 alone (`-mrb-story 'Level 5-2'`), every GameObject, Rigidbody2D and Animator is the same up to frame 3175 (`RADICAL_STATE_HASH_DETAIL` compared by path); at 3176 `UnityEngine.Random`'s state differs. The game's `ParticleCheck.LateUpdate` draws one `Random.Range(0, 1)` per live particle above its line, and its `SubSystem` (a death sub-emitter's target) holds 21 particles on U2 against 20 on U0: one more emission on U2 at frame 3177. The particle systems seed alike (the same seeds, in the same order) and the 5-2 particle, collider, Rigidbody2D, Transform and Physics2DSettings data match in every field the simulation reads; what emits that particle isn't found yet. From then on each run is a valid play of its own (Unity seeds `autoRandomSeed` systems randomly per run, so the real game doesn't replay at this grain either).
+
+**2-2 at 10 s, and 1-2 at 60 s, 3-1 at 60 s: U0 is wrong, U2 is right.** These U0 shots are a flat (128, 128, 128) frame; U2's show the berserk and delirium look (red, RGB split, tearing), and the two runs' timing is the same there. U0's shaders come from the earlier Vita port's translator, and `tools/upgrade/shaders.py` keeps only the game's SubShader but not the extra passes the translator adds inside it for the Vita: `Hidden/Colorful/LensDistortionBlur` has 3 passes on U0 (the game: 1; `MRB_BERSERK`, with `_MrbRamp` and `MRB_BERSERK_LITE`) and `Hidden/Colorful/Wiggle` 3 (the game: 2; `MRB_DELIRIUM_*`). `LensDistortionBlur` blits with pass -1, which draws every pass, so U0 draws the Vita's fused pass on PC too. U2 converts the game's own 5.3 shaders and has the game's passes. A fix for U0 would drop translator-added passes in `shaders.py`; U2 replaces U0, so it isn't done here.
+
+**Converter fix (this change).** `ShapeModule.m_Scale` took 5.3's `boxX/Y/Z` for every shape. 5.3 reads them for Box only and keeps stale values on the others; the editor's upgrade (U0) carries them over for Box (58 systems) and gives the other shapes scale 1 (28 systems, cones among them, had 2 x 4). Now so in U2: the active ParticleSystem fields of the scene files differ from U0's in 11 systems instead of 32. Left: `cullingMode` (4 systems in level31: U2 1, U0 3; Radical doesn't read it) and `startLifetime.minScalar` 0 against U0's 0.0001 (7 systems).
 
 ## Input
 
@@ -151,7 +183,13 @@ Keyboard by `RADICAL_INPUT_SCRIPT` through Rewired, with no MrbPlay shortcut:
 - `radical/input/menu-story.txt`: the title, the mode, the level, the fighter select (Rewired's Punch), and the Tutorial loads (`run.py --play "-mrb-until 'Level 1-1'" --input radical/input/menu-story.txt --frames 6000`).
 - `radical/input/level-1-1-keyboard.txt`: Level 1-1 played by keys (no bot): walking, lanes, punches and kicks reach the game (`-mrb-input-log` logs Rewired player 1's actions); Sergei moves, fights and is knocked down, and the level restarts at its checkpoint, as in the game.
 
-Gamepads: XInput is read by Radical when the window isn't hidden (`play.py`); not tested unattended.
+Gamepad by `RADICAL_INPUT_SCRIPT`, with MrbPlay pressing nothing (`-mrb-no-press`):
+
+- `radical/input/pad-tutorial.txt`: the title, the mode, the level, the fighter select and the loading screen by Start, then the Tutorial by the left stick, X (Punch), Y (Kick) and A (Jump), and a pause and resume by Start (`run.py --play "-mrb-until 'Level 1-1' -mrb-no-press -mrb-input-log -mrb-seed 1986" --input radical/input/pad-tutorial.txt --frames 3800`).
+- The script's joystick 1 is named as Unity's Windows player names an XInput pad, "Controller (Xbox One For Windows)", with Unity's Windows layout (Radical's `runtime/input/xinput_win32.cpp`: button 0 A, 1 B, 2 X, 3 Y, 7 Start; axis 0 and 1 the left stick, up -1). A real pad in `play.py` comes in the same way.
+- How Rewired reads it: `Rewired_Windows_Lib` (the shipped one too) is a 3-type stub with no native calls, so Rewired's Windows input is Unity's legacy `Input` (`GetJoystickNames`, the `JoyNAxisM` axes of the InputManager, `GetKey(JoystickNButtonM)`). It matches the name against its hardware definitions' `fallback_Windows` lists, case-insensitively: "Xbox One Controller", whose elements go through Rewired's Gamepad template to the game's joystick map. The fighter select then shows Xbox button prompts.
+- What reaches the game (`-mrb-input-log`): Start, Punch, Kick, Jump, and Horizontal / Vertical ±1 from the stick; the pause menu opens and closes. No engine change was needed.
+- Gate route `pad-tutorial` (full tier; local config `gate.games.mrb.routes`): `{"tier": "full", "frames": 3800, "input": "radical/input/pad-tutorial.txt", "shots": [900, 1450, 1700, 2000, 2500, 3000, 3700], "args": ["-mrb-play", "-mrb-play-out", "{out}/play", "-mrb-until", "Level 1-1", "-mrb-no-press", "-mrb-input-log", "-mrb-seed", "1986"]}`. `gate.py --games mrb --routes pad-tutorial --replay 3`: PASS, the three runs identical.
 
 ## Saves
 
@@ -180,5 +218,5 @@ The real game's saves (BinaryFormatter, 5.3 type names: `Assembly-CSharp`, `msco
 3. **Bosses**: the bot can't beat 1-3, 3-4 (the Machine), 5-5, 7-3, 8-4, 8-5, in Unity's player either; scripted inputs per boss would prove them.
 4. **Survival**: 0-9 load and play in both engines, but with god mode a survival never ends, so its score screen isn't reached.
 5. **The 1-Intro and 6-1 exceptions** (one each, Radical-only; what is known is above).
-6. **Gamepads** tested only by hand.
-7. **U2's player** (`pipeline.py u2`): the warp route runs on it as on U0's (above); the full story (600 s a level) not yet.
+6. **Gamepads**: an XInput pad plays the menus and the Tutorial by script ("Input"); other pads (DualShock through DirectInput names) not tried.
+7. **U2's player** (`pipeline.py u2`): the full story runs on it as on U0's, the same through 5-1 ("U0 and U2"); the 5-2 emission difference isn't found yet.
