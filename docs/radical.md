@@ -31,7 +31,7 @@ Assemblies, in order (the first is dn2cpp's root): `MrbRadical` (the port's comp
 
 `summary.json` in the run folder has, per scene, MrbDiag's counts, the exceptions Radical logged, and the frame time p50/p99 (`frames.tsv`'s `work_ms`, leaving out the first 10 frames after a load).
 
-The Radical it needs: `main` (radical#438 to #441, the earlier blockers, are merged). The fixes for the visual differences listed below are radical#459, #463, 465 and 469.
+The Radical it needs: `main` (radical#438 to #441, the earlier blockers, are merged). The fixes for the visual differences listed below are radical#459, #463, #465 and #469.
 
 ### For gate tools (A/B of a Radical change)
 
