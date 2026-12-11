@@ -40,7 +40,8 @@ def main():
     missing = [n for n in PORT_ASSEMBLIES if not (linked / n).is_file()]
     if missing:
         sys.exit(f"no {', '.join(missing)} in {linked}: run python -I radical/build.py first")
-    dest = paths.work() / "check" / "player-play"
+    # One copy per run: two runs at once (this and check.py, or two of these) must never clear each other's player.
+    dest = paths.work() / "check" / f"player-play-{os.getpid()}"
     check.silent_copy(player, dest)
     managed = dest / paths.DATA_DIR_NAME / "Managed"
     for name in PORT_ASSEMBLIES:
@@ -49,7 +50,10 @@ def main():
             target.unlink()  # a hard link to the built player: replace it, never write through it
         shutil.copy2(linked / name, target)
     game_args = ["-mrb-play", "-mrb-play-out", "{out}/play", "-mrb-fps", "60"] + shlex.split(a.play)
-    out = check.run(player=dest, game_args=game_args, kind="unity6-play", timeout=a.timeout)
+    try:
+        out = check.run(player=dest, game_args=game_args, kind="unity6-play", timeout=a.timeout)
+    finally:
+        shutil.rmtree(dest, ignore_errors=True)
     print(out)
 
 
