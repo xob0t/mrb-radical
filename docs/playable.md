@@ -13,7 +13,7 @@ python -I radical/play.py       # a window with sound: keyboard and gamepad, clo
 
 Controls are the game's own (Rewired): WASD moves, K punches, I kicks, L jumps, Return is Start; an XInput gamepad as in the game.
 
-It needs a Radical with these changes, until they are on Radical's main: radical#473 (an AnimationEvent naming a coroutine), the `persistent_calls.py` change for calls without a type name, dn2cpp resolving `"<type>, UnityEngine"`, engine components Radical doesn't model (`AudioLowPassFilter`), `SceneManager.MergeScenes`, and radical#479 (`Renderer.isVisible`, `OnBecameVisible` / `OnBecameInvisible`).
+It needs a Radical with these changes, until they are on Radical's main: radical#473 (an AnimationEvent naming a coroutine), #489 (`persistent_calls.py` keeps calls without a type name), #490 (dn2cpp resolves `"<type>, UnityEngine"`), #491 (engine components Radical doesn't model, such as `AudioLowPassFilter`), #492 (`SceneManager.MergeScenes`), and #479 (`Renderer.isVisible`, `OnBecameVisible` / `OnBecameInvisible`).
 
 ## What the game has
 
@@ -111,10 +111,10 @@ The real game's saves (BinaryFormatter, 5.3 type names: `Assembly-CSharp`, `msco
 | Seen | Cause | Fix |
 |---|---|---|
 | Fighter select never showed its players | `Menu.ShowPlayers()` is an `IEnumerator` an AnimationEvent calls; the enumerator was dropped | radical#473 (with #463 for Start and SendMessage) |
-| ... and the level button's `SetSelectedGameObject(players)` never ran | its UnityEvent's Object argument type `UnityEngine.GameObject, UnityEngine` (5.3 data) resolved to null in dn2cpp; and `persistent_calls.py` skipped every call without a type name, so `CachedInvokableCall<GameObject>` wasn't kept | dn2cpp resolves `"<type>, UnityEngine"` in the modules; `persistent_calls.py` keeps whole untyped `m_Calls` arrays |
-| No level ever loaded its next one | `GameManager.EndLevel` -> `Toolbox.ResetFilter`: `GetComponent<AudioLowPassFilter>()` was null (an engine component Radical doesn't model loaded as `Object`) | placeholders get their class by the type tree's name and keep `enabled` |
+| ... and the level button's `SetSelectedGameObject(players)` never ran | its UnityEvent's Object argument type `UnityEngine.GameObject, UnityEngine` (5.3 data) resolved to null in dn2cpp; and `persistent_calls.py` skipped every call without a type name, so `CachedInvokableCall<GameObject>` wasn't kept | radical#490 (dn2cpp resolves `"<type>, UnityEngine"` in the modules); radical#489 (`persistent_calls.py` keeps whole untyped `m_Calls` arrays) |
+| No level ever loaded its next one | `GameManager.EndLevel` -> `Toolbox.ResetFilter`: `GetComponent<AudioLowPassFilter>()` was null (an engine component Radical doesn't model loaded as `Object`) | radical#491 (placeholders get their class by the type tree's name and keep `enabled`) |
 | The camera never followed the player in 1-1 | `StartCoroutine` returned a Coroutine for one that had ended; MRB tests it for null | radical#459 |
-| The Loading and score scenes stayed loaded and active | `SceneManager.MergeScenes` was a stub | `MergeScenes` (and a scene's name readable in its `sceneUnloaded`) |
+| The Loading and score scenes stayed loaded and active | `SceneManager.MergeScenes` was a stub | radical#492 (`MergeScenes`, and a scene's name readable in its `sceneUnloaded`) |
 | 4-3's trains never left, so its checkpoint never released | `Renderer.isVisible` always true, no `OnBecameVisible` / `OnBecameInvisible` | radical#479 |
 
 ## What is left, most important first
