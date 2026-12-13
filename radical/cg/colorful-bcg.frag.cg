@@ -1,0 +1,19 @@
+uniform sampler2D _MainTex;
+#ifdef HAS__BCG
+uniform float4 _BCG;
+#else
+#define _BCG float4(1.0, 1.0, 1.0, 1.0)
+#endif
+#ifdef HAS__Coeffs
+uniform float4 _Coeffs;
+#else
+#define _Coeffs float4(0.5, 0.5, 0.5, 1.0)
+#endif
+
+half4 main(float2 uv : TEXCOORD0) : COLOR {
+    float4 c = tex2D(_MainTex, uv);
+    float3 rgb = saturate((c.rgb * _BCG.x - _Coeffs.rgb) * _BCG.y + _Coeffs.rgb);
+    float a = saturate((c.a * _BCG.x - c.a) * _BCG.y + c.a);
+    float4 out_c = pow(max(float4(rgb, a), 1e-6), _BCG.zzzz);
+    return (half4)out_c;
+}

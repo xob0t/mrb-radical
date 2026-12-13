@@ -11,6 +11,19 @@
   "pass_sources": [
     "passes/*.cs"
   ],
+  "vita": {
+    "title_id": "MRBR00001",
+    "title": "Mother Russia Bleeds",
+    "short_title": "MRB",
+    "data": "ux0:radical-data/mrb/Data",
+    "platform": "WindowsPlayer",
+    "cg_programs": "cg/cg-programs.txt",
+    "gc_time_slice_ms": 3,
+    "env": {
+      "RADICAL_AUDIO_PRELOAD": "0",
+      "RADICAL_AUDIO_KEEP_COMPRESSED": "1"
+    }
+  },
   "assemblies": [
     {
       "name": "MrbRadical",
@@ -30,6 +43,7 @@
           "UnityEngine.Physics2DModule.dll",
           "UnityEngine.AudioModule.dll",
           "UnityEngine.AnimationModule.dll",
+          "UnityEngine.InputLegacyModule.dll",
           "UnityEngine.UI.dll",
           "Rewired_Core.dll"
         ],
@@ -54,7 +68,10 @@
       ]
     },
     {
-      "name": "Rewired_Core"
+      "name": "Rewired_Core",
+      "passes": [
+        "Platform"
+      ]
     },
     {
       "name": "Rewired_Windows_Lib"

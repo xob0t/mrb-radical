@@ -74,6 +74,8 @@ def write_pack(game: Path) -> Path:
     for key in ("rules", "pass_sources"):
         if key in data:
             data[key] = [_repath(v) for v in data[key]]
+    if "vita" in data and data["vita"].get("cg_programs"):
+        data["vita"]["cg_programs"] = _repath(data["vita"]["cg_programs"])
     for asm in data["assemblies"]:
         rep = asm.get("replacement")
         if rep:
@@ -109,7 +111,13 @@ def main(argv=None):
         return
     if not any(a == "--arch" or a.startswith("--arch=") for a in args):
         args = ["--arch", "x64"] + args
-    radical_root = locate.radical(needs=("pipeline", "port_helpers"), exe=False)
+    is_armv7 = any(a == "--arch=armv7" for a in args) or any(
+        args[i] == "--arch" and i + 1 < len(args) and args[i + 1] == "armv7" for i in range(len(args))
+    )
+    if is_armv7 and not any(a == "--vita-heap-mb" or a.startswith("--vita-heap-mb=") for a in args):
+        args = args + ["--vita-heap-mb", "128"]
+    needs = ("pipeline", "port_helpers", "vita_target") if is_armv7 else ("pipeline", "port_helpers")
+    radical_root = locate.radical(needs=needs, exe=False)
     env = dict(os.environ, MRB_RADICAL=str(HERE), MRB_CECIL=str(paths.cecil()))
     env.setdefault("RADICAL_BUILD_JOBS", "6")
     record = work() / "recovered" / "sources.json"

@@ -1,0 +1,35 @@
+# Mother Russia Bleeds Cg programs for the PS Vita (Radical's docs/vita-shaders.md).
+# Written fresh from each shader's semantics and programs.tsv reflection layout.
+radical-cg-programs 1
+
+# Unity 5.3-origin BlitCopy and Internal-Colored bind glstate_matrix_mvp (Radical's built-ins keep unity_MatrixVP
+# pinned for Unity 6 ports).
+program	Hidden/BlitCopy	0	-	blit.vert.cg	blit.frag.cg
+program	Hidden/Internal-Colored	0	-	colored.vert.cg	colored.frag.cg
+
+# MRB custom sprite shaders
+program	Sprites/Shadow	0	-	sprite-simple.vert.cg	sprite-shadow.frag.cg
+program	Sprites/Greyscale	0	-	sprite-simple.vert.cg	sprite-greyscale.frag.cg
+program	Sprites/Stencil Mask Clear	0	-	sprite-simple.vert.cg	sprite-stencil-clear.frag.cg
+
+# MRB lit palette-swap sprite shader (ForwardBase pass 0, ForwardAdd pass 1)
+program	Sprites/Pixel-Tint - Diffuse	0	-	pixel-tint-base.vert.cg	pixel-tint-base.frag.cg
+program	Sprites/Pixel-Tint - Diffuse	1	-	pixel-tint-add.vert.cg	pixel-tint-add.frag.cg
+
+# Camera image effects (Brightness Contrast Gamma is active on the main camera in Menu and every level)
+program	Hidden/Colorful/Brightness Contrast Gamma	0	-	blit.vert.cg	colorful-bcg.frag.cg
+program	Hidden/Colorful/Grayscale	0	-	blit.vert.cg	colorful-grayscale.frag.cg
+program	Hidden/Colorful/RGB Split	0	-	blit.vert.cg	colorful-rgbsplit.frag.cg
+program	Hidden/Colorful/Levels	0	-	blit.vert.cg	colorful-levels.frag.cg
+program	Hidden/Colorful/LensDistortionBlur	0	-	blit.vert.cg	colorful-lens.frag.cg
+program	Hidden/Colorful/Wiggle	0	-	blit.vert.cg	colorful-wiggle.frag.cg
+program	Hidden/Colorful/Wiggle	1	-	blit.vert.cg	colorful-wiggle.frag.cg
+program	Hidden/Colorful/Glitch	0	-	blit.vert.cg	blit.frag.cg
+program	Hidden/Colorful/Glitch	1	-	blit.vert.cg	blit.frag.cg
+program	Hidden/Colorful/Glitch	2	-	blit.vert.cg	blit.frag.cg
+program	Hidden/Colorful/Glitch	3	-	blit.vert.cg	blit.frag.cg
+program	Hidden/Colorful/Glitch	4	-	blit.vert.cg	blit.frag.cg
+program	Hidden/Colorful/Analog TV	0	-	blit.vert.cg	blit.frag.cg
+program	Hidden/Colorful/Analog TV	1	-	blit.vert.cg	blit.frag.cg
+program	Hidden/Colorful/Analog TV	2	-	blit.vert.cg	blit.frag.cg
+program	Hidden/Colorful/Analog TV	3	-	blit.vert.cg	blit.frag.cg

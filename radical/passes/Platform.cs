@@ -33,7 +33,48 @@ static class Platform
         }
         if (module.Assembly.Name.Name == "MRB.Game")
             n += Saves(module, changed, log, errors);
+        if (module.Assembly.Name.Name == "Rewired_Core")
+            n += VitaJoystickNames(module, changed, log, errors);
         PlatformStubs.CheckStacks(changed, "platform", errors);
+        return n;
+    }
+
+    static int VitaJoystickNames(ModuleDefinition module, HashSet<MethodDefinition> changed, List<string> log, List<string> errors)
+    {
+        AssemblyNameReference scope = module.AssemblyReferences.FirstOrDefault(a => a.Name == Compat);
+        if (scope == null)
+        {
+            scope = new AssemblyNameReference(Compat, new System.Version(0, 0, 0, 0));
+            module.AssemblyReferences.Add(scope);
+        }
+        var vitaInput = new TypeReference(Compat, "MrbVitaInput", module, scope);
+        int n = 0;
+        foreach (TypeDefinition t in AssemblyRefs.AllTypes(module.Types))
+        {
+            foreach (MethodDefinition m in t.Methods)
+            {
+                if (!m.HasBody) continue;
+                int hits = 0;
+                foreach (Instruction ins in m.Body.Instructions)
+                {
+                    var callee = ins.Operand as MethodReference;
+                    if ((ins.OpCode != OpCodes.Call && ins.OpCode != OpCodes.Callvirt) || callee == null) continue;
+                    if (callee.DeclaringType.FullName != "UnityEngine.Input" || callee.Name != "GetJoystickNames" || callee.HasParameters)
+                        continue;
+                    var redirect = new MethodReference("GetJoystickNames", callee.ReturnType, vitaInput) { HasThis = false };
+                    ins.OpCode = OpCodes.Call;
+                    ins.Operand = redirect;
+                    hits++;
+                }
+                if (hits > 0)
+                {
+                    changed.Add(m);
+                    log.Add("platform vita-input: " + m.FullName + ": " + hits + " Input.GetJoystickNames -> " + Compat + ".MrbVitaInput.GetJoystickNames");
+                    n += hits;
+                }
+            }
+        }
+        if (n == 0) errors.Add("platform vita-input: NO MATCH (no Input.GetJoystickNames call in Rewired_Core)");
         return n;
     }
 

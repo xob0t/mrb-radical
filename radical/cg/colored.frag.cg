@@ -1,0 +1,3 @@
+half4 main(half4 color : COLOR0) : COLOR {
+    return color;
+}
