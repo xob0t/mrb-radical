@@ -1,0 +1,18 @@
+uniform sampler2D _MainTex;
+#ifdef HAS__InputMin
+uniform float4 _InputMin;
+uniform float4 _InputMax;
+uniform float4 _InputGamma;
+uniform float4 _OutputMin;
+uniform float4 _OutputMax;
+#endif
+
+half4 main(float2 uv : TEXCOORD0) : COLOR {
+    float4 c = tex2D(_MainTex, uv);
+#ifdef HAS__InputMin
+    float3 x = saturate((c.rgb - _InputMin.rgb) / max(_InputMax.rgb - _InputMin.rgb, 1e-5));
+    x = pow(max(x, 1e-6), 1.0 / max(_InputGamma.rgb, 1e-5));
+    c.rgb = lerp(_OutputMin.rgb, _OutputMax.rgb, x);
+#endif
+    return (half4)c;
+}

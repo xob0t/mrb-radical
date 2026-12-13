@@ -1,0 +1,99 @@
+uniform sampler2D _MainTex;
+#ifdef HAS__Color1in
+uniform float4 _Color1in;
+uniform float _Color1interval;
+uniform float4 _Color1out;
+#endif
+#ifdef HAS__Color2in
+uniform float4 _Color2in;
+uniform float _Color2interval;
+uniform float4 _Color2out;
+#endif
+#ifdef HAS__Color3in
+uniform float4 _Color3in;
+uniform float _Color3interval;
+uniform float4 _Color3out;
+#endif
+#ifdef HAS__Color4in
+uniform float4 _Color4in;
+uniform float _Color4interval;
+uniform float4 _Color4out;
+#endif
+#ifdef HAS__WorldSpaceLightPos0
+uniform float4 _WorldSpaceLightPos0;
+#else
+#define _WorldSpaceLightPos0 float4(0.0, 0.0, 1.0, 0.0)
+#endif
+#ifdef HAS__LightColor0
+uniform float4 _LightColor0;
+#else
+#define _LightColor0 float4(0.0, 0.0, 0.0, 1.0)
+#endif
+#if defined(SPOT) || defined(POINT) || defined(POINT_COOKIE) || defined(DIRECTIONAL_COOKIE)
+uniform float4 unity_WorldToLight[4];
+#endif
+#if defined(SPOT) || defined(POINT) || defined(DIRECTIONAL_COOKIE)
+uniform sampler2D _LightTexture0;
+#endif
+#if defined(SPOT) || defined(POINT_COOKIE)
+uniform sampler2D _LightTextureB0;
+#endif
+
+half3 replace_slot(half3 cur, half4 src, float4 cin, float interval, float4 cout) {
+    half4 d = abs(src - (half4)cin);
+    half iv = (half)interval;
+    if (d.x <= iv && d.y <= iv && d.z <= iv && d.w <= iv) return (half3)cout.rgb;
+    return cur;
+}
+
+half4 main(float2 uv : TEXCOORD0, half4 color : COLOR0, float3 world_normal : TEXCOORD1,
+           float3 world_pos : TEXCOORD2) : COLOR {
+    half4 t = (half4)tex2D(_MainTex, uv);
+    half4 src = half4(t.rgb, half(1.0));
+    half3 rgb = t.rgb;
+#ifdef HAS__Color4in
+    rgb = replace_slot(rgb, src, _Color4in, _Color4interval, _Color4out);
+#endif
+#ifdef HAS__Color3in
+    rgb = replace_slot(rgb, src, _Color3in, _Color3interval, _Color3out);
+#endif
+#ifdef HAS__Color2in
+    rgb = replace_slot(rgb, src, _Color2in, _Color2interval, _Color2out);
+#endif
+#ifdef HAS__Color1in
+    rgb = replace_slot(rgb, src, _Color1in, _Color1interval, _Color1out);
+#endif
+    half4 c = half4(rgb, t.a) * color;
+    half3 albedo = c.rgb * c.a;
+    half3 wn = (half3)normalize(world_normal);
+#if defined(SPOT) || defined(POINT) || defined(POINT_COOKIE)
+    float3 to_light = _WorldSpaceLightPos0.xyz - world_pos;
+    half3 ldir = (half3)(to_light * rsqrt(max(dot(to_light, to_light), 1e-12)));
+#else
+    half3 ldir = (half3)normalize(_WorldSpaceLightPos0.xyz);
+#endif
+#if defined(SPOT) || defined(POINT) || defined(POINT_COOKIE) || defined(DIRECTIONAL_COOKIE)
+    float4 lc = unity_WorldToLight[0] * world_pos.x +
+                unity_WorldToLight[1] * world_pos.y +
+                unity_WorldToLight[2] * world_pos.z +
+                unity_WorldToLight[3];
+#endif
+#if defined(SPOT)
+    float d2 = dot(lc.xyz, lc.xyz);
+    half cookie = (lc.z > 0.0) ? (half)tex2D(_LightTexture0, lc.xy / lc.w + 0.5).a : half(0.0);
+    half atten = cookie * (half)tex2D(_LightTextureB0, float2(d2, d2)).a;
+#elif defined(POINT)
+    float d2 = dot(lc.xyz, lc.xyz);
+    half atten = (half)tex2D(_LightTexture0, float2(d2, d2)).a;
+#elif defined(POINT_COOKIE)
+    float d2 = dot(lc.xyz, lc.xyz);
+    half atten = (half)tex2D(_LightTextureB0, float2(d2, d2)).a;
+#elif defined(DIRECTIONAL_COOKIE)
+    half atten = (half)tex2D(_LightTexture0, lc.xy).a;
+#else
+    half atten = half(1.0);
+#endif
+    half ndotl = max(half(0.0), dot(wn, ldir));
+    half3 lit = albedo * (half3)_LightColor0.rgb * (ndotl * atten);
+    return half4(lit, c.a);
+}

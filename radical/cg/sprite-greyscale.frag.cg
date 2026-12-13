@@ -1,0 +1,8 @@
+uniform sampler2D _MainTex;
+
+half4 main(half4 color : COLOR0, float2 uv : TEXCOORD0) : COLOR {
+    half4 c = (half4)tex2D(_MainTex, uv) * color;
+    half3 p = c.rgb * c.a;
+    half g = dot(p, half3(0.3333, 0.3333, 0.3333));
+    return half4(g, g, g, c.a);
+}

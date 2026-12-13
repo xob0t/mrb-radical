@@ -1,0 +1,12 @@
+uniform sampler2D _MainTex;
+#ifdef HAS__Color
+uniform float4 _Color;
+#endif
+
+half4 main(float2 uv : TEXCOORD0) : COLOR {
+    half4 c = (half4)tex2D(_MainTex, uv);
+#ifdef HAS__Color
+    c *= (half4)_Color;
+#endif
+    return c;
+}
