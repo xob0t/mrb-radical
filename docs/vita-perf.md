@@ -474,7 +474,8 @@ python -I <radical>/tools/vita-console/run.py --host <host> game \
 # 6. Summarize frames.tsv
 python -I <radical>/tools/frames.py work/vita/perf/<run>/frames.tsv <lo>-<hi>
 
-# 7. Regenerate radical/vita/radical-first-use.txt (staged automatically by scripts/vita/stage_data.py)
+# 7. Capture the Vita supplement described below before regenerating the list.
+# Add --reuse if the eight PC traces already match this player and these routes.
 RADICAL_ROOT=<radical> MRB_PLAYER=<u2 player> python -I tools/first_use_list.py --device-traces work/vita-level-2-2/first-use-trace.tsv
 ```
 
