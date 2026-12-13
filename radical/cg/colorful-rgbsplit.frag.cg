@@ -6,7 +6,7 @@ uniform float4 _Params;
 #endif
 
 half4 main(float2 uv : TEXCOORD0) : COLOR {
-    float2 d = float2(cos(_Params.y), sin(_Params.y)) * _Params.x;
+    float2 d = float2(_Params.z, _Params.y) * _Params.x;
     half r = (half)tex2D(_MainTex, uv + d).r;
     half4 g = (half4)tex2D(_MainTex, uv);
     half b = (half)tex2D(_MainTex, uv - d).b;

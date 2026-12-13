@@ -11,12 +11,34 @@ program	Hidden/Internal-Colored	0	-	colored.vert.cg	colored.frag.cg
 program	Sprites/Shadow	0	-	sprite-simple.vert.cg	sprite-shadow.frag.cg
 program	Sprites/Greyscale	0	-	sprite-simple.vert.cg	sprite-greyscale.frag.cg
 program	Sprites/Stencil Mask Clear	0	-	sprite-simple.vert.cg	sprite-stencil-clear.frag.cg
+program	Sprites/Stencil Mask	0	-	sprite-simple.vert.cg	sprite-stencil-mask.frag.cg
+program	Sprites/Stencil Draw In Mask	0	-	sprite-simple.vert.cg	sprite-stencil-draw.frag.cg
+
+# 2DxFX sprite shaders actually used in MRB scenes/prefabs (Tutorial, Level 6-2, Level 2-2/Taser)
+program	2DxFX/Standard/Color	0	-	sprite-simple.vert.cg	2dxfx-color.frag.cg
+program	2DxFX/Standard/Sepia	0	-	sprite-simple.vert.cg	2dxfx-sepia.frag.cg
+program	2DxFX/Standard/Negative	0	-	sprite-simple.vert.cg	2dxfx-negative.frag.cg
+
+# GrabPass rain distortion particle (Level 6-1, 6-2, Survival 6): GXM has no mid-frame grab, so keep framebuffer unchanged
+program	Custom/Distortion	1	-	blit.vert.cg	simple-clear.frag.cg	blend=Zero:One
 
 # MRB lit palette-swap sprite shader (ForwardBase pass 0, ForwardAdd pass 1)
 program	Sprites/Pixel-Tint - Diffuse	0	-	pixel-tint-base.vert.cg	pixel-tint-base.frag.cg
 program	Sprites/Pixel-Tint - Diffuse	1	-	pixel-tint-add.vert.cg	pixel-tint-add.frag.cg
 
-# Camera image effects (Brightness Contrast Gamma is active on the main camera in Menu and every level)
+# Standard Assets / MRB camera image effects
+program	Hidden/SimpleClear	0	-	blit.vert.cg	simple-clear.frag.cg
+program	Hidden/SunShaftsComposite	0	-	blit.vert.cg	sunshafts-screen.frag.cg
+program	Hidden/SunShaftsComposite	1	-	sunshafts-blur.vert.cg	sunshafts-blur.frag.cg
+program	Hidden/SunShaftsComposite	2	-	blit.vert.cg	sunshafts-depth.frag.cg
+program	Hidden/SunShaftsComposite	3	-	blit.vert.cg	sunshafts-nodepth.frag.cg
+program	Hidden/SunShaftsComposite	4	-	blit.vert.cg	sunshafts-add.frag.cg
+program	Hidden/BlurEffectConeTap	0	-	blur-conetap.vert.cg	blur-conetap.frag.cg
+program	Hidden/FisheyeShader	0	-	blit.vert.cg	fisheye.frag.cg
+program	Hidden/GlitchShader	0	-	blit.vert.cg	glitch-effect.frag.cg
+program	Hidden/Color Correction Effect	0	-	blit.vert.cg	color-correction-ramp.frag.cg
+
+# Colorful camera image effects
 program	Hidden/Colorful/Brightness Contrast Gamma	0	-	blit.vert.cg	colorful-bcg.frag.cg
 program	Hidden/Colorful/Grayscale	0	-	blit.vert.cg	colorful-grayscale.frag.cg
 program	Hidden/Colorful/RGB Split	0	-	blit.vert.cg	colorful-rgbsplit.frag.cg
@@ -33,3 +55,15 @@ program	Hidden/Colorful/Analog TV	0	-	blit.vert.cg	blit.frag.cg
 program	Hidden/Colorful/Analog TV	1	-	blit.vert.cg	blit.frag.cg
 program	Hidden/Colorful/Analog TV	2	-	blit.vert.cg	blit.frag.cg
 program	Hidden/Colorful/Analog TV	3	-	blit.vert.cg	blit.frag.cg
+program	Hidden/Colorful/Lookup Filter 2D	0	-	blit.vert.cg	colorful-lut2d.frag.cg
+program	Hidden/Colorful/Lookup Filter 2D	1	-	blit.vert.cg	colorful-lut2d.frag.cg
+program	Hidden/Colorful/Lookup Filter 2D	2	-	blit.vert.cg	colorful-lut2d.frag.cg
+program	Hidden/Colorful/Lookup Filter 2D	3	-	blit.vert.cg	colorful-lut2d.frag.cg
+program	Hidden/Colorful/Lookup Filter 2D	4	-	blit.vert.cg	colorful-lut2d.frag.cg
+program	Hidden/Colorful/Lookup Filter 2D	5	-	blit.vert.cg	colorful-lut2d.frag.cg
+program	Hidden/Colorful/Lookup Filter 2D	6	-	blit.vert.cg	colorful-lut2d.frag.cg
+program	Hidden/Colorful/Lookup Filter 2D	7	-	blit.vert.cg	colorful-lut2d.frag.cg
+program	Hidden/Colorful/Lookup Filter 3D	0	-	blit.vert.cg	blit.frag.cg
+program	Hidden/Colorful/Lookup Filter 3D	1	-	blit.vert.cg	blit.frag.cg
+program	Hidden/Colorful/Lookup Filter 3D	2	-	blit.vert.cg	blit.frag.cg
+program	Hidden/Colorful/Lookup Filter 3D	3	-	blit.vert.cg	blit.frag.cg

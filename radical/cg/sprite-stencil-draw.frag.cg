@@ -1,0 +1,15 @@
+uniform sampler2D _MainTex;
+uniform sampler2D _AlphaTex;
+#ifdef HAS__AlphaSplitEnabled
+uniform float _AlphaSplitEnabled;
+#else
+#define _AlphaSplitEnabled 0.0
+#endif
+
+half4 main(half4 color : COLOR0, float2 uv : TEXCOORD0) : COLOR {
+    half4 c = (half4)tex2D(_MainTex, uv);
+    if (_AlphaSplitEnabled > 0.5) c.a = (half)tex2D(_AlphaTex, uv).r;
+    c *= color;
+    c.rgb *= c.a;
+    return c;
+}

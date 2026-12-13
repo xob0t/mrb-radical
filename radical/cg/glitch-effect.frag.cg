@@ -1,0 +1,32 @@
+uniform sampler2D _MainTex;
+uniform sampler2D _DispTex;
+#ifdef HAS__Intensity
+uniform float _Intensity;
+#else
+#define _Intensity 0.0
+#endif
+#ifdef HAS_displace
+uniform float displace;
+#else
+#define displace 0.0
+#endif
+#ifdef HAS_filterRadius
+uniform float filterRadius;
+#else
+#define filterRadius 0.0
+#endif
+#ifdef HAS_scale
+uniform float scale;
+#else
+#define scale 1.0
+#endif
+
+half4 main(float2 uv : TEXCOORD0) : COLOR {
+    half4 n = (half4)tex2D(_DispTex, uv * scale);
+    float2 u = uv + (float2(n.rg) - 0.5) * (displace * _Intensity * 0.05);
+    half4 c = (half4)tex2D(_MainTex, u);
+    float2 shift = float2(filterRadius * _Intensity * 0.001, 0.0);
+    half r = (half)tex2D(_MainTex, u + shift).r;
+    half b = (half)tex2D(_MainTex, u - shift).b;
+    return half4(r, c.g, b, c.a);
+}
