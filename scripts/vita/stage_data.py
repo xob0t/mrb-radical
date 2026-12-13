@@ -56,6 +56,8 @@ _spec.loader.exec_module(port_build)
 
 TEXTURE_PACK = REPO / "work" / "textures" / "pack"
 TEXTURES_DIR = subst.DEFAULT_FOLDER
+FIRST_USE_NAME = "radical-first-use.txt"
+DEFAULT_FIRST_USE = REPO / "radical" / "vita" / FIRST_USE_NAME
 _local_config = None
 
 
@@ -690,6 +692,19 @@ def console_send(c, files, dest_dir, dry_run, force=False, keep=KEEP):
         sys.exit(f"{c.host}: {e}")
 
 
+def first_use_files(given, disabled):
+    """(file, name in data) for Radical's first-use list (docs/first-use.md; tools/first_use_list.py)."""
+    if disabled:
+        return []
+    table = Path(given) if given else DEFAULT_FIRST_USE
+    if not table.is_file():
+        if given:
+            sys.exit(f"no first-use list at {table}")
+        print(f"no first-use list at {table} (tools/first_use_list.py makes it): first uses load on visible frames")
+        return []
+    return [(table.resolve(strict=True), FIRST_USE_NAME)]
+
+
 def console_args(a):
     out = ["--console", a.console, "--keep", str(a.keep)]
     if a.schemas:
@@ -697,6 +712,10 @@ def console_args(a):
     if a.game:
         out += ["--game", str(Path(a.game).resolve())]
     out += ["--full"] if a.full else ["--texture-pack", str(Path(a.texture_pack).resolve())]
+    if a.first_use:
+        out += ["--first-use", str(Path(a.first_use).resolve())]
+    if a.no_first_use:
+        out.append("--no-first-use")
     for flag, on in (("--dry-run", a.dry_run), ("--probe", a.probe), ("--force", a.force)):
         if on:
             out.append(flag)
@@ -745,6 +764,9 @@ def main(argv=None):
     ap.add_argument("--schemas", help="Radical's type-tree schemas folder (default: <Radical>/work/typetrees)")
     ap.add_argument("--texture-pack", type=Path, default=TEXTURE_PACK,
                     help="texture substitution pack folder from tools/textures/build_pack.py")
+    ap.add_argument("--first-use", type=Path,
+                    help="Radical first-use list (default: radical/vita/radical-first-use.txt from tools/first_use_list.py)")
+    ap.add_argument("--no-first-use", action="store_true", help="omit radical-first-use.txt from staged data")
     ap.add_argument("--full", action="store_true", help="stage full data without texture substitution pack")
     ap.add_argument("--local", type=Path, help="write staged data locally under work/")
     ap.add_argument("--dry-run", action="store_true")
@@ -779,6 +801,14 @@ def main(argv=None):
         files, sizes = slim(files, a.texture_pack, build_name)
         print(f"slim data: {mib(sizes['after'])}, from {mib(sizes['before'])}: {mib(sizes['left_out'])} of stream "
               f"files left out, texture pack {mib(sizes['pack'])} ({sizes['textures']} textures) in")
+
+    if files is not None:
+        extras = first_use_files(a.first_use, a.no_first_use)
+        if extras:
+            if any(n.lower() == FIRST_USE_NAME for _, n in files):
+                sys.exit(f"the game's data already has {FIRST_USE_NAME}")
+            files.extend(extras)
+            print(f"first-use list: {extras[0][0]} ({extras[0][0].stat().st_size / 1024:.1f} KiB)")
 
     if a.local:
         write_local(files, a.local)

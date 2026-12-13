@@ -41,6 +41,7 @@
           "MRB.Game.dll",
           "UnityEngine.ScreenCaptureModule.dll",
           "UnityEngine.Physics2DModule.dll",
+          "UnityEngine.ParticleSystemModule.dll",
           "UnityEngine.AudioModule.dll",
           "UnityEngine.AnimationModule.dll",
           "UnityEngine.InputLegacyModule.dll",
@@ -64,7 +65,8 @@
       "passes": [
         "Platform",
         "Animators",
-        "Play"
+        "Play",
+        "Perf"
       ]
     },
     {

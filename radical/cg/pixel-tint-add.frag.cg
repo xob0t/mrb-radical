@@ -29,14 +29,8 @@ uniform float4 _LightColor0;
 #else
 #define _LightColor0 float4(0.0, 0.0, 0.0, 1.0)
 #endif
-#if defined(SPOT) || defined(POINT) || defined(POINT_COOKIE) || defined(DIRECTIONAL_COOKIE)
-uniform float4 unity_WorldToLight[4];
-#endif
-#if defined(SPOT) || defined(POINT) || defined(DIRECTIONAL_COOKIE)
+#if defined(DIRECTIONAL_COOKIE)
 uniform sampler2D _LightTexture0;
-#endif
-#if defined(SPOT) || defined(POINT_COOKIE)
-uniform sampler2D _LightTextureB0;
 #endif
 
 half3 replace_slot(half3 cur, half4 src, float4 cin, float interval, float4 cout) {
@@ -46,9 +40,24 @@ half3 replace_slot(half3 cur, half4 src, float4 cin, float interval, float4 cout
     return cur;
 }
 
+#if defined(SPOT) || defined(POINT) || defined(POINT_COOKIE)
+// Analytic half-precision falloff matching Unity's LightAttenuateNormalized(d2) LUT:
+// 1 / (1 + 25 * d2) faded linearly to 0 over d2 in [0.64, 1.0], avoiding dependent LUT reads on SGX543.
+half atten_from_d2(half d2) {
+    half fade = saturate((half(1.0) - d2) * half(2.7777778));
+    return (half(1.0) / (half(1.0) + half(25.0) * d2)) * fade;
+}
+#endif
+
 half4 main(float2 uv : TEXCOORD0, half4 color : COLOR0, float3 world_normal : TEXCOORD1,
-           float3 world_pos : TEXCOORD2) : COLOR {
+           float3 world_pos : TEXCOORD2
+#if defined(SPOT) || defined(POINT) || defined(POINT_COOKIE) || defined(DIRECTIONAL_COOKIE)
+           , float4 light_coord : TEXCOORD3
+#endif
+           ) : COLOR {
     half4 t = (half4)tex2D(_MainTex, uv);
+    // Early discard transparent sprite padding before 4-slot palette matching and lighting.
+    if (t.a < half(0.004)) discard;
     half4 src = half4(t.rgb, half(1.0));
     half3 rgb = t.rgb;
 #ifdef HAS__Color4in
@@ -72,24 +81,17 @@ half4 main(float2 uv : TEXCOORD0, half4 color : COLOR0, float3 world_normal : TE
 #else
     half3 ldir = (half3)normalize(_WorldSpaceLightPos0.xyz);
 #endif
-#if defined(SPOT) || defined(POINT) || defined(POINT_COOKIE) || defined(DIRECTIONAL_COOKIE)
-    float4 lc = unity_WorldToLight[0] * world_pos.x +
-                unity_WorldToLight[1] * world_pos.y +
-                unity_WorldToLight[2] * world_pos.z +
-                unity_WorldToLight[3];
-#endif
 #if defined(SPOT)
-    float d2 = dot(lc.xyz, lc.xyz);
-    half cookie = (lc.z > 0.0) ? (half)tex2D(_LightTexture0, lc.xy / lc.w + 0.5).a : half(0.0);
-    half atten = cookie * (half)tex2D(_LightTextureB0, float2(d2, d2)).a;
-#elif defined(POINT)
-    float d2 = dot(lc.xyz, lc.xyz);
-    half atten = (half)tex2D(_LightTexture0, float2(d2, d2)).a;
-#elif defined(POINT_COOKIE)
-    float d2 = dot(lc.xyz, lc.xyz);
-    half atten = (half)tex2D(_LightTextureB0, float2(d2, d2)).a;
+    half d2 = (half)dot(light_coord.xyz, light_coord.xyz);
+    half2 sc = (half2)(light_coord.xy / light_coord.w) * half(2.0);
+    half a = saturate((half(1.0) - length(sc)) * half(2.0));
+    half cookie = (light_coord.z > 0.0) ? (a * a * (half(3.0) - half(2.0) * a)) : half(0.0);
+    half atten = cookie * atten_from_d2(d2);
+#elif defined(POINT) || defined(POINT_COOKIE)
+    half d2 = (half)dot(light_coord.xyz, light_coord.xyz);
+    half atten = atten_from_d2(d2);
 #elif defined(DIRECTIONAL_COOKIE)
-    half atten = (half)tex2D(_LightTexture0, lc.xy).a;
+    half atten = (half)tex2D(_LightTexture0, light_coord.xy).a;
 #else
     half atten = half(1.0);
 #endif
