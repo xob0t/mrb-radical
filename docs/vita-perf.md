@@ -475,5 +475,13 @@ python -I <radical>/tools/vita-console/run.py --host <host> game \
 python -I <radical>/tools/frames.py work/vita/perf/<run>/frames.tsv <lo>-<hi>
 
 # 7. Regenerate radical/vita/radical-first-use.txt (staged automatically by scripts/vita/stage_data.py)
-RADICAL_ROOT=<radical> MRB_PLAYER=<u2 player> python -I tools/first_use_list.py
+RADICAL_ROOT=<radical> MRB_PLAYER=<u2 player> python -I tools/first_use_list.py --device-traces work/vita-level-2-2/first-use-trace.tsv
 ```
+
+### Vita first-use supplement for Level 2-2
+
+The PC routes alone miss the first Berserk blit and mark some textures as already uploaded during scene load. The Vita defers those uploads under its memory budget. Merging a device trace lets the loader retain the bytes that gameplay will need.
+
+To reproduce the supplement, use the original eight-route list from `05b18d5` and capture a separate Vita `RADICAL_FIRST_USE_TRACE` for 1,200 frames with `RADICAL_FIXED_DT=60` and `-mrb-play -mrb-bot -mrb-god -mrb-skip -mrb-seed 1986 -mrb-story "Level 2-2"`. A capture with the updated list already active only records remaining misses.
+
+Keep the trace headers and the rows with phase `run` and scene `Level 2-2` in the file passed to `--device-traces` above. Preserve the row order and all columns. Leave the trace under `work/`. The merge promotes a load-only texture to a gameplay entry only if the device used it after loading. Measure load time, free memory and gameplay stalls in separate runs without tracing.

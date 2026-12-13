@@ -1,6 +1,6 @@
 # radical first-use v1
 # scene	kind	file	path_id	flags (L: load ahead, S: read ahead only; P: in the scene's own load)	class	size	name (the engine checks class and size; the name is for reading)
-# made by tools/first_use.py from: check/first-use-trace.tsv, story-warp/first-use-trace.tsv, survival-extras/first-use-trace.tsv, survival-6/first-use-trace.tsv, level-5-3/first-use-trace.tsv, level-5-5/first-use-trace.tsv, level-6-1/first-use-trace.tsv, level-8-5/first-use-trace.tsv
+# made by tools/first_use.py from: check/first-use-trace.tsv, story-warp/first-use-trace.tsv, survival-extras/first-use-trace.tsv, survival-6/first-use-trace.tsv, level-5-3/first-use-trace.tsv, level-5-5/first-use-trace.tsv, level-6-1/first-use-trace.tsv, level-8-5/first-use-trace.tsv, vita-level-2-2/first-use-trace.tsv
 EndScore	tex	sharedassets46.assets	22	LP	28	152	Faisceau_Or
 EndScore	tex	sharedassets46.assets	7	LP	28	156	Faisceau_Argent
 EndScore	tex	sharedassets46.assets	41	LP	28	156	Faisceau_Bronze
@@ -1541,12 +1541,101 @@ Level 2-1	tex	sharedassets1.assets	46	LP	28	156	Titre_Chapitre5
 Level 2-1	tex	sharedassets1.assets	274	LP	28	156	Titre_Chapitre6
 Level 2-1	tex	sharedassets1.assets	56	LP	28	156	Titre_Chapitre7
 Level 2-1	tex	sharedassets1.assets	327	LP	28	156	Titre_Chapitre8
-Level 2-2	tex	sharedassets8.assets	111	LP	28	160	Level2_CELLULES_01
-Level 2-2	tex	sharedassets8.assets	81	LP	28	160	Level2_CELLULES_07
-Level 2-2	tex	sharedassets8.assets	59	LP	28	160	Level2_CELLULES_02
-Level 2-2	tex	sharedassets8.assets	91	LP	28	160	Level2_CELLULES_08
-Level 2-2	tex	sharedassets8.assets	151	LP	28	160	Level2_CELLULES_09
-Level 2-2	tex	sharedassets8.assets	146	LP	28	160	Level2_CELLULES_03
+Level 2-2	var	resources.assets	449	L	48	0	vs DIRECTIONAL SHADOWS_OFF LIGHTMAP_OFF DIRLIGHTMAP_OFF DYNAMICLIGHTMAP_OFF VERTEXLIGHT_ON
+Level 2-2	tex	sharedassets8.assets	81	L	28	160	Level2_CELLULES_07
+Level 2-2	var	resources.assets	449	L	48	1	vs POINT
+Level 2-2	var	resources.assets	449	L	48	1	ps POINT
+Level 2-2	tex	Resources/unity default resources	10001	L	28	21964	Soft
+Level 2-2	tex	sharedassets8.assets	59	L	28	160	Level2_CELLULES_02
+Level 2-2	tex	sharedassets8.assets	91	L	28	160	Level2_CELLULES_08
+Level 2-2	tex	sharedassets8.assets	111	L	28	160	Level2_CELLULES_01
+Level 2-2	var	resources.assets	449	L	48	0	vs DIRECTIONAL SHADOWS_OFF LIGHTMAP_OFF DIRLIGHTMAP_OFF DYNAMICLIGHTMAP_OFF VERTEXLIGHT_ON PIXELSNAP_ON
+Level 2-2	tex	sharedassets8.assets	22	L	28	160	GrilleCelluleDroite
+Level 2-2	tex	sharedassets8.assets	109	L	28	160	GrilleCelluleGauche
+Level 2-2	tex	sharedassets8.assets	69	L	28	144	Feu
+Level 2-2	var	resources.assets	449	L	48	1	vs PIXELSNAP_ON POINT
+Level 2-2	var	resources.assets	449	L	48	1	ps PIXELSNAP_ON POINT
+Level 2-2	tex	sharedassets7.assets	95	L	28	152	Kozli_Idle1
+Level 2-2	tex	sharedassets7.assets	261	L	28	156	Gardien_idle1
+Level 2-2	tex	sharedassets1.assets	418	L	28	156	Grosclodo_Idle1
+Level 2-2	tex	sharedassets8.assets	93	L	28	152	TazzerSprite
+Level 2-2	var	sharedassets2.assets	217	L	48	0	vs DIRECTIONAL SHADOWS_OFF LIGHTMAP_OFF DIRLIGHTMAP_OFF DYNAMICLIGHTMAP_OFF VERTEXLIGHT_ON PIXELSNAP_ON
+Level 2-2	tex	sharedassets8.assets	163	L	28	152	MasqueEntree
+Level 2-2	obj	resources.assets	705	L	213	572	Avatar_Sergei
+Level 2-2	obj	resources.assets	186	-	28	152	Avatar_Sergei
+Level 2-2	obj	resources.assets	749	L	213	7024	TacheSangBlanche
+Level 2-2	obj	resources.assets	263	-	28	152	TacheSangBlanche
+Level 2-2	obj	resources.assets	17	L	21	148	Font Material
+Level 2-2	obj	resources.assets	203	-	28	124	Font Texture
+Level 2-2	obj	resources.assets	19	L	21	148	Font Material
+Level 2-2	obj	resources.assets	377	-	28	124	Font Texture
+Level 2-2	tex	resources.assets	263	L	28	152	TacheSangBlanche
+Level 2-2	tex	resources.assets	186	L	28	152	Avatar_Sergei
+Level 2-2	tex	resources.assets	35	L	28	148	lifebar_vide
+Level 2-2	tex	resources.assets	266	L	28	152	lifebar_pleine
+Level 2-2	tex	resources.assets	304	L	28	144	Seringue
+Level 2-2	tex	resources.assets	253	L	28	160	KREMLINCOLONEL_SlotsOFF
+Level 2-2	tex	resources.assets	435	L	28	160	KREMLINCOLONEL_SlotOFF1
+Level 2-2	tex	resources.assets	260	L	28	160	KREMLINCOLONEL_SlotOFF2
+Level 2-2	tex	resources.assets	82	L	28	160	KREMLINCOLONEL_SlotOFF3
+Level 2-2	tex	resources.assets	139	L	28	156	Seringue_Graduation
+Level 2-2	tex	sharedassets1.assets	189	L	28	164	Grosclodo_Groundpunch1
+Level 2-2	tex	sharedassets1.assets	192	L	28	152	Serguei_Run
+Level 2-2	tex	sharedassets7.assets	16	L	28	156	Gardien_fight1
+Level 2-2	tex	sharedassets1.assets	231	L	28	156	Grosclodo_Hurt1
+Level 2-2	tex	resources.assets	356	L	28	148	FX_Blood03
+Level 2-2	tex	sharedassets7.assets	240	L	28	156	Gardien_chute1
+Level 2-2	tex	resources.assets	390	L	28	148	FX_Blood01
+Level 2-2	tex	resources.assets	407	L	28	148	FX_Blood02
+Level 2-2	tex	sharedassets1.assets	234	L	28	156	Serguei_Marche 1
+Level 2-2	tex	sharedassets8.assets	88	L	28	148	Tazzer
+Level 2-2	tex	sharedassets1.assets	224	L	28	156	Serguei_Ramasse
+Level 2-2	tex	sharedassets8.assets	104	L	28	160	TazzerTakenSprite
+Level 2-2	tex	sharedassets1.assets	199	L	28	156	Grosclodo_Punch1
+Level 2-2	tex	sharedassets7.assets	90	L	28	156	Gardien_hurt1
+Level 2-2	tex	sharedassets1.assets	389	L	28	160	Serguei_Arme3Coup
+Level 2-2	tex	sharedassets8.assets	94	L	28	152	TazzerAnime
+Level 2-2	var	sharedassets8.assets	195	L	48	0	vs DIRECTIONAL SHADOWS_OFF LIGHTMAP_OFF DIRLIGHTMAP_OFF DYNAMICLIGHTMAP_OFF VERTEXLIGHT_ON PIXELSNAP_ON
+Level 2-2	tex	sharedassets7.assets	23	L	28	156	Gardien_hurt2
+Level 2-2	var	resources.assets	520	L	48	0	vs DIRECTIONAL SHADOWS_OFF LIGHTMAP_OFF DIRLIGHTMAP_OFF DYNAMICLIGHTMAP_OFF VERTEXLIGHT_ON PIXELSNAP_ON
+Level 2-2	tex	sharedassets7.assets	289	L	28	156	Gardien_chute2
+Level 2-2	tex	sharedassets8.assets	17	L	28	164	CocktailMolotov_Sprite
+Level 2-2	tex	sharedassets1.assets	378	L	28	160	Serguei_Injection
+Level 2-2	tex	sharedassets8.assets	9	L	28	164	CocktailMolotovBroken
+Level 2-2	tex	sharedassets4.assets	11	L	28	156	Default-Particle
+Level 2-2	obj	Resources/unity default resources	66	L	48	3148	Hidden/BlitCopy
+Level 2-2	var	Resources/unity default resources	66	L	48	0	vs
+Level 2-2	var	Resources/unity default resources	66	L	48	0	ps
+Level 2-2	tex	sharedassets4.assets	49	L	28	152	FX_Flammes
+Level 2-2	tex	sharedassets4.assets	157	L	28	156	ParticuleFumee
+Level 2-2	tex	resources.assets	414	L	28	156	Avatar_SergeiBerserk
+Level 2-2	tex	sharedassets1.assets	185	L	28	156	Serguei_Focus
+Level 2-2	tex	resources.assets	103	L	28	148	Sang_Impact
+Level 2-2	var	resources.assets	520	L	48	1	vs PIXELSNAP_ON POINT
+Level 2-2	var	resources.assets	520	L	48	1	ps PIXELSNAP_ON POINT
+Level 2-2	tex	sharedassets1.assets	290	L	28	156	Grosclodo_Chute3
+Level 2-2	tex	sharedassets7.assets	110	L	28	156	Gardien_idle2
+Level 2-2	tex	sharedassets7.assets	142	L	28	156	Gardien_chute3
+Level 2-2	tex	sharedassets7.assets	143	L	28	152	Kozli_Chute1
+Level 2-2	tex	sharedassets8.assets	96	L	28	148	PQSprite
+Level 2-2	tex	sharedassets8.assets	53	L	28	148	BandePQ
+Level 2-2	tex	sharedassets7.assets	260	L	28	156	Gardien_hurt3
+Level 2-2	tex	sharedassets8.assets	39	L	28	152	ChaiseSprite
+Level 2-2	tex	sharedassets7.assets	121	L	28	156	Kozli_Marche1
+Level 2-2	tex	sharedassets7.assets	168	L	28	156	Dealeuse_Idle1
+Level 2-2	tex	sharedassets7.assets	29	L	28	156	Dealeuse_Marche1
+Level 2-2	tex	sharedassets7.assets	63	L	28	156	Gardien_marche1
+Level 2-2	tex	sharedassets7.assets	158	L	28	156	Dealeuse_Jump1
+Level 2-2	tex	sharedassets1.assets	205	L	28	160	Serguei_TacleGlisse
+Level 2-2	tex	sharedassets7.assets	179	L	28	156	Gardien_Throw
+Level 2-2	tex	sharedassets1.assets	250	L	28	156	Grosclodo_Throw3
+Level 2-2	tex	sharedassets7.assets	119	L	28	152	Kozli_Fight1
+Level 2-2	tex	sharedassets7.assets	160	L	28	156	Dealeuse_Fight1
+Level 2-2	tex	sharedassets7.assets	103	L	28	152	Kozli_Hurt1
+Level 2-2	tex	sharedassets1.assets	248	L	28	160	Serguei_DefenseSol
+Level 2-2	tex	sharedassets8.assets	151	L	28	160	Level2_CELLULES_09
+Level 2-2	tex	sharedassets8.assets	146	L	28	160	Level2_CELLULES_03
+Level 2-2	tex	sharedassets7.assets	255	L	28	156	Gardien_marche2
 Level 2-2	tex	sharedassets8.assets	63	LP	28	160	Level2_CELLULES_04
 Level 2-2	tex	sharedassets8.assets	85	LP	28	160	Level2_CELLULES_10
 Level 2-2	tex	sharedassets8.assets	18	LP	28	160	Level2_CELLULES_11
@@ -1560,10 +1649,6 @@ Level 2-2	tex	sharedassets8.assets	121	LP	28	160	Level2_PARLOIRS_05
 Level 2-2	tex	sharedassets8.assets	72	LP	28	160	Level2_PARLOIRS_06
 Level 2-2	tex	sharedassets8.assets	65	LP	28	160	Level2_PARLOIRS_03
 Level 2-2	tex	sharedassets8.assets	129	LP	28	156	FigurantGardien2
-Level 2-2	tex	sharedassets8.assets	22	LP	28	160	GrilleCelluleDroite
-Level 2-2	tex	sharedassets8.assets	69	LP	28	144	Feu
-Level 2-2	tex	sharedassets8.assets	109	LP	28	160	GrilleCelluleGauche
-Level 2-2	tex	sharedassets8.assets	163	LP	28	152	MasqueEntree
 Level 2-2	tex	sharedassets8.assets	152	LP	28	152	PorteFermees
 Level 2-2	tex	sharedassets8.assets	143	LP	28	148	Vitre2
 Level 2-2	tex	sharedassets8.assets	12	LP	28	148	Vitre3
@@ -1584,11 +1669,7 @@ Level 2-2	tex	sharedassets8.assets	186	LP	28	156	FigurantServeur
 Level 2-2	tex	sharedassets8.assets	83	LP	28	156	FigurantVoyeur
 Level 2-2	tex	sharedassets8.assets	66	LP	28	156	MurMasqueFond
 Level 2-2	tex	sharedassets0.assets	67	LP	28	156	Level4_Psyche6
-Level 2-2	tex	sharedassets8.assets	93	LP	28	152	TazzerSprite
-Level 2-2	tex	sharedassets8.assets	88	LP	28	148	Tazzer
 Level 2-2	tex	sharedassets8.assets	24	LP	28	152	TazzerBroken
-Level 2-2	tex	sharedassets8.assets	94	LP	28	152	TazzerAnime
-Level 2-2	tex	sharedassets8.assets	104	LP	28	160	TazzerTakenSprite
 Level 2-2	tex	sharedassets1.assets	214	LP	28	156	Titre_Chapitre1
 Level 2-2	tex	sharedassets1.assets	128	LP	28	156	Titre_Chapitre3
 Level 2-2	tex	sharedassets1.assets	43	LP	28	156	Titre_Chapitre4
@@ -1602,16 +1683,11 @@ Level 2-2	tex	sharedassets8.assets	46	LP	28	156	ChiottesSprite
 Level 2-2	tex	sharedassets8.assets	58	LP	28	160	ChiottesSpriteTaken
 Level 2-2	tex	sharedassets8.assets	101	LP	28	156	ChiottesBroken
 Level 2-2	tex	sharedassets8.assets	87	LP	28	160	ChiottesBroken_Taken
-Level 2-2	tex	sharedassets8.assets	39	LP	28	152	ChaiseSprite
 Level 2-2	tex	sharedassets8.assets	5	LP	28	160	ChaiseSpriteTaken
 Level 2-2	tex	sharedassets8.assets	28	LP	28	152	ChaiseBroken
 Level 2-2	tex	sharedassets8.assets	127	LP	28	144	PQ
-Level 2-2	tex	sharedassets8.assets	96	LP	28	148	PQSprite
 Level 2-2	tex	sharedassets8.assets	86	LP	28	156	PQTakenSprite
 Level 2-2	tex	sharedassets8.assets	165	LP	28	148	PQBroken
-Level 2-2	tex	sharedassets8.assets	53	LP	28	148	BandePQ
-Level 2-2	tex	sharedassets8.assets	17	LP	28	164	CocktailMolotov_Sprite
-Level 2-2	tex	sharedassets8.assets	9	LP	28	164	CocktailMolotovBroken
 Level 2-2	tex	sharedassets8.assets	169	LP	28	152	Flic_idle1
 Level 2-2	tex	sharedassets8.assets	113	LP	28	152	Swat_Idle1
 Level 2-2	tex	sharedassets8.assets	50	LP	28	148	Chiottes
@@ -1745,13 +1821,11 @@ Level 2-2	tex	sharedassets8.assets	7	LP	28	152	Swat_TETE
 Level 2-2	tex	sharedassets8.assets	67	LP	28	156	Swat_TETE_Taken
 Level 2-2	tex	sharedassets8.assets	60	LP	28	156	Swat_TETEbroken
 Level 2-2	tex	sharedassets8.assets	178	LP	28	152	PiedDeChaise
-Level 2-2	tex	Resources/unity default resources	10001	L	28	21964	Soft
 Level 2-2	var	resources.assets	449	L	48	1	vs SPOT
 Level 2-2	var	resources.assets	449	L	48	1	ps SPOT
 Level 2-2	var	resources.assets	449	L	48	1	vs PIXELSNAP_ON SPOT
 Level 2-2	var	resources.assets	449	L	48	1	ps PIXELSNAP_ON SPOT
 Level 2-2	obj	resources.assets	845	L	213	580	Avatar_SergeiBerserk_0
-Level 2-2	tex	resources.assets	414	L	28	156	Avatar_SergeiBerserk
 Level 2-2	obj	resources.assets	887	L	213	536	Avatar_SergeiBerserk_1
 Level 2-2	obj	resources.assets	921	L	213	536	Avatar_SergeiBerserk_3
 Level 2-2	obj	resources.assets	937	L	213	504	Avatar_SergeiBerserk_4
