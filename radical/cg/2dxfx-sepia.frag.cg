@@ -1,0 +1,20 @@
+uniform sampler2D _MainTex;
+#ifdef HAS__Alpha
+uniform float _Alpha;
+#else
+#define _Alpha 0.0
+#endif
+#ifdef HAS__Distortion
+uniform float _Distortion;
+#else
+#define _Distortion 1.0
+#endif
+
+half4 main(half4 color : COLOR0, float2 uv : TEXCOORD0) : COLOR {
+    half4 t = (half4)tex2D(_MainTex, uv) * color;
+    half lum = dot(t.rgb, half3(0.299, 0.587, 0.114));
+    half3 sep = saturate(half3(lum + half(0.25), lum, lum - half(0.09)));
+    half3 rgb = lerp(t.rgb, sep, saturate((half)_Distortion));
+    half a = saturate(t.a * saturate(half(1.0) - (half)_Alpha));
+    return half4(rgb, a);
+}

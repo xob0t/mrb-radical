@@ -1,0 +1,28 @@
+uniform sampler2D _MainTex;
+uniform sampler2D _LookupTex;
+#ifdef HAS__Params1
+uniform float4 _Params1;
+#else
+#define _Params1 float4(1.0 / 256.0, 1.0 / 16.0, 15.0, 0.0)
+#endif
+#ifdef HAS__Params2
+uniform float4 _Params2;
+#else
+#define _Params2 float4(0.0, 0.0, 0.0, 0.0)
+#endif
+
+half4 main(float2 uv : TEXCOORD0) : COLOR {
+    half4 c = (half4)tex2D(_MainTex, uv);
+    float3 sc = saturate((float3)c.rgb);
+    float scale = _Params1.z;
+    float slice = sc.b * scale;
+    float s0 = floor(slice);
+    float s1 = min(s0 + 1.0, scale);
+    float f = slice - s0;
+    float u_off = 0.5 * _Params1.x + sc.r * scale * _Params1.x;
+    float v = 0.5 * _Params1.y + sc.g * scale * _Params1.y;
+    half3 l0 = (half3)tex2D(_LookupTex, float2(s0 * _Params1.y + u_off, v)).rgb;
+    half3 l1 = (half3)tex2D(_LookupTex, float2(s1 * _Params1.y + u_off, v)).rgb;
+    half3 graded = lerp(l0, l1, (half)f);
+    return half4(lerp(c.rgb, graded, (half)_Params2.x), c.a);
+}

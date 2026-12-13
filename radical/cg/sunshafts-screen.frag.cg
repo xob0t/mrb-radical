@@ -1,0 +1,15 @@
+uniform sampler2D _MainTex;
+uniform sampler2D _ColorBuffer;
+#ifdef HAS__SunColor
+uniform float4 _SunColor;
+#else
+#define _SunColor float4(1.0, 1.0, 1.0, 1.0)
+#endif
+
+half4 main(float2 uv : TEXCOORD0) : COLOR {
+    half4 color = (half4)tex2D(_MainTex, uv);
+    half4 rays = (half4)tex2D(_ColorBuffer, uv);
+    half3 tint = saturate(rays.rgb * (half3)_SunColor.rgb);
+    half3 screened = half3(1.0, 1.0, 1.0) - (half3(1.0, 1.0, 1.0) - tint) * (half3(1.0, 1.0, 1.0) - color.rgb);
+    return half4(screened, color.a);
+}

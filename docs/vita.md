@@ -1,6 +1,6 @@
 # Mother Russia Bleeds on the PS Vita (Radical)
 
-Mother Russia Bleeds (`MRBR00001`, dn2cpp ARMv7, from U2's Unity 6000.3.23f1 player) builds, stages, boots, and renders `Menu` and lit `Level 1-1` on Vita3K with precompiled Cg shaders (`app0:shader-cache.bin`), whole-texture substitution, and native Vita pad mapping through Rewired.
+Mother Russia Bleeds (`MRBR00001`, dn2cpp ARMv7, from U2's Unity 6000.3.23f1 player) builds, stages, boots, and runs all 49 scenes (34 story levels, `Level 8-6`, all 10 Survival arenas, `Menu`, `Loading`, `EndScore`, and `Credits`) plus persistent Vita saves on Vita3K with 190 precompiled Cg shaders (`app0:shader-cache.bin`, `0` compile failures, `0` runtime misses), whole-texture substitution, and native Vita pad mapping through Rewired.
 
 ## Repeat it
 
@@ -21,7 +21,7 @@ RADICAL_ROOT=<radical> MRB_PLAYER=<u2 player> python -I radical/build.py \
 # 4. Run Menu + Level 1-1 on Vita3K (holding the staged Data and typetrees versions)
 RADICAL_ROOT=<radical> python -I scripts/vita/run.py --frames 1200 --seconds 420 \
     --env RADICAL_FIXED_DT=60 --env RADICAL_RENDER_SHOT=580,1180 --clear-saves \
-    --arg=-mrb-diag --arg=-mrb-route --arg="Menu@600;Level 1-1@650"
+    --arg -mrb-diag --arg -mrb-route --arg "Menu@600;Level 1-1@650"
 
 # Optional: stage and run on a real PS Vita console (under that console's lock, screen-off default)
 RADICAL_ROOT=<radical> MRB_PLAYER=<u2 player> python -I scripts/vita/stage_data.py \
@@ -62,15 +62,18 @@ Built-in Vita Cg programs in Radical (`runtime/render/builtin_cg.cpp`) cover Uni
 - `Sprites/Default`, `UI/Default`
 - `Sprites/Diffuse` (ForwardBase pass 0 with/without `PIXELSNAP_ON`; ForwardAdd pass 1 for `POINT`, `SPOT`, `DIRECTIONAL`, and cookie variants)
 - `Legacy Shaders/Diffuse` (ForwardBase pass 0 `DIRECTIONAL` and ForwardAdd pass 1)
-- `Particles/Additive (Soft)`
+- `Particles/Additive (Soft)`, `Particles/Alpha Blended`, `Particles/Alpha Blended Premultiply`
 
-MRB's own shaders live in `radical/cg/cg-programs.txt` (23 entries, 18 fresh `.cg` files):
+MRB's own shaders live in `radical/cg/cg-programs.txt` (51 entries, 36 fresh `.cg` files):
 - `Sprites/Pixel-Tint - Diffuse` (pass 0 ForwardBase + pass 1 ForwardAdd with `_PixelTint` palette swap and lighting)
-- `Sprites/Shadow`, `Sprites/Greyscale`, `Sprites/Stencil Mask Clear`
+- `Sprites/Shadow`, `Sprites/Greyscale`, `Sprites/Stencil Mask Clear`, `Sprites/Stencil Mask`, `Sprites/Stencil Draw In Mask`
+- `2DxFX/Standard/Color` (`Level 6-2`), `2DxFX/Standard/Sepia` (`Tutorial` billboards), `2DxFX/Standard/Negative` (`Level 2-2` / taser)
+- `Custom/Distortion` pass 1 (rain GrabPass in `Level 6-1`, `Level 6-2`, `Survival 6`: mapped with `blend=Zero:One` because GXM has no mid-frame framebuffer grab, leaving the framebuffer unchanged with zero missing-shader warnings)
 - `Hidden/BlitCopy`, `Hidden/Internal-Colored` (binding `glstate_matrix_mvp` as in MRB's Unity 5.3-origin shaders)
-- Colorful camera image effects (`Brightness Contrast Gamma`, `Grayscale`, `RGB Split`, `Levels`, `LensDistortionBlur`, `Wiggle`, plus passthroughs for `Glitch` and `Analog TV`)
+- Standard Assets / MRB camera image effects: `Hidden/SimpleClear`, `Hidden/SunShaftsComposite` (passes 0–4, including radial blur with vertex-computed blur vector, depth/no-depth skybox mask, screen and add composites), `Hidden/BlurEffectConeTap` (4-tap `Graphics.BlitMultiTap` hit/kill blur), `Hidden/FisheyeShader`, `Hidden/GlitchShader`, `Hidden/Color Correction Effect`
+- Colorful camera image effects: `Brightness Contrast Gamma`, `Grayscale`, `RGB Split`, `Levels`, `LensDistortionBlur` (4-tap radial lens distortion blur), `Wiggle` (passes 0–1), `Lookup Filter 2D` (passes 0–7, used on Vita since `supports3DTextures = false`), plus passthroughs for `Lookup Filter 3D` (passes 0–3), `Glitch` (passes 0–4), and `Analog TV` (passes 0–3)
 
-All `159` Vita Cg variants precompile cleanly into `app0:shader-cache.bin` (`0.13 MiB`, `0` compile failures) so `libshacccg.suprx` is not loaded at run time (`0` runtime shader misses).
+All `190` Vita Cg variants precompile cleanly into `app0:shader-cache.bin` (`0.15 MiB`, `0` compile failures) so `libshacccg.suprx` is not loaded at run time (`0` runtime shader misses, `0` `drawn with no Cg program` warnings across the entire game).
 
 ## Input
 
@@ -80,19 +83,89 @@ Radical's Vita input backend exposes the built-in pad as joystick 1 named `"PS V
 
 ## Verified Vita3K results
 
-Build: `work/radical/recovered-build/armv7-dn2cpp/vpk/radical_vita_game.vpk` (`11.3 MiB`, `eboot.bin` `11.4 MiB`, `.text` `10.3 MiB`, `.rodata` `13.8 MiB`, `.data+.bss` `1.1 MiB`, 159 precompiled GXP blobs).
+Build (`radical` `8b7e6eac`, U2 player): `work/radical/recovered-build/armv7-dn2cpp/vpk/radical_vita_game.vpk` (`11.3 MiB`, `eboot.bin` `11.4 MiB`, `.text` `10.4 MiB`, `.rodata` `13.9 MiB`, `.data+.bss` `1.1 MiB`, `190` precompiled GXP blobs in `0.15 MiB` `shader-cache.bin`).
 
-`Menu` + `Level 1-1` (`1200` frames, `RADICAL_FIXED_DT=60`, `RADICAL_RENDER_SHOT=580,1180`, `-mrb-diag -mrb-route "Menu@600;Level 1-1@650"`):
-- **Exit:** `RESULT exit 0`, `1200` frames completed; `0` exceptions, `0` errors, `0` shader/render warnings.
-- **Shaders:** `90` precompiled GXP loaded from `app0:shader-cache.bin`, `0` runtime compilations (`libshacccg.suprx` not loaded).
-- **Texture substitution:** `502` textures served from pack (`19.1 MiB` read, `74.3 MiB` texels), `0` failed.
-- **Memory (at end of Level 1-1):**
-  - C heap: `24.9 MiB` used / `33.6 MiB` taken (of `128 MiB`)
-  - GC heap: `15.5 MiB` (`12.6 MiB` used)
-  - GXM CDRAM: `72.7 MiB` peak (`26.0 MiB` free CDRAM)
-  - GXM LPDDR: `10.0 MiB` (`0.0 MiB` texture spill), `219.5 MiB` free kernel user RAM
-  - Audio: `0.87 MiB`
-- **Screenshots:** `shot-580-backbuffer.png` renders the `MOTHER RUSSIA BLEEDS — PRESS START` title screen; `shot-1180-backbuffer.png` renders lit `Level 1-1` (prison cell, overhead fluorescent lighting, pixel-tinted Sergei and inmates, dialogue box).
+### Full-game Vita3K sweep (all 49 scenes)
+
+Run across four consecutive Vita3K batches (`RADICAL_FIXED_DT=60`, `--clear-saves`):
+- **`story-1`** (`Tutorial` through `Level 3-4` -> `Level 4-1`, `-mrb-play -mrb-bot -mrb-god -mrb-skip -mrb-level-time 6 -mrb-seed 1986`): `RESULT exit 0`, `8,215` frames, `0` exceptions, `0` errors, `0` OOMs, `0` `drawn with no Cg program` warnings, `151` precompiled GXPs loaded (`0` misses, `libshacccg.suprx` not loaded), `992` pack textures (`0` failed), peak CDRAM `96.2 MiB`, peak LPDDR `12.0 MiB` (`0.0 MiB` texture spill).
+- **`story-2`** (`Level 4-1` through `Level 6-3` -> `Level 7-1`): `RESULT exit 0`, `7,315` frames, `0` exceptions, `0` errors, `0` OOMs, `0` `drawn with no Cg program` warnings, `140` precompiled GXPs loaded (`0` misses, `libshacccg.suprx` not loaded), `936` pack textures (`0` failed), peak CDRAM `88.1 MiB`, peak LPDDR `10.0 MiB` (`0.0 MiB` texture spill).
+- **`story-3`** (`Level 7-1` through `Level 8-5` -> `Menu`): `RESULT exit 0`, `4,471` frames, `0` exceptions, `0` errors, `0` OOMs, `0` `drawn with no Cg program` warnings, `154` precompiled GXPs loaded (`0` misses, `libshacccg.suprx` not loaded), `726` pack textures (`0` failed), peak CDRAM `88.5 MiB`, peak LPDDR `10.0 MiB` (`0.0 MiB` texture spill).
+- **`survival-extras`** (`-mrb-diag -mrb-no-shots` across `Menu@120;Level 8-6@180;EndScore@120;Credits@120;Survival 0@180..Survival 9@180`): `RESULT exit 0`, `2,392` frames, `0` exceptions, `0` errors, `0` OOMs, `0` `drawn with no Cg program` warnings, `132` precompiled GXPs loaded (`0` misses, `libshacccg.suprx` not loaded), `819` pack textures (`0` failed), peak CDRAM `76.6 MiB`, peak LPDDR `10.0 MiB` (`0.0 MiB` texture spill).
+- **`Loading`** runs on every scene transition across `story-1..3` (`0` exceptions, `0` errors).
+
+Per-scene memory peaks across all 48 playable/UI scenes (`C heap` of `128 MiB`, `GC heap` steady at `15.5 MiB`, `LPDDR texture spill` `0.0 MiB`, `0` exceptions/errors on every row):
+
+| Scene | Batch | Frames | End | C heap used / taken (MiB) | GC (MiB) | CDRAM peak (MiB) | LPDDR (MiB) | Min kernel free (MiB) |
+|---|---|---:|---|---:|---:|---:|---:|---:|
+| Menu | story-1 | 123 | boot | 26.5 / 27.7 | 15.5 | 72.5 | 10.0 | 219.5 |
+| Tutorial | story-1 | 453 | forced | 23.6 / 31.4 | 15.5 | 72.8 | 10.0 | 219.5 |
+| Level 0-1 | story-1 | 2461 | forced | 25.5 / 31.3 | 15.5 | 76.0 | 12.0 | 215.5 |
+| Level 1-Intro | story-1 | 227 | natural | 25.5 / 31.3 | 15.5 | 76.0 | 12.0 | 215.5 |
+| Level 1-1 | story-1 | 453 | forced | 25.7 / 32.3 | 15.5 | 77.9 | 10.0 | 215.5 |
+| Level 1-2 | story-1 | 453 | forced | 31.9 / 40.3 | 15.5 | 83.1 | 10.0 | 215.5 |
+| Level 1-3 | story-1 | 606 | forced | 35.4 / 40.3 | 15.5 | 82.6 | 10.0 | 215.5 |
+| Level 2-1 | story-1 | 453 | forced | 32.4 / 41.7 | 15.5 | 81.8 | 10.0 | 215.5 |
+| Level 2-2 | story-1 | 453 | forced | 33.3 / 41.7 | 15.5 | 84.2 | 10.0 | 215.5 |
+| Level 2-3 | story-1 | 606 | forced | 42.1 / 54.1 | 15.5 | 92.7 | 10.0 | 215.5 |
+| Level 3-1 | story-1 | 453 | forced | 39.2 / 46.1 | 15.5 | 89.0 | 10.0 | 215.5 |
+| Level 3-2 | story-1 | 453 | forced | 37.6 / 51.5 | 15.5 | 91.8 | 10.0 | 215.5 |
+| Level 3-3 | story-1 | 453 | forced | 37.3 / 51.5 | 15.5 | 90.2 | 10.0 | 215.5 |
+| Level 3-4 | story-1 | 567 | forced | 47.2 / 63.9 | 15.5 | 91.2 | 10.0 | 215.5 |
+| Level 4-1 | story-2 | 453 | forced | 24.7 / 31.5 | 15.5 | 73.5 | 10.0 | 219.5 |
+| Level 4-2 | story-2 | 1548 | forced | 27.3 / 31.4 | 15.5 | 72.5 | 10.0 | 219.5 |
+| Level 4-3 | story-2 | 453 | forced | 32.0 / 40.1 | 15.5 | 73.6 | 10.0 | 219.5 |
+| Level 4-4 | story-2 | 579 | forced | 36.2 / 48.1 | 15.5 | 75.0 | 10.0 | 219.5 |
+| Level 5-1 | story-2 | 718 | forced | 33.6 / 46.0 | 15.5 | 73.1 | 10.0 | 219.5 |
+| Level 5-2 | story-2 | 453 | forced | 32.6 / 43.1 | 15.5 | 74.5 | 10.0 | 219.5 |
+| Level 5-3 | story-2 | 453 | forced | 37.4 / 43.1 | 15.5 | 86.2 | 10.0 | 219.5 |
+| Level 5-4 | story-2 | 453 | forced | 37.2 / 42.7 | 15.5 | 74.2 | 10.0 | 219.5 |
+| Level 5-5 | story-2 | 587 | forced | 43.3 / 50.6 | 15.5 | 77.4 | 10.0 | 219.5 |
+| Level 6-1 | story-2 | 453 | forced | 43.3 / 49.6 | 15.5 | 75.4 | 10.0 | 219.5 |
+| Level 6-2 | story-2 | 453 | forced | 41.0 / 51.7 | 15.5 | 75.1 | 10.0 | 219.5 |
+| Level 6-3 | story-2 | 588 | forced | 40.9 / 51.7 | 15.5 | 78.4 | 10.0 | 219.5 |
+| Level 7-1 | story-3 | 453 | forced | 24.5 / 31.6 | 15.5 | 72.7 | 10.0 | 219.5 |
+| Level 7-2 | story-3 | 453 | forced | 24.5 / 31.5 | 15.5 | 72.3 | 10.0 | 219.5 |
+| Level 7-3 | story-3 | 576 | forced | 34.5 / 44.9 | 15.5 | 77.5 | 10.0 | 219.5 |
+| Level 7-4 | story-3 | 453 | forced | 34.3 / 44.9 | 15.5 | 85.0 | 10.0 | 219.5 |
+| Level 8-1 | story-3 | 453 | forced | 31.2 / 37.7 | 15.5 | 77.2 | 10.0 | 219.5 |
+| Level 8-2 | story-3 | 453 | forced | 32.2 / 38.4 | 15.5 | 79.5 | 10.0 | 219.5 |
+| Level 8-3 | story-3 | 453 | forced | 34.6 / 38.4 | 15.5 | 78.1 | 10.0 | 219.5 |
+| Level 8-4 | story-3 | 453 | forced | 42.2 / 46.8 | 15.5 | 81.6 | 10.0 | 219.5 |
+| Level 8-5 | story-3 | 600 | forced | 49.0 / 52.0 | 15.5 | 85.3 | 10.0 | 215.5 |
+| Level 8-6 | survival-extras | 183 | diag | 21.9 / 30.1 | 15.5 | 71.8 | 10.0 | 219.5 |
+| EndScore | survival-extras | 123 | diag | 21.9 / 30.1 | 15.5 | 70.0 | 10.0 | 219.5 |
+| Credits | survival-extras | 123 | diag | 20.8 / 29.9 | 15.5 | 72.0 | 10.0 | 219.5 |
+| Survival 0 | survival-extras | 183 | diag | 25.1 / 29.3 | 15.5 | 72.0 | 10.0 | 219.5 |
+| Survival 1 | survival-extras | 183 | diag | 25.1 / 29.3 | 15.5 | 73.8 | 10.0 | 219.5 |
+| Survival 2 | survival-extras | 183 | diag | 27.8 / 38.4 | 15.5 | 74.2 | 10.0 | 219.5 |
+| Survival 3 | survival-extras | 183 | diag | 27.8 / 38.4 | 15.5 | 75.4 | 10.0 | 219.5 |
+| Survival 4 | survival-extras | 183 | diag | 33.5 / 42.0 | 15.5 | 76.6 | 10.0 | 219.5 |
+| Survival 5 | survival-extras | 183 | diag | 33.5 / 42.0 | 15.5 | 72.0 | 10.0 | 219.5 |
+| Survival 6 | survival-extras | 183 | diag | 39.3 / 55.9 | 15.5 | 73.0 | 10.0 | 219.5 |
+| Survival 7 | survival-extras | 183 | diag | 38.8 / 55.9 | 15.5 | 73.0 | 10.0 | 219.5 |
+| Survival 8 | survival-extras | 183 | diag | 38.2 / 55.9 | 15.5 | 73.0 | 10.0 | 219.5 |
+| Survival 9 | survival-extras | 192 | diag | 34.1 / 42.0 | 15.5 | 73.0 | 10.0 | 219.5 |
+
+### Visual & combat shader checks (PC vs Vita3K)
+
+Three dedicated Vita3K screenshot runs (`RADICAL_FIXED_DT=60`, `RADICAL_RENDER_SHOT`, `0` shader misses, `0` `drawn with no Cg program` warnings) verified visual parity against PC Radical U2:
+- **Multi-scene sweep** (`Menu`, `Tutorial`, `Level 6-2`, `Level 5-2`, `Level 4-3`, `Level 8-5`, `Survival 4`, `Survival 6`; `160` precompiled GXPs): mean absolute per-channel difference `3.76–9.63 / 255` (including `1280x720 -> 960x544` scaling, DXT compression, and Vita D-pad prompts on the `Tutorial` sepia billboard).
+- **Delirium / Berserk effects** (`Level 2-2`, 18 s game time, shots at frames `500, 650, 800, 950`; `139` precompiled GXPs, peak CDRAM `81.6 MiB`, `0.0 MiB` spill): exercises `Hidden/SunShaftsComposite` (passes 0–4), `Hidden/SimpleClear`, `Hidden/GlitchShader`, `Hidden/Colorful/LensDistortionBlur`, `Hidden/Colorful/RGB Split`, `Hidden/Color Correction Effect`, and `Hidden/Colorful/Wiggle`; frame `800` matches PC within `7.56 / 255`.
+- **Active Survival combat** (`Survival 0`, 20 s game time, shots at frames `600, 1000`; `114` precompiled GXPs, `0` exceptions, `max_x=32.9` matching PC exactly at frame `1465`): exercises `Hidden/BlurEffectConeTap` hit/kill blur and active combat particle/sprite shaders; frame `1000` matches PC within `9.81 / 255`.
+
+### Vita save persistence across restart
+
+Verified across two consecutive Vita3K runs on the same instance (`ux0:data/radical/Mother Russia Bleeds/Savegame.nekro`):
+1. **Write run (`--clear-saves`, `Level 1-3` -> `Level 2-1`):** cleared prior saves, booted with default `103`-byte save (`unlocked_levels=[0 1]`), completed `Level 1-3` -> `Level 2-1` (`RESULT exit 0`, `0` exceptions), and wrote a `147`-byte `MRBR` format-1 save unlocking Chapter 2 (`unlocked_levels=[0, 1, 2]`, `unlocked_arena=[0, 1]`, SHA-256 `7eaeb60c...`).
+2. **Restart read run (no `--clear-saves`, `120` frames, `-mrb-play -mrb-no-press`):** booted cleanly (`RESULT exit 0`, `0` exceptions, `0` errors), loaded the exact same `147`-byte save (`SHA-256 7eaeb60c...`), and logged `MRB_PLAY save in_persistent_data_path=True exists=True size=147 unlocked_levels=[0 1 2]`.
+
+### Phase 2 caveats
+
+- **`Custom/Distortion` (rain GrabPass):** GXM does not support mid-frame framebuffer grabs (`Device::grabs() == false`), so pass 1 is mapped to a `blend=Zero:One` no-op; lit rain sprites and reflections still render cleanly in `Level 6-1`, `Level 6-2`, and `Survival 6`.
+- **`Hidden/Colorful/Glitch` and `Hidden/Colorful/Analog TV`:** kept as passthrough blits (`blit.frag.cg`) since MRB's main delirium/berserk tearing runs through `Hidden/GlitchShader`, `LensDistortionBlur`, `RGB Split`, `Wiggle`, and `SunShaftsComposite`.
+- **`SunshaftEffect.DrawBorder`:** calls `GL.LoadOrtho` / `GL.TexCoord3` / `GL.Vertex3` (stubbed in Radical) to paint a 1 px black border around the sun-shaft buffer; harmless in gameplay.
+- **Standalone `Level 2-2` start:** launching directly into `Level 2-2` triggers the same `Enemy.Update` NRE at frame 225 seen on PC (chained `story-1` runs `Level 2-2` with `0` exceptions).
 
 PS Vita pad test (`900` frames, `RADICAL_FIXED_DT=60`, input script connecting `joystick1 "PS Vita"` and pressing Start `button 7`, `-mrb-play -mrb-no-press -mrb-input-log`):
 - **Exit:** `RESULT exit 0`, `0` exceptions, `0` errors.

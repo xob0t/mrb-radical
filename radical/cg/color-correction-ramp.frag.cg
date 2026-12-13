@@ -1,0 +1,10 @@
+uniform sampler2D _MainTex;
+uniform sampler2D _RampTex;
+
+half4 main(float2 uv : TEXCOORD0) : COLOR {
+    half4 orig = (half4)tex2D(_MainTex, uv);
+    half r = (half)tex2D(_RampTex, float2(orig.r, 0.5)).r;
+    half g = (half)tex2D(_RampTex, float2(orig.g, 0.5)).g;
+    half b = (half)tex2D(_RampTex, float2(orig.b, 0.5)).b;
+    return half4(r, g, b, orig.a);
+}

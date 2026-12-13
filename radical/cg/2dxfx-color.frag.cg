@@ -1,0 +1,17 @@
+uniform sampler2D _MainTex;
+#ifdef HAS__ColorX
+uniform float4 _ColorX;
+#else
+#define _ColorX float4(1.0, 1.0, 1.0, 1.0)
+#endif
+#ifdef HAS__Alpha
+uniform float _Alpha;
+#else
+#define _Alpha 0.0
+#endif
+
+half4 main(half4 color : COLOR0, float2 uv : TEXCOORD0) : COLOR {
+    half4 t = (half4)tex2D(_MainTex, uv);
+    half a = saturate(t.a * color.a * saturate(half(1.0) - (half)_Alpha));
+    return half4((half3)_ColorX.rgb * color.rgb, a);
+}

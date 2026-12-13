@@ -1,0 +1,10 @@
+uniform sampler2D _MainTex;
+
+half4 main(float2 uv0 : TEXCOORD0, float2 uv1 : TEXCOORD1,
+           float2 uv2 : TEXCOORD2, float2 uv3 : TEXCOORD3) : COLOR {
+    half4 c = (half4)tex2D(_MainTex, uv0);
+    c += (half4)tex2D(_MainTex, uv1);
+    c += (half4)tex2D(_MainTex, uv2);
+    c += (half4)tex2D(_MainTex, uv3);
+    return c * half(0.25);
+}
