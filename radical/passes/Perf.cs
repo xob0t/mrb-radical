@@ -164,6 +164,7 @@ static class Perf
                                    List<string> log, List<string> errors)
     {
         int animSetCount = 0, animGetCount = 0, stateIsNameCount = 0, layerCount = 0;
+        var characterWrites = new Dictionary<string, Instruction>();
         var layerSlots = new Dictionary<string, int>(StringComparer.Ordinal);
         MethodReference cachedNameToLayer = null;
         MethodReference stateIsHash = null;
@@ -275,6 +276,12 @@ static class Perf
                             strIns.OpCode = OpCodes.Ldc_I4;
                             strIns.Operand = AnimatorStringToHash(s);
                             ins.Operand = intMr;
+                            if (t.FullName == "Character" && m.Name == "Animate" && !m.HasParameters &&
+                                (mr.Name == "SetBool" || mr.Name == "SetInteger"))
+                            {
+                                if (characterWrites.ContainsKey(s)) errors.Add("perf character: duplicate setter " + s);
+                                else characterWrites.Add(s, ins);
+                            }
                             animSetCount++;
                             mod = true;
                         }
@@ -308,12 +315,98 @@ static class Perf
             }
         }
 
+        CacheCharacterWrites(module, perfType, characterWrites, changed, log, errors);
         if (animSetCount == 0 || stateIsNameCount == 0 || layerCount == 0)
             errors.Add("perf hashes: unexpected zero count (animSet=" + animSetCount + ", stateIsName=" + stateIsNameCount + ", layer=" + layerCount + ")");
         log.Add("perf hashes: rewrote " + animSetCount + " Animator.Set*(str->int), " + animGetCount +
                 " Animator.Get/Trigger(str->int), " + stateIsNameCount + " AnimatorStateInfo.IsName->StateIsHash, " +
                 layerCount + " LayerMask.NameToLayer (" + layerSlots.Count + " unique layers)");
         return (animSetCount + animGetCount + stateIsNameCount + layerCount) > 0 ? 1 : 0;
+    }
+
+    // Animate is the sole writer of these discrete parameters between Start/Rebind and
+    // OnDisable. Some controllers use Jump, Land or Throw as self-resetting triggers.
+    // Leave those, floats (including curve bindings) and any future parameters alone.
+    static void CacheCharacterWrites(ModuleDefinition module, TypeReference perfType,
+                                     Dictionary<string, Instruction> writes, HashSet<MethodDefinition> changed,
+                                     List<string> log, List<string> errors)
+    {
+        string[] names = {
+            "Grounded", "Combo", "Punch", "Hited", "Struck", "Punched", "Ejected", "Bounce",
+            "Focus", "Grab", "Catched", "CatchedBack", "CatchedUp", "Run", "Dash", "Pick",
+            "Block", "Special", "Berserk", "Invulnerability", "Charge", "Life", "Slide"
+        };
+        TypeDefinition character = module.GetType("Character");
+        Func<string, MethodDefinition> find = name => character == null ? null :
+            character.Methods.SingleOrDefault(m => m.Name == name && !m.HasParameters && m.HasBody);
+        var animate = find("Animate");
+        var start = find("Start");
+        var disable = find("OnDisable");
+        if (animate == null || start == null || disable == null || names.Length > 32)
+        {
+            errors.Add("perf character: expected Character.Animate, Start, OnDisable and at most 32 parameters");
+            return;
+        }
+        if (names.Any(name => !writes.ContainsKey(name)))
+        {
+            errors.Add("perf character: missing Animate setters: " + string.Join(", ", names.Where(n => !writes.ContainsKey(n))));
+            return;
+        }
+
+        // Keep the shadows on each character. A separate validity bit handles the first
+        // write (including zero), conditional Slide writes and reactivation of pooled actors.
+        Func<string, FieldDefinition> addField = name => {
+            var f = new FieldDefinition("mrbAnim" + name, FieldAttributes.Private | FieldAttributes.NotSerialized,
+                                        module.TypeSystem.Int32);
+            character.Fields.Add(f);
+            return f;
+        };
+        var known = addField("Known");
+        var flags = addField("Flags");
+        foreach (var method in new[] { start, disable })
+        {
+            var entry = method.Body.GetILProcessor();
+            var first = method.Body.Instructions[0];
+            var reset = entry.Create(OpCodes.Ldarg_0);
+            entry.InsertBefore(first, reset);
+            Retarget(method.Body, first, reset);
+            entry.InsertBefore(first, entry.Create(OpCodes.Ldc_I4_0));
+            entry.InsertBefore(first, entry.Create(OpCodes.Stfld, known));
+            changed.Add(method);
+        }
+
+        Repairs.Cleanup.LongBranches(animate.Body);
+        var il = animate.Body.GetILProcessor();
+        var wrappers = new Dictionary<string, MethodReference>();
+        for (int i = 0; i < names.Length; i++)
+        {
+            var call = writes[names[i]];
+            var setter = (MethodReference)call.Operand;
+            var previous = setter.Name == "SetBool" ? flags : addField(names[i]);
+            MethodReference wrapper;
+            if (!wrappers.TryGetValue(setter.Name, out wrapper))
+            {
+                wrapper = new MethodReference(setter.Name + "IfChanged", module.TypeSystem.Void, perfType) { HasThis = false };
+                wrapper.Parameters.Add(new ParameterDefinition(setter.DeclaringType));
+                foreach (var arg in setter.Parameters) wrapper.Parameters.Add(new ParameterDefinition(arg.ParameterType));
+                wrapper.Parameters.Add(new ParameterDefinition(new ByReferenceType(module.TypeSystem.Int32)));
+                wrapper.Parameters.Add(new ParameterDefinition(new ByReferenceType(module.TypeSystem.Int32)));
+                wrapper.Parameters.Add(new ParameterDefinition(module.TypeSystem.Int32));
+                wrappers.Add(setter.Name, wrapper);
+            }
+
+            var first = il.Create(OpCodes.Ldarg_0);
+            il.InsertBefore(call, first);
+            Retarget(animate.Body, call, first);
+            il.InsertBefore(call, il.Create(OpCodes.Ldflda, known));
+            il.InsertBefore(call, il.Create(OpCodes.Ldarg_0));
+            il.InsertBefore(call, il.Create(OpCodes.Ldflda, previous));
+            il.InsertBefore(call, il.Create(OpCodes.Ldc_I4, 1 << i));
+            call.OpCode = OpCodes.Call;
+            call.Operand = wrapper;
+        }
+        changed.Add(animate);
+        log.Add("perf character: " + names.Length + " discrete Animate parameters write on change");
     }
 
     static int FindUniqueStringArg(MethodBody body, Mono.Collections.Generic.Collection<Instruction> insList,

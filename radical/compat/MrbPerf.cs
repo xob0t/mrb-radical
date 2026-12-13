@@ -43,6 +43,28 @@ namespace MrbRadical
         static bool s_LayerCacheInit;
         static readonly Dictionary<int, Renderer> s_RendererCache = new Dictionary<int, Renderer>(128);
 
+        // The pass supplies one bit per parameter, shared by the validity mask and
+        // the packed bool values. Publish only after the original setter succeeds.
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public static void SetBoolIfChanged(Animator animator, int id, bool value,
+                                            ref int known, ref int flags, int bit)
+        {
+            if ((known & bit) != 0 && ((flags & bit) != 0) == value) return;
+            animator.SetBool(id, value);
+            flags = value ? flags | bit : flags & ~bit;
+            known |= bit;
+        }
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public static void SetIntegerIfChanged(Animator animator, int id, int value,
+                                               ref int known, ref int previous, int bit)
+        {
+            if ((known & bit) != 0 && previous == value) return;
+            animator.SetInteger(id, value);
+            previous = value;
+            known |= bit;
+        }
+
         static void InitEnv()
         {
             if (s_EnvInit) return;
