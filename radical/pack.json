@@ -49,6 +49,7 @@
       "name": "MRB.Game",
       "passes": [
         "Platform",
+        "Animators",
         "Play"
       ]
     },

@@ -316,6 +316,7 @@ namespace MrbRadical
         void Update()
         {
             frame++;
+            MrbRoute.Tick();
             Watch();
             LogSave();
             if (MrbPlay.InputLog) CameraStartup();
@@ -434,6 +435,7 @@ namespace MrbRadical
         {
             if (quitting) return;
             quitting = true;
+            MrbRoute.SceneEnd();
             Write();
             Debug.Log("MRB_PLAY done levels=" + runs.Count + " frame=" + frame);
             Application.Quit();
@@ -543,7 +545,7 @@ namespace MrbRadical
 
         // What the level's progression waits on: the camera checkpoints and their spawn groups, and the enemies the
         // game counts.
-        static void LogCheckpoints()
+        internal static void LogCheckpoints()
         {
             foreach (var c in UnityEngine.Object.FindObjectsByType<CameraCheckpoint>(FindObjectsSortMode.InstanceID))
             {

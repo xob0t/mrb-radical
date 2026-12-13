@@ -7,6 +7,9 @@
 //   - GameManager.IsStartPressed: if (MrbPlay.StartPressed()) return true;
 //   - GameManager.IsNextPressed:  if (MrbPlay.NextPressed()) return true;
 //   - Player.FollowPlayer:        if (MrbPlay.Lead(this)) return;
+// and every Rewired.Player query by action name in the game's code (GetButton, GetButtonDown, GetButtonUp, GetAxis,
+// GetAxisRaw, GetNegativeButtonDown) goes through MrbRoute's method of the same name (radical/compat/MrbRoute.cs),
+// which forwards it to Rewired unless -mrb-keys or -mrb-pilot plays player 1.
 using System.Collections.Generic;
 using System.Linq;
 using Mono.Cecil;
@@ -35,11 +38,49 @@ static class Play
         MethodReference lead = Call(module, play, "Lead", module.TypeSystem.Boolean);
         if (player != null) lead.Parameters.Add(new ParameterDefinition(player));
         n += Hook(module, "Player", "FollowPlayer", lead, HookKind.ReturnIfThis, changed, log, errors);
+        n += RouteQueries(module, new TypeReference(Compat, "MrbRoute", module, scope), changed, log, errors);
         PlatformStubs.CheckStacks(changed, "play", errors);
         return n;
     }
 
     enum HookKind { Call, ReturnTrue, ReturnIfThis }
+
+    static readonly string[] RouteQueryNames = { "GetButton", "GetButtonDown", "GetButtonUp", "GetAxis", "GetAxisRaw", "GetNegativeButtonDown" };
+
+    // callvirt Rewired.Player::GetButton(string) -> call MrbRoute::GetButton(Rewired.Player, string), and so on: the
+    // same stack in, the same value out.
+    static int RouteQueries(ModuleDefinition module, TypeReference route, HashSet<MethodDefinition> changed, List<string> log, List<string> errors)
+    {
+        var targets = new Dictionary<string, MethodReference>();
+        int sites = 0;
+        foreach (TypeDefinition t in module.GetTypes())
+            foreach (MethodDefinition m in t.Methods)
+            {
+                if (!m.HasBody) continue;
+                foreach (Instruction ins in m.Body.Instructions)
+                {
+                    if (ins.OpCode != OpCodes.Callvirt && ins.OpCode != OpCodes.Call) continue;
+                    var mr = ins.Operand as MethodReference;
+                    if (mr == null || mr.DeclaringType.FullName != "Rewired.Player" || !mr.HasThis || mr.Parameters.Count != 1 ||
+                        mr.Parameters[0].ParameterType.FullName != "System.String" || System.Array.IndexOf(RouteQueryNames, mr.Name) < 0) continue;
+                    MethodReference to;
+                    if (!targets.TryGetValue(mr.Name, out to))
+                    {
+                        to = new MethodReference(mr.Name, mr.ReturnType, route) { HasThis = false };
+                        to.Parameters.Add(new ParameterDefinition(mr.DeclaringType));
+                        to.Parameters.Add(new ParameterDefinition(module.TypeSystem.String));
+                        targets[mr.Name] = to;
+                    }
+                    ins.OpCode = OpCodes.Call;
+                    ins.Operand = to;
+                    changed.Add(m);
+                    sites++;
+                }
+            }
+        if (sites == 0) errors.Add("play: NO MATCH (Rewired.Player queries by action name)");
+        log.Add("play: " + sites + " Rewired.Player queries go through MrbRoute");
+        return sites > 0 ? 1 : 0;
+    }
 
     static MethodReference Call(ModuleDefinition module, TypeReference type, string name, TypeReference ret)
     {
