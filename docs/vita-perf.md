@@ -273,7 +273,45 @@ Ordered by measured real-hardware impact (`ms/frame` saved and number of scenes 
 
 ---
 
-## 7. Reproducing These Measurements
+## 7. Phase 3 Port Optimizations (P2, P7, P9-BCG, P10)
+
+Port-side Phase 3 optimizations implemented in `xob0t/mrb-radical` (`radical/compat/MrbPerf.cs`, `radical/passes/Perf.cs`, `radical/cg/pixel-tint-add-light.vert.cg`, `radical/cg/pixel-tint-add.frag.cg`, `radical/cg/cg-programs.txt`, `tools/first_use_list.py`, `radical/vita/radical-first-use.txt`, `scripts/vita/stage_data.py`), built against Radical `6bdbcc42` (`192` precompiled GXP blobs in `app0:shader-cache.bin`, `0.15 MiB`, `0` compile failures, `0` runtime shader misses, `0` exceptions across all verified scenes) and measured on **real PS Vita hardware** (`MRBR00001`, 444/222 MHz, `--screen off`, `--clear-saves`):
+
+- **P9-BCG (Skip neutral `Colorful.BrightnessContrastGamma`):** `Perf.cs` hooks `CameraZoom.Awake`, `CameraZoom.UpdateGamma`, and `Colorful.BaseEffect.Start` into `MrbPerf.SyncBcg`, disabling `BrightnessContrastGamma` whenever `Brightness == 0 && Contrast == 0 && Gamma == 1` (and re-enabling automatically if non-neutral values are set). Eliminates the `960x540` offscreen RT and full-screen `Hidden/BlitCopy` pass on every frame of every level (every non-Delirium level drops from 2 GXM scenes/f to 1 scene/f straight to `backbuffer 960x544+DS`; `Level 5-3` drops from 4 to 3 scenes/f). Pixel-identical on PC (`check` 20/20 shots `max_mae = 0.0007`, `story-warp` 66/66 shots match).
+- **P2 (`pixel-tint-add` Cg shader + Vita `Level 8-5` wide fire-light policy):**
+  - `pixel-tint-add-light.vert.cg` moves `unity_WorldToLight * w` to the vertex shader via Radical GXM's cross-stage uniform (`TEXCOORD3`); `pixel-tint-add.frag.cg` adds early `if (t.a < half(0.004)) discard;` before 4-slot palette matching + lighting and replaces `_LightTexture0`/`_LightTextureB0` dependent LUT fetches with half-precision analytic Unity falloff (`1 / (1 + 25*d^2)` faded over `[0.64, 1.0]` + analytic spot cone), cutting `Sprites/Pixel-Tint - Diffuse#1` from `2–3` samplers to **`1` sampler** (`0` dependent reads).
+  - On Vita only (`Radical.Runtime.Target() == "vita"`, PC unchanged), `MrbPerf.ApplyScenePolicies` sets `Level 8-5`'s 4 wide point fire lights (`range > 20`) to `LightRenderMode.ForceVertex`.
+- **P7 (Crowd script micro-cuts & Vita `Time.maximumDeltaTime` cap):**
+  - `Perf.cs` (verified with `PlatformStubs.CheckStacks`) rewrites `99` `Animator.Set*(string)` and `118` `Animator.Get/Trigger(string)` calls to compile-time CRC-32 `int` overloads, `360` `AnimatorStateInfo.IsName(string)` calls to zero-icall `MrbPerf.StateIsHash`, and `123` `LayerMask.NameToLayer(string)` calls (`13` unique layers) to O(1) `MrbPerf.CachedNameToLayer`; adds a `particleCount == 0` early return to `ParticleCheck.LateUpdate`; and caches `GetComponent<Renderer>()` in `SpriteManager.Update`/`CheckSprites` (cleared on `SceneManager.sceneUnloaded`). On PC `Level 5-5`, string-hash icalls drop from ~`1,509/f` to `0` (`SetBoolString`/`SetIntegerString` = `0`, `SetFloatString` = `5` total, `StringToHash` = `99` total, `NameToLayer` = `8` total).
+  - On Vita only, `MrbPerf.Boot` caps `Time.maximumDeltaTime = 0.06f` (max 3 physics steps/frame at 50 Hz instead of 16), eliminating real-time FixedUpdate catch-up spirals.
+- **P10 (MRB `radical-first-use.txt`):** `tools/first_use_list.py` (adapted from `rubinite-radical`, MIT) records `RADICAL_FIRST_USE_TRACE` across 8 deterministic routes (`check`, `story-warp`, `survival-extras`, `survival-6`, `level-5-3`, `level-5-5`, `level-6-1`, `level-8-5`) to generate `radical/vita/radical-first-use.txt` (`9,403` entries across `48` scenes, `597.3 KiB`), automatically staged into `Data/radical-first-use.txt` by `scripts/vita/stage_data.py`.
+
+### 7.1 Real PS Vita Hardware Before vs. After
+
+| Scene (Window) | Mode | fps p50 (Before -> After) | 1% low (Before -> After) | `frame_ms` p50 / p90 / p99 (After) | Est CPU p50 (Before -> After) | Load (Before -> After) | Key Hardware Win |
+|---|---|---:|---:|---|---:|---:|---|
+| Level 1-1 (300–999) | `FIXED_DT=60` | 60.0 -> **60.0** | 19.6 -> **32.1** | 16.68 / 16.75 / 31.15 | 9.03 -> **8.64** | 10.27 -> **6.59 s** (`-35.8%`) | Same-VPK P10 A/B: load `9.53 -> 6.59 s` (`-2.94 s`), main-thread `texture-subst` `9,836 -> 1,542 ms` (`6.4x` cut); 1 GXM scene/f |
+| Level 4-3 (300–999) | `FIXED_DT=60` | 60.0 -> **60.0** | 21.9 -> **23.1** | 16.68 / 17.59 / 43.25 | 14.07 -> **10.06** (`-4.01`) | 9.12 -> **6.03 s** (`-33.9%`) | `-4.01 ms/f` CPU; 1 GXM scene/f (neutral BCG skipped) |
+| Level 5-3 (250–1199) | `FIXED_DT=60` | 60.0 -> **60.0** | 10.6 -> **28.1** (`2.65x`) | 16.68 / 16.82 / 35.54 | 11.89 -> **11.20** (`-0.69`) | 7.99 -> **5.21 s** (`-34.8%`) | **f338 hitch `406.9 -> 54.0 ms` (`7.5x` cut)**; HW GPU `17.03 -> 14.91 ms/f` (`-2.12 ms`, 3 scenes/f, under `16.67 ms`) |
+| Level 6-1 (300–999) | `FIXED_DT=60` | 59.8 -> **59.9** | 12.3 -> **28.0** (`2.28x`) | 16.69 / 33.38 / 35.74 | 8.87 -> **7.65** (`-1.22`) | 10.32 -> **7.53 s** (`-27.0%`) | **f427 hitch `265.9 -> 91.3 ms` (`2.9x` cut)**; 1 GXM scene/f |
+| **Level 8-5** (900–1399) | `FIXED_DT=60` | **15.0 -> 30.0** (`2.0x`) | **12.0 -> 20.0** | **33.37 / 33.45 / 50.10** | **17.89 -> 14.18** (`-3.71`) | 8.61 -> **6.73 s** (`-21.8%`) | **HW GPU `73.60 -> 33.71 ms/f` (`-39.89 ms` / `-54.2%`)**; draws `468 -> 230`, tris `16,896 -> 8,466`, `gpu_wait 50.78 -> 18.87 ms`, CPU `< 16.7 ms` |
+| **Level 8-3** (500–1199) | `FIXED_DT=60` | **50.1 -> 54.5** | **13.4 -> 20.6** | 18.36 / 22.97 / 48.53 | **19.68 -> 18.11** (`-1.57`) | 8.63 -> **7.53 s** (`-12.7%`) | Pure CPU-bound crowd cut `-1.57 ms/f` (P3 tag index in Radical unlocks 60 fps) |
+| **Level 5-5** (1600–2199) | `FIXED_DT=60` | 20.0 -> 20.0 | **11.6 -> 18.2** | 50.03 / 50.08 / 54.84 | **25.31 -> 22.67** (`-2.64`) | 8.11 -> **5.73 s** (`-29.3%`) | `-2.64 ms/f` CPU (`-2.72 ms/f` in `1800–2090`); `p99 -11.9 ms`; still GPU-bound by `Sprites/Diffuse#1` until Radical P0/P1 |
+| **Level 5-5** (1435–2099) | **Real-time** | **14.0 -> 16.4** | **5.1 -> 10.0** (`1.96x`) | **60.87 / 72.05 / 99.66** | **71.10 -> 60.57** (`-10.53`) | 8.11 -> **5.72 s** (`-29.5%`) | **`fixed_steps` `3.95 / 15` -> `2.55 / 3`** (P7d eliminates 15-step FixedUpdate spiral; `p90 -40.8 ms`, `p99 -95.0 ms`) |
+| Level 7-3 (350–749) | `FIXED_DT=60` | 7.5 -> 7.5 | 6.7 -> 6.7 | 133.46 / **133.51** / 150.16 | 16.76 -> **16.39** (`-0.37`) | 9.01 -> **7.36 s** (`-18.3%`) | `p90 -16.64 ms` (1 VSync bucket); `Pixel-Tint#1` `0` dep reads (`1` sampler); still GPU-bound by `Sprites/Diffuse#1` until Radical P0/P1 |
+
+### 7.2 Hardware SGX543 Per-Pass Verification (`RADICAL_GPU_PROFILE=gpu`)
+
+| Scene (Window) | Before Hardware GPU (`ms/f`) | After Hardware GPU (`ms/f`) | Delta | After Pass Breakdown |
+|---|---:|---:|---:|---|
+| **Level 8-5** (1040–1089) | **73.60** (`71.38` scene + `2.22` BCG; `468` dr, `16,896` tris) | **33.71** (`p50 33.81`, `p99 34.69`; `229.8` dr, `8,466` tris) | **-39.89 ms/f (-54.2%)** | 1 scene: `33.71 ms` `Main Camera` straight to `backbuffer 960x544+DS` (`postfx 0.000 ms`, `rt_switches 1.0`) |
+| **Level 5-3** (390–439) | **17.03** (`6.79` scene + `7.97` Grayscale/Wiggle + `2.26` BCG; 4 scenes/f) | **14.91** (`p50 14.87`, `p99 15.28`; `44.1` dr, 3 scenes/f) | **-2.12 ms/f (-12.4%)** | 3 scenes: `6.87 ms` `Main Camera` (`RT 960x540`) + `1.60 ms` Grayscale (`RT 960x540`) + `6.44 ms` Wiggle (`backbuffer 960x544+DS`), zero neutral BCG pass |
+
+All 9 Phase 3 real-hardware runs exited cleanly with `RESULT exit 0`, `0` managed exceptions, `0` shader-cache misses, `0` `drawn with no Cg program` warnings, `0.0 MiB` LPDDR texture spill, and `58.6–69.1 MiB` peak CDRAM. Real-hardware `RADICAL_RENDER_SHOT` before/after comparison on `Level 8-5` (frame `1100`) matches within **`mae = 1.76 / 255`** (visually indistinguishable while doubling FPS `15.0 -> 30.0` and cutting hardware GPU `-54.2%`). PC gameplay & determinism verified unchanged across `check` (`0` exc, 20/20 shots match), `story-warp` (34 levels, 66/66 shots match), `pad-tutorial`, `boss-1-3` (`87.5 s`), `boss-5-5` (`253.0 s`), `boss-8-4` (`98.7 s`), and `boss-8-5` (`768.8 s` + `Level 8-6` `36.1 s`, all `0` restarts, `0` exc).
+
+---
+
+## 8. Reproducing These Measurements
 
 Run on a real PS Vita console under Radical's per-console lock (`--screen off` default, sandboxed saves, no `vitacompanion screenshot`):
 
@@ -301,4 +339,7 @@ python -I <radical>/tools/vita-console/run.py --host <host> game \
 
 # 6. Summarize frames.tsv
 python -I <radical>/tools/frames.py work/vita/perf/<run>/frames.tsv <lo>-<hi>
+
+# 7. Regenerate radical/vita/radical-first-use.txt (staged automatically by scripts/vita/stage_data.py)
+RADICAL_ROOT=<radical> MRB_PLAYER=<u2 player> python -I tools/first_use_list.py
 ```

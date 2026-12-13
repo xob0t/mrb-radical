@@ -23,8 +23,13 @@ program	2DxFX/Standard/Negative	0	-	sprite-simple.vert.cg	2dxfx-negative.frag.cg
 program	Custom/Distortion	1	-	blit.vert.cg	simple-clear.frag.cg	blend=Zero:One
 
 # MRB lit palette-swap sprite shader (ForwardBase pass 0, ForwardAdd pass 1)
+# POINT/SPOT/COOKIE variants compute unity_WorldToLight * w in pixel-tint-add-light.vert.cg via cross-stage uniform.
 program	Sprites/Pixel-Tint - Diffuse	0	-	pixel-tint-base.vert.cg	pixel-tint-base.frag.cg
 program	Sprites/Pixel-Tint - Diffuse	1	-	pixel-tint-add.vert.cg	pixel-tint-add.frag.cg
+program	Sprites/Pixel-Tint - Diffuse	1	POINT	pixel-tint-add-light.vert.cg	pixel-tint-add.frag.cg
+program	Sprites/Pixel-Tint - Diffuse	1	SPOT	pixel-tint-add-light.vert.cg	pixel-tint-add.frag.cg
+program	Sprites/Pixel-Tint - Diffuse	1	POINT_COOKIE	pixel-tint-add-light.vert.cg	pixel-tint-add.frag.cg
+program	Sprites/Pixel-Tint - Diffuse	1	DIRECTIONAL_COOKIE	pixel-tint-add-light.vert.cg	pixel-tint-add.frag.cg
 
 # Standard Assets / MRB camera image effects
 program	Hidden/SimpleClear	0	-	blit.vert.cg	simple-clear.frag.cg
