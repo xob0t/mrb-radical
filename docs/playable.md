@@ -36,7 +36,7 @@ Boss levels: 1-3, 2-3, 3-4, 4-4, 5-5, 6-3, 7-3, 8-5 (each ends on the score scre
 - player 1 is the game's own co-op bot (`-mrb-bot`), led on to the right; when it is stuck it breaks what is in the way (a door, a window) by punching it, and logs the target's life; an object or an enemy it can't beat in about a minute takes the game's own damage, counted as an **assist** per level;
 - god mode is the game's `Cheats.invincible` (off in 0-1, whose story needs Sergei knocked out);
 - Start and Next are pressed on loading screens, dialogs and score screens, cinematics are skipped (`-mrb-skip`);
-- a level still running after `-mrb-level-time` seconds of game time is ended as the debug key N ends it (**forced**);
+- a level still running after `-mrb-level-time` seconds of game time is ended as the debug key N ends it (**forced**), once every player has the level's own UI (below);
 - `play.json` per level: how it ended, its game time, restarts, assists, the furthest x, exceptions.
 
 What it logs when the bot is stuck (`MRB_PLAY stuck`): the colliders ahead, the camera checkpoints and their spawn groups, the camera, and the enemies the game counts, each with its Animator state. Options for looking into a level (all flags are in `MrbPlay.cs`'s header):
@@ -133,12 +133,18 @@ The same MrbPlay route (bot, god mode, `-mrb-skip`, seed 1986) per level, in Rad
 `story-warp` plays the whole story in about 34,000 frames (two to four minutes): every scene from the Tutorial to 8-5 and back to the menu, 15 s of game time each (`-mrb-level-time 15`), shots at 10 s and at each level's end. It proves every scene loads, starts, hands over to the next and draws, not that a level can be finished (the table above). Its gate entry (local config, `gate.games.mrb.routes`; full tier only):
 
 ```
-"story-warp": {"tier": "full", "frames": 36000, "shot_dirs": ["play"],
+"story-warp": {"tier": "full", "frames": 36000, "shot_dirs": ["play"], "expect": ["MRB_PLAY done levels=34"],
   "args": ["-mrb-play", "-mrb-play-out", "{out}/play", "-mrb-story", "Tutorial", "-mrb-bot", "-mrb-god", "-mrb-skip",
            "-mrb-level-time", "15", "-mrb-until", "Menu", "-mrb-seed", "1986", "-mrb-play-shots", "10"]}
 ```
 
 with `"traces": ["MRB_PLAY "]` and, in the game's `env`, `RADICAL_FIXED_DT=60` (Radical mixes the null audio output on game frames in such a run since radical#497; before it, the route didn't replay: [radical.md](radical.md)). `gate.py --games mrb --routes story-warp,check --replay 3` on a Radical with the fixes above: both routes PASS, all three runs identical; 34 scenes, one exception (1-Intro's).
+
+`expect` (radical's `gate.py`, docs/gate.md) makes the gate fail the route when a run doesn't log `MRB_PLAY done levels=34`, even when both sides of an A/B agree: an A/B alone passed every gate while both sides stopped in 4-2 (below).
+
+**Where a forced end has to wait.** `GameManager.EndLevel` saves each player's score through `Player.player_score`, the level's `PlayerUI`, which `Player.StartLevel` finds only once the level's start animation (its opening cinematic, the camera travelling) is over. Until then the player carried over from the last level holds that level's destroyed UI, and `EndLevel` throws (`PlayerScore.ResetScore` → `Text.set_text` on a destroyed `Text`) and never loads the next level. 4-2's opening dialog runs past 15 s, so story-warp's end at 15 s raced it: `EndLevel` reaches the save 1.5 s later, and the player gets its UI 75-97 frames after the forced end, when MrbPlay's Start presses close the dialog. Which came first moved with any one-frame change (radical#486's first-frame clock flipped it on 2026-12-11), and Unity's own player loses the race the same way (`unity_play.py`: the same exception, then 4-2 until the timeout). The game's debug key N has the race too. So MrbPlay ends a level only once every player has its UI (at most 30 s late, `MRB_PLAY force_end waits for the players' UI`): story-warp waits in 4-2 alone and ends it at 25.6 s.
+
+With `-mrb-dump-every`, MrbPlay also logs `MRB_PLAY score_ui live|gone` when the first player's UI changes (and `-mrb-dump-every` now dumps in every level of a run, not only the first).
 
 ## U0 and U2
 

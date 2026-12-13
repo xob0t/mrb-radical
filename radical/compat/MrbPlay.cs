@@ -21,6 +21,7 @@
 //                                 and camera travellings (the loading screen's PRESS START is pressed either way)
 //   -mrb-level-time <s>           a level still running s seconds of game time after its first start (restarts
 //                                 included) is ended as the game's debug key N ends it: EndLevel, then its next level
+//                                 (once the players have this level's UI: PlayersReadyToEnd)
 //   -mrb-until <scene>            quit once this scene is loaded (default: Menu, after the first level)
 //   -mrb-play-shots <s>           a screenshot every s seconds of each level, and one as it ends
 //   -mrb-no-press                 press nothing (no Start on the loading screens, dialogs and score screens, no Next):
@@ -340,6 +341,7 @@ namespace MrbRadical
                     cur.MaxX = Mathf.Max(cur.MaxX, p.ground_box.transform.position.x);
                 if (MrbPlay.BossAssist) BossAssistStep();
                 if (MrbPlay.DumpEvery > 0f && cur.Time >= nextDump) { nextDump = cur.Time + MrbPlay.DumpEvery; DumpState(); }
+                if (MrbPlay.DumpEvery > 0f) WatchScoreUi(p);
                 if (MrbPlay.ShotEvery > 0 && cur.Time >= nextShot)
                 {
                     Shot("t" + ((int)cur.Time).ToString("D4"));
@@ -347,7 +349,7 @@ namespace MrbRadical
                 }
                 var gm = GameManager.current_game_manager;
                 if (MrbPlay.LevelTime > 0 && cur.Time >= MrbPlay.LevelTime && !forced && gm != null && !GameManager.scene_transition &&
-                    !string.IsNullOrEmpty(gm.next_level) && GameLoader.ready)
+                    !string.IsNullOrEmpty(gm.next_level) && GameLoader.ready && PlayersReadyToEnd())
                 {
                     forced = true;
                     Debug.Log("MRB_PLAY force_end " + cur.Scene + " t=" + cur.Time.ToString("F1") + " frame=" + frame + " next=" + gm.next_level);
@@ -419,6 +421,9 @@ namespace MrbRadical
             cur = new LevelRun { Scene = scene, Index = runs.Count, StartFrame = frame };
             runs.Add(cur);
             nextShot = MrbPlay.ShotEvery;
+            nextDump = 0f;
+            scoreUiLive = -1;
+            waitLogged = false;
             bestX = float.NegativeInfinity;
             bestAt = 0f;
             tries = 0;
@@ -641,6 +646,47 @@ namespace MrbRadical
         }
 
         float nextDump;
+
+        // GameManager.EndLevel saves each player's score through Player.player_score: the level's PlayerUI, which
+        // Player.StartLevel finds only once the level's start animation (its opening cinematic, the camera travelling)
+        // is over. Until then a player carried over from the last level still holds that level's destroyed UI, and
+        // EndLevel throws in PlayerScore.ResetScore (Text.set_text on a destroyed Text) and never loads the next level:
+        // in Unity's player as in Radical (4-2's opening dialog runs past 15 s), and the game's debug key N has the same
+        // race. So a forced end waits for every player's UI, for at most 30 s.
+        bool PlayersReadyToEnd()
+        {
+            if (cur.Time >= MrbPlay.LevelTime + 30f) return true;
+            var ps = GameManager.GetPlayers();
+            if (ps == null) return true;
+            foreach (var p in ps)
+                if (p != null && (Field(p, "player_score") as UnityEngine.Object) == null)
+                {
+                    if (!waitLogged)
+                    {
+                        waitLogged = true;
+                        Debug.Log(string.Format(Inv, "MRB_PLAY force_end waits for the players' UI t={0:F1} frame={1} start_animation={2}",
+                                                cur.Time, frame, GameManager.IsStartAnimation()));
+                    }
+                    return false;
+                }
+            return true;
+        }
+
+        bool waitLogged;
+        int scoreUiLive = -1;
+
+        // With -mrb-dump-every: when the first player's score UI (Player.player_score, the level's PlayerUI that
+        // Player.StartLevel finds once the start animation is over) is alive or gone, and whether the start animation
+        // still holds the player. A player carried over from the last level holds that level's destroyed UI until then.
+        void WatchScoreUi(Player p)
+        {
+            var score = p != null ? Field(p, "player_score") as UnityEngine.Object : null;
+            int live = score != null ? 1 : 0;
+            if (live == scoreUiLive) return;
+            scoreUiLive = live;
+            Debug.Log(string.Format(Inv, "MRB_PLAY score_ui {0} t={1:F2} frame={2} start_animation={3} scene_transition={4}",
+                live == 1 ? "live" : "gone", cur.Time, frame, GameManager.IsStartAnimation(), GameManager.scene_transition));
+        }
 
         void DumpState()
         {
