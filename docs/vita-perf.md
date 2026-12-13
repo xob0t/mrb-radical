@@ -311,7 +311,141 @@ All 9 Phase 3 real-hardware runs exited cleanly with `RESULT exit 0`, `0` manage
 
 ---
 
-## 8. Reproducing These Measurements
+## 8. Phase 3 Combined Real-Hardware Verification (`radical 2e3f9cb4` + `mrb-radical 39f362e`)
+
+Combined end-to-end verification on **real PS Vita hardware** (`MRBR00001`, 444/222 MHz, `--screen off`, `--clear-saves`) bringing together all 11 Phase 3 Radical engine PRs (`#608`–`#616`, `#619`, `#620`, plus `#603`, `#605`–`#607`, `#617`, `#618` at `xob0t/radical` `2e3f9cb4`) and all MRB port Phase 3 optimizations (`#24` at `xob0t/mrb-radical` `39f362e`: P9-BCG, P2 `pixel-tint-add` + `Level 8-5` wide fire lights, P7 crowd micro-cuts + `maximumDeltaTime = 0.06f`, and P10 `radical-first-use.txt`).
+
+### 8.1 Combined Build & Staging Summary
+
+| Parameter | Baseline (`8b7e6eac` + `60033d4`) | Combined Phase 3 (`2e3f9cb4` + `39f362e`) |
+|---|---|---|
+| ARMv7 VPK (`MRBR00001`) | `11.31 MiB` (`eboot.bin` `11.44 MiB`) | **`11.33 MiB`** (`eboot.bin` `11.42 MiB`: `.text` `10.49 MiB`, `.rodata` `13.46 MiB`, `.data+.bss` `1.06 MiB`) |
+| `app0:shader-cache.bin` | `159` GXP blobs (`0.13 MiB`, `0` fail) | **`297` GXP blobs (`0.24 MiB`, `0` compile failures, `0` runtime misses)** |
+| Staged slim data | `748.8 MiB`, pack `8415b994...` | Same pack `8415b994...` + `Data/radical-first-use.txt` (`9,403` entries / `48` scenes, `597.3 KiB`, SHA-256 `1d9428f0...`) |
+| Run health (14 scenes) | `RESULT exit 0`, `0` misses, `0.0 MiB` spill | **`RESULT exit 0`, `0` shader misses, `0` shader warnings, `0.0 MiB` LPDDR spill, `0` audio hitches >5 ms** |
+
+### 8.2 Full 14-Scene Before vs. After (`RADICAL_FIXED_DT=60`)
+
+Exact same steady windows and `-mrb-play -mrb-bot -mrb-god -mrb-skip -mrb-seed 1986 -mrb-story "<Scene>"` arguments as Section 3.1. **9 of 14 scenes are now completely locked at 60 fps (`frame_ms` p50 <= 16.71 ms, p90 <= 18.76 ms)** and **11 of 14 reach ~60 fps p50 (`59.8–60.0 fps`)**, up from 6/14 at baseline.
+
+| Scene | fps p50 (B -> A) | 1% low (B -> A) | `frame_ms` p50 / p90 / p99 | `work_ms` p50 / p90 / p99 | `gpu_wait_ms` p50 / p90 / p99 | Est CPU (B -> A) | Draws (B -> A) | Load (B -> A) | CDRAM / Heap / Free / Spill | Spikes >33 ms (io / gw / cpu / oth) |
+|---|---:|---:|---|---|---|---:|---:|---:|---|---|
+| Menu | 60.0 -> **60.0** | 59.5 -> **59.5** | 16.68 / 16.72 / 16.74 | 16.50 / 16.54 / 16.57 | 12.17 / 12.55 / 12.71 | 5.95 -> **4.32** | 9 -> **8** | 9.64 -> **7.17 s** | 25.4 / 27.4 / 181 / 0.0 | 0 (0 / 0 / 0 / 0) |
+| Level 1-1 | 60.0 -> **60.0** | 19.6 -> 11.4* | 16.68 / 16.74 / 26.16 | 16.49 / 16.55 / 25.95 | 9.06 / 10.09 / 10.67 | 9.03 -> **7.40** | 40 -> **38** | 10.27 -> **8.59 s** | 68.5 / 28.5 / 175 / 0.0 | 9 (0 / 0 / 9 / 0) |
+| Level 5-2 | 6.7 -> **59.8** (`8.9x`) | 5.4 -> **23.2** | 16.71 / 33.39 / 33.44 | 16.51 / 33.19 / 33.24 | 8.29 / 24.66 / 26.07 | 14.25 -> **9.17** | 175 -> **57** | 11.52 -> **8.14 s** | 62.7 / 30.0 / 177 / 0.0 | 268 (0 / 260 / 8 / 0) |
+| Level 2-2 | 20.0 -> **56.0** (`2.8x`) | 9.5 -> **9.6** | 17.87 / 33.31 / 47.88 | 17.67 / 33.10 / 47.65 | 0.90 / 14.99 / 20.23 | 18.76 -> **16.25** | 157 -> **90** | 10.32 -> **8.23 s** | 73.8 / 40.5 / 175 / 0.0 | 191 (0 / 140 / 51 / 0) |
+| Level 7-3 | 7.5 -> **20.0** (`2.7x`) | 6.7 -> **14.6** | 50.05 / 50.16 / 66.78 | 49.85 / 49.95 / 66.58 | 40.16 / 41.85 / 57.92 | 16.76 -> **9.80** | 390 -> **107** | 9.01 -> **7.41 s** | 64.0 / 35.2 / 177 / 0.0 | 599 (0 / 596 / 2 / 1) |
+| Level 8-1 | 59.9 -> **60.0** | 18.5 -> **20.8** | 16.68 / **16.78** / 35.79 | 16.48 / 16.58 / 35.58 | 5.64 / 7.54 / 8.71 | 12.58 -> **10.69** | 87 -> **66** | 11.42 -> **8.65 s** | 67.1 / 34.1 / 177 / 0.0 | 10 (0 / 0 / 9 / 1) |
+| Level 8-5 | 15.0 -> **60.0** (`4.0x`) | 12.0 -> **29.9** | 16.68 / **17.90** / **33.40** | 16.48 / 17.67 / 33.20 | 4.11 / 5.82 / 21.39 | 17.89 -> **12.48** | 464 -> **119** | 8.61 -> 8.95 s | 68.2 / 36.6 / 175 / 0.0 | 40 (0 / 40 / 0 / 0) |
+| Level 5-5 | 20.0 -> **47.2** (`2.4x`) | 11.6 -> **18.4** | 21.20 / 33.36 / 36.05 | 21.00 / 33.14 / 35.85 | 1.06 / 13.18 / 18.99 | 25.31 -> **19.33** | 151 -> **75** | 8.11 -> 8.30 s | 72.5 / 34.6 / 173 / 0.0 | 176 (0 / 166 / 10 / 0) |
+| Level 8-3 | 50.1 -> **60.0** | 13.4 -> **17.0** | 16.68 / **16.80** / 34.21 | 16.48 / 16.60 / 33.98 | 3.27 / 8.25 / 10.66 | 19.68 -> **12.88** | 62 -> **61** | 8.63 -> **7.02 s** | 64.5 / 35.3 / 176 / 0.0 | 12 (0 / 0 / 11 / 1) |
+| Survival 6 | 20.0 -> **59.9** (`3.0x`) | 11.0 -> **11.3** | 16.69 / 33.37 / 37.74 | 16.50 / 33.17 / 37.47 | 6.89 / 21.80 / 24.65 | 11.97 -> **10.32** | 108 -> **74** | 8.80 -> **8.60 s** | 69.1 / 37.5 / 175 / 0.0 | 118 (0 / 105 / 13 / 0) |
+| Level 4-3 | 60.0 -> **60.0** | 21.9 -> **41.5** | 16.68 / 16.79 / **18.29** | 16.47 / 16.58 / 18.07 | 8.15 / 9.46 / 10.85 | 14.07 -> **8.33** | 41 -> **40** | 9.12 -> **8.29 s** | 64.0 / 34.5 / 177 / 0.0 | 1 (0 / 0 / 0 / 1) |
+| Level 3-2 | 15.0 -> **59.8** (`4.0x`) | 15.0 -> 14.3* | 16.71 / **18.76** / 39.03 | 16.52 / 18.53 / 38.84 | 0.08 / 1.45 / 8.25 | 19.75 -> **16.13** | 110 -> **68** | 8.70 -> **7.00 s** | 69.5 / 27.0 / 177 / 0.0 | 41 (0 / 17 / 24 / 0) |
+| Level 5-3 | 60.0 -> **60.0** | 10.6 -> **22.8** | 16.68 / 16.75 / **18.14** | 16.49 / 16.56 / 17.95 | 8.86 / 10.30 / 12.08 | 11.89 -> **7.60** | 46 -> **45** | 7.99 -> **7.32 s** | 69.8 / 31.8 / 171 / 0.0 | 3 (0 / 0 / 3 / 0) |
+| Level 6-1 | 59.8 -> **60.0** | 12.3 -> **30.0** | 16.68 / **16.74** / **18.59** | 16.49 / 16.55 / 18.40 | 9.13 / 10.76 / 11.13 | 8.87 -> **7.32** | 41 -> **38** | 10.32 -> **9.85 s** | 62.0 / 31.3 / 176 / 0.0 | 2 (0 / 0 / 2 / 0) |
+
+*Highlights & footnotes:*
+- **Headline 60 fps unlocks:** `Level 8-5` (`15.0 -> 60.0 fps`, `p90 83.44 -> 17.90 ms`, worst frame in 500f boss fight `33.5 ms`!), `Level 3-2` (`15.0 -> 59.8 fps`, `p90 66.76 -> 18.76 ms`, locked `60.0 fps` across all 600 frames `f604–1199`), `Level 8-3` (`50.1 -> 60.0 fps`, `p90 23.99 -> 16.80 ms`, CPU `-6.80 ms/f`), `Level 8-1` (`p90 33.36 -> 16.78 ms`, `0` gpu-wait spikes >33 ms), `Level 6-1` (`p90 33.39 -> 16.74 ms`, all `278` baseline gpu-wait spikes eliminated), and `Level 4-3` (`1% low 21.9 -> 41.5 fps`, only `1` frame > `20.5 ms` in 700 frames).
+- **100% of audio hitches eliminated (`#610`):** Across all 14 scenes, main-thread `au_main_ms` hitches >5 ms dropped from `12–41` per level (up to `126.6 ms`) to **`0` (`max 0.0–1.3 ms`)**. `20–72` first-play clips per level (`1.1–7.4 MiB` RAM) decoded on the worker thread with `21.3 ms` p50 start delay (`0` dry grains in 10/14 scenes, `1` dry grain of `0.3 ms` in 4/14).
+- **GXM `ds=-S` ForceStore waste eliminated (`#608`) + neutral BCG skipped (`#24`):** Every non-Delirium level now submits `1` GXM scene/frame straight to `backbuffer 960x544+DS` (`1–2` scenes keeping depth/stencil vs `771–2,006` dropping it, `0` draws testing what was dropped).
+- **`texture-subst` SHA-256 & read time (`#611`):** Main-thread SHA-256 dropped from `1,006–1,270 ms` to **`0–1 ms`** across all 14 scenes, and main-thread reading dropped `3.2–4.2x` (`5,882–8,066 ms -> 1,515–2,490 ms`).
+- **`*` Remaining rare 1% low spikes on 60 fps scenes:** `frames.py` computes `1% low` as `1000 / mean(worst 1% frames)`. With audio hitches gone, every remaining rare hitch (`Level 1-1` `f1049` `Fiole1` `325.5 ms` + `Level1_Lab3` `52.3 ms` even though `p99` improved `29.95 -> 26.16 ms`; `Level 3-2` `f419` `VoitureReflets` `76.5 ms` + `f432` `Level3_TERRAIN_06/03` `59.6 ms`) is a first-time sprite/environment upload that missed `scene prewarm` because `scene prewarm` filled its `64 MiB` CDRAM cap with `220–235` unselected-fighter/unused textures (`47.5–49.4 MiB` `prewarm_NEVER_drawn`). That also accounts for the `+3.4–12.3 MiB` peak CDRAM vs baseline (`62.0–73.8 MiB`, still `0.0 MiB` LPDDR spill and `171–181 MiB` free user RAM).
+
+### 8.3 Real-Time Stepping Verification (No `RADICAL_FIXED_DT`)
+
+Re-run without `RADICAL_FIXED_DT` matching Section 3.4. Together, `#612`–`#616`/`#619`–`#620` and `#24`'s `Time.maximumDeltaTime = 0.06f` completely break the FixedUpdate catch-up spiral:
+
+| Scene | Window | fps p50 (B -> A) | 1% low | `frame_ms` p50 / p90 / p99 | `gpu_wait_ms` p50 | Est CPU (B -> A) | `fixed_steps` mean / max (B -> A) | Audio >5 ms |
+|---|---|---:|---:|---|---:|---:|---:|---:|
+| Level 5-5 | 1435–2099 (Sec 3.4) | 14.0 -> **47.4** (`3.4x`) | 8.1 | 21.08 / 33.27 / 53.94 | 0.03 | 71.10 -> **19.82** | 3.95 / 15 -> **1.19 / 3** | 0 (max 0.6 ms) |
+| Level 5-5 | 1600–2199 (arena) | — -> **41.5** | 8.1 | 24.10 / 33.85 / 56.08 | 0.03 | — -> **20.59** | — -> **1.30 / 3** | 0 (max 0.6 ms) |
+| Level 2-2 | 250–897 (Sec 3.4) | 20.0 -> **53.8** (`2.7x`) | 9.7 | 18.58 / 32.13 / 49.97 | 0.03 | 35.63 -> **17.33** | 2.56 / 8 -> **1.07 / 3** | 0 (max 1.8 ms) |
+| Level 2-2 | 400–1199 (steady) | — -> **50.8** | 9.8 | 19.69 / 31.88 / 49.97 | 0.03 | — -> **18.71** | — -> **1.10 / 3** | 0 (max 1.8 ms) |
+| Level 8-3 | 411–1049 (Sec 3.4) | 52.0 -> **59.8** | 13.1 | 16.73 / 25.59 / 52.17 | 0.04 | 18.96 -> **15.27** | 1.09 / 9 -> **0.95 / 3** | 0 (max 0.7 ms) |
+| Level 8-3 | 500–1199 (steady) | — -> **59.8** | 13.7 | 16.72 / 25.59 / 47.24 | 0.03 | — -> **15.34** | — -> **0.95 / 3** | 0 (max 0.7 ms) |
+| Level 3-2 | 304–1199 (steady) | (15.0*) -> **59.9** | 14.9 | **16.69 / 18.24 / 26.15** | 0.53 | (19.75*) -> **15.73** | — -> **0.87 / 3** | 0 (max 0.3 ms) |
+
+*(For `Level 3-2`, `*` denotes the `FIXED_DT=60` baseline since it was not run in Section 3.4.)*
+
+### 8.4 Deep Profiling of Every Remaining Sub-60 fps Scene
+
+Five of the 14 scenes still exceed the locked-60 threshold (`frame_ms` p50 > `17.5 ms` or p90 > `22.0 ms`): **`Level 7-3`**, **`Level 5-5`**, **`Level 2-2`**, **`Level 5-2`**, and **`Survival 6`**. Each was profiled on real hardware with `RADICAL_PROFILE=1 RADICAL_PROFILE_ICALLS=0`, `RADICAL_GPU_PROFILE=gpu` (50 synced frames in the exact Section 3.3 window), and `RADICAL_VITA_GPU_MHZ=222` vs `166` (CPU pinned at `444 MHz`, crossbar `166 MHz`, bus `222 MHz`).
+
+#### `Level 7-3` Deep Profile (100% Pure GPU-Bound)
+- **CPU (`RADICAL_PROFILE=1`, f400–980):** `19.74 -> 11.29 ms/f` (`-8.45 ms/f`, `-42.8%`; `render: scene_sprites` `7.39 -> 4.16`, `Canvases` `2.60 -> 1.82`, `Other C#` `4.95 -> 1.67`, `I/O + Upload` `1.74 -> 0.71`). **`+5.38 ms/f` of 60 fps CPU headroom.**
+- **Hardware SGX543 (`RADICAL_GPU_PROFILE=gpu`, f440–489):** **`132.90 -> 52.50 ms/f`** (`p50 52.47`, `p90 52.84`, `max 53.09 ms`; `-80.40 ms/f` / `-60.5%`, `2.53x` faster). Single pass straight to `backbuffer 960x544+DS | ds=--`, `101.0` draws (`357 -> 101`), `1,890.7` tris (`4,631 -> 1,891`), `0.00 ms` PostProcess.
+- **GPU Clock A/B (f400–690, 222 vs 166 MHz):** `frame_ms` mean `51.48 -> 68.51 ms` (**`1.331x`**, matching theoretical `222/166 = 1.337x`), `p50 50.05 -> 66.74 ms`, `gpu_wait p50 40.83 -> 57.36 ms`, Est CPU flat (`9.15 -> 9.17 ms`).
+- **Budget gap to 16.67 ms:** **`+35.83 ms` GPU / `0 ms` CPU.** Cause: `#620` intentionally keeps localized spotlights/point lights on large (`> 5x5`) background quads in scissored ForwardAdd (`kOnePassSmallExtent = 2.5f`), and `Level 7-3`'s underground pit boss arena casts dozens of overlapping medium-range overhead/perimeter lights across the large floor and wall quads (`~60–70` large ForwardAdd passes/frame).
+
+#### `Level 5-5` Deep Profile (Dual-Bound: GPU Primary in Arena + Crowd CPU Secondary)
+- **CPU (`RADICAL_PROFILE=1`, f1600–2180):** `27.91 -> 19.84 ms/f` (`-8.07 ms/f`, `-28.9%`; `Physics2D` `6.21 -> 4.07` with `sync (structural)` cut `2.32 -> 0.44 ms/f`, `Enemy C#` `8.28 -> 6.25` across `32.7` enemies/f, `render: scene_sprites` `3.76 -> 2.92`, `Canvases` `2.27 -> 1.72`, `Other C#` `2.21 -> 1.56`, `I/O + Upload` `1.62 -> 0.45`).
+- **Hardware SGX543 (`RADICAL_GPU_PROFILE=gpu`, f1840–1889):** **`50.63 -> 25.77 ms/f`** (`p50 25.39`, `p90 27.48`, `max 27.61 ms`; `-24.86 ms/f` / `-49.1%`). Single pass straight to `backbuffer 960x544+DS | ds=--`, `77.9` draws (`153 -> 78`), `1,681.1` tris (`3,841 -> 1,681`), `0.00 ms` PostProcess.
+- **GPU Clock A/B (f1800–2090, 222 vs 166 MHz):** `frame_ms` mean `25.68 -> 33.94 ms` (**`1.322x`**), `p50 26.67 -> 33.37 ms`, `gpu_wait p50 4.15 -> 13.31 ms` (`+9.16 ms`), Est CPU flat (`19.92 -> 19.84 ms`).
+- **Budget gap to 16.67 ms:** **`+9.10 ms` GPU + `+3.17 ms` CPU** (arena phase `f1800–2199`; corridor + early crowd `f1400–1699` is already `60.0 fps`). Causes: (1) arena spotlights sweeping over the large (`> 5x5`) arena floor/crowd backdrop quads in ForwardAdd (`+9.1 ms` GPU); (2) `32.7` active `Enemy` ticks (`6.25 ms/f`) + `88.1` `Linecast` queries/f driving `Physics2D` (`4.07 ms/f`, incl. `1.11 ms` `dispatch` + `1.26 ms` query `sync` overhead) — P7e (idle/off-screen crowd throttling) has not yet been applied.
+
+#### `Level 2-2` Deep Profile (Dual-Bound: Stacked Delirium Post-FX GPU + Crowd CPU)
+- **CPU (`RADICAL_PROFILE=1`, f400–1180):** `20.72 -> 18.60 ms/f` (`-2.12 ms/f`; `render: scene_sprites` `4.53 -> 4.31`, `Enemy C#` `2.76 -> 2.45` across `10.9` enemies/f, `Physics2D` `2.38 -> 2.41` with `29.7` queries/f, `Canvases` `2.57 -> 2.30`, `Other C#` `2.74 -> 2.24`, `render: image_effects` `0.68`, `I/O + Upload` `1.80 -> 0.85`). Peaks at `19.30 ms/f` Est CPU in `f800–1090`.
+- **Hardware SGX543 (`RADICAL_GPU_PROFILE=gpu`, f550–599):** **`56.20 -> 23.29 ms/f`** (`p50 23.23`, `p90 23.83`, `max 24.25 ms`; `-32.91 ms/f` / `-58.6%`). Crucially, the lit **`Main Camera` pass dropped `52.42 -> 12.23 ms/f` (`-40.19 ms/f`, `4.29x` faster!)** (`89.8` dr, `3,710` tris, `ds=--`, well under `16.67 ms`!). The remaining **`11.07 ms/f`** is three stacked full-resolution `960x544` Delirium post-FX passes (`2 x 2.83 ms` on `RT 960x540 RGBA8` + `5.41 ms` to `backbuffer 960x544+DS`, all `ds=--`; now active since `#22` implemented MRB's full Delirium shaders).
+- **GPU Clock A/B (222 vs 166 MHz):** Overall `f400–1090`: mean `22.14 -> 27.41 ms` (`1.238x`), CPU flat (`15.74 -> 15.71 ms`). In the Delirium+lights window `f500–799`, CPU is under budget (`14.87 ms`) while `frame_ms` scales `16.74 -> 33.33 ms` p50 (`23.13 -> 29.20 ms` mean, `1.262x`). In the late crowd window `f800–1090`, CPU takes over at 222 MHz (`19.30 ms`, `gpu_wait 0.03 ms`) before GPU overtakes again at 166 MHz (`gpu_wait 11.15 ms`, `22.99 -> 29.24 ms` mean, `1.272x`).
+- **Budget gap to 16.67 ms:** **`+6.62 ms` GPU during stacked Delirium post-FX (`0 ms` for `Main Camera` alone at `12.23 ms`) + `+1.93 ms` CPU avg (`+2.63 ms` in `f800–1090`).**
+
+#### `Level 5-2` Deep Profile (100% Pure GPU-Bound — Down 6.1x, Borderline 60 fps)
+- **CPU (`RADICAL_PROFILE=1`, f500–1180):** `15.90 -> 10.23 ms/f` (`-5.67 ms/f`; `Sprites` `3.76 -> 2.38`, `Canvases` `2.54 -> 2.01`, `Other C#` `4.44 -> 2.36`, `I/O + Upload` `0.98 -> 0.44`). **`+6.44 ms/f` of 60 fps CPU headroom.**
+- **Hardware SGX543 (`RADICAL_GPU_PROFILE=gpu`, f540–589):** **`147.01 -> 23.98 ms/f`** (`p50 22.12`, `p90 26.42`, `max 26.53 ms`; **`-123.03 ms/f` / `-83.7%`, `6.13x` faster GPU!**). Single pass straight to `backbuffer 960x544+DS | ds=--`, `58.0` draws (`180 -> 58`), `774.1` tris (`7,685 -> 774`), `0.00 ms` PostProcess.
+- **GPU Clock A/B (f500–740, 222 vs 166 MHz):** `frame_ms` mean `22.57 -> 29.91 ms` (**`1.325x`**), `p50 16.70 -> 33.36 ms`, `gpu_wait p50 7.65 -> 23.45 ms`, Est CPU flat (`9.35 -> 9.42 ms`).
+- **Budget gap to 16.67 ms:** **`+7.31 ms` GPU mean (`+5.45 ms` p50) / `0 ms` CPU.** Triple-buffering lets `~60%` of frames pace at `16.70 ms` (`59.8 fps` p50) while `~40%` spill into the `33.39 ms` bucket. Cause: `24` `RotatingSpot` lights sweeping across the large (`> 5x5`) nightclub background quads in scissored ForwardAdd.
+
+#### `Survival 6` Deep Profile (100% Pure GPU-Bound — Borderline 60 fps)
+- **CPU (`RADICAL_PROFILE=1`, f600–1180):** `13.01 -> 12.43 ms/f` (`-0.58 ms/f`; `Sprites` `1.99 -> 2.06`, `Particles` `1.22 -> 1.72`, `Canvases` `2.36 -> 2.06`, `I/O + Upload` `1.33 -> 0.70`). **`+4.24 ms/f` of 60 fps CPU headroom.**
+- **Hardware SGX543 (`RADICAL_GPU_PROFILE=gpu`, f640–689):** **`21.09 ms/f`** (`p50 22.73`, `p90 23.09`, `max 32.99 ms`). Single pass straight to `backbuffer 960x544+DS | ds=--`, `70.3` draws (`108 -> 70`), `2,836.5` tris (`3,400 -> 2,837`), `0.00 ms` PostProcess.
+- **GPU Clock A/B (f600–890, 222 vs 166 MHz):** `frame_ms` mean `19.89 -> 26.14 ms` (**`1.314x`**), `p50 16.69 -> 33.30 ms`, `gpu_wait p50 7.36 -> 15.92 ms`, Est CPU flat (`9.28 -> 9.26 ms`).
+- **Budget gap to 16.67 ms:** **`+4.42 ms` GPU mean (`+6.06 ms` p50) / `0 ms` CPU.** Cause: outdoor arena spotlights over large (`> 5x5`) floor/wall quads in scissored ForwardAdd plus rain/smoke particle overdraw (`2,837` tris).
+
+#### Summary Tables for All 5 Remaining Sub-60 Scenes
+
+**CPU Subsystem Breakdown (`RADICAL_PROFILE=1 RADICAL_PROFILE_ICALLS=0`, self-time ms/f):**
+
+| Scene | Work | Present | CPU excl. present (B -> A) | Sprites | Particles | Physics2D | Enemy C# | Canvases | Animators | Other C# | I/O + Upload |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| Level 7-3 | 51.30 | 40.01 | 19.74 -> **11.29** (`-8.45`) | 4.16 | 0.06 | 0.82 | 0.20 | 1.82 | 0.50 | 1.67 | 0.71 |
+| Level 5-5 | 23.63 | 3.79 | 27.91 -> **19.84** (`-8.07`) | 2.92 | 0.08 | 4.07 | 6.25 | 1.72 | 1.22 | 1.56 | 0.45 |
+| Level 2-2 | 21.73 | 3.14 | 20.72 -> **18.60** (`-2.12`) | 4.31 | 0.41 | 2.41 | 2.45 | 2.30 | 0.93 | 2.24 | 0.85 |
+| Level 5-2 | 23.02 | 12.79 | 15.90 -> **10.23** (`-5.67`) | 2.38 | 0.23 | 0.73 | 0.25 | 2.01 | 0.59 | 2.36 | 0.44 |
+| Survival 6 | 20.43 | 8.00 | 13.01 -> **12.43** (`-0.58`) | 2.06 | 1.72 | 1.13 | 0.57 | 2.06 | 0.65 | 1.98 | 0.70 |
+
+**Hardware SGX543 Per-Pass Timing (`RADICAL_GPU_PROFILE=gpu`, 50f) & 222 vs. 166 MHz GPU Clock A/B:**
+
+| Scene | HW GPU Before -> After (`ms/f`) | Pass Breakdown (`ds=--` everywhere) | 222 vs 166 mean (`ratio`) | Gap to `16.67 ms` (GPU / CPU) | Primary Remaining Bottleneck |
+|---|---:|---|---:|---|---|
+| **Level 7-3** | 132.90 -> **52.50** (`-60.5%`) | 1 sc: `52.50` Main (`101` dr, `1,891` tris) | 51.48 -> 68.51 (**1.331x**) | **`+35.83 ms` GPU** / `0 ms` CPU | Pure GPU: overlapping medium-range lights on large (`>5x5`) arena quads in ForwardAdd |
+| **Level 5-5** | 50.63 -> **25.77** (`-49.1%`) | 1 sc: `25.77` Main (`78` dr, `1,681` tris) | 25.68 -> 33.94 (**1.322x**) | **`+9.10 ms` GPU + `+3.17 ms` CPU** | Dual-bound: arena spotlights on large floor quads + `32.7` enemies (`6.25 ms` C# + `4.07 ms` Physics2D) |
+| **Level 2-2** | 56.20 -> **23.29** (`-58.6%`) | 4 sc: **`12.23` Main** (`90` dr, `3,710` tris) + **`11.07` PostProcess** (3 full-res passes) | 22.14 -> 27.41 (**1.238x**) | **`+6.62 ms` GPU + `+1.93 ms` CPU** | Dual-bound: stacked full-res `960x544` Delirium post-FX (`11.07 ms`) + late-room crowd CPU (`19.30 ms` in `f800–1090`) |
+| **Level 5-2** | 147.01 -> **23.98** (`-83.7%`) | 1 sc: `23.98` Main (`58` dr, `774` tris) | 22.57 -> 29.91 (**1.325x**) | **`+7.31 ms` GPU** / `0 ms` CPU | Pure GPU (borderline 60): `24` rotating spotlights on large nightclub quads in ForwardAdd |
+| **Survival 6** | (27.15 PC) -> **21.09** | 1 sc: `21.09` Main (`70` dr, `2,837` tris) | 19.89 -> 26.14 (**1.314x**) | **`+4.42 ms` GPU** / `0 ms` CPU | Pure GPU (borderline 60): arena spotlights on large quads in ForwardAdd + rain/smoke overdraw |
+
+### 8.5 Visual Parity Spot-Checks & Follow-Ups
+
+Eight real-hardware `RADICAL_RENDER_SHOT` frames were captured on the combined build across key lit, combat, and post-FX scenes and visually inspected:
+- **7 of 8 scenes render with crisp visual parity and zero lighting, particle, HUD, or post-FX regressions:**
+  - `Level 5-2` (f600): rotating purple/magenta nightclub spotlights, chandelier glow, neon sign, blood/particles, HUD — zero scissor seams despite the `6.13x` GPU cut.
+  - `Level 2-2` (f600): alarm lighting, fire/smoke particles, Delirium lens distortion/chromatic blur, crowd combat, HUD — zero artifacts despite the `4.29x` `Main Camera` GPU cut.
+  - `Level 7-3` (f500): underground pit boss arena, warm arena lighting, red banners, gallery crowd, HUD — zero lighting seams.
+  - `Level 8-5` (f1100): Nekro throne, blue floor spotlight pool, rain, blood/combat, HUD — clean at locked `60.0 fps` (`4.0x` speedup).
+  - `Level 5-5` (f1900): dark-blue arena, magenta rim highlights, boss chain swing, 12+ hooded crowd, HUD — zero palette/tint artifacts.
+  - `Level 3-2` (f600): sunlit yard, chain-link fencing, puddles/snow, punks, HUD — clean at locked `59.8 fps` (`4.0x` speedup).
+  - `Survival 6` (f700): Moscow riverfront night scene, lit cherry-blossom and leafy trees, CCCP blimp, streetlamps, rain, muzzle flash, wet asphalt, HUD — clean at `59.9 fps` p50.
+- **Pre-existing `#20` shader bug spotted on `Level 5-3` (f450):** `radical/cg/colorful-wiggle.frag.cg` (unchanged since `60033d4`) swaps `_Params.xyz` — Unity's `Hidden/Colorful/Wiggle` passes `(frequency, amplitude, timer)` in `_Params.xyz`, whereas `colorful-wiggle.frag.cg` treats `_Params.x` as timer, `_Params.y` as frequency, and `_Params.z` (timer) as amplitude, causing a growing clamped UV border shift during `Level 5-3`'s Delirium wiggle. Scene rendering, grayscale, sprites, and HUD inside the viewport are otherwise clean at locked `60.0 fps`.
+
+**Follow-ups:**
+1. Fix `_Params` component mapping (`frequency = _Params.x`, `amplitude = _Params.y`, `timer = _Params.z`) in `radical/cg/colorful-wiggle.frag.cg` (pre-existing `#20` bug caught on `Level 5-3`).
+2. Bump `texture_subst` API `2 -> 3` in `scripts/locate.py` so `scripts/vita/stage_data.py` runs directly against `xob0t/radical` `main` (`#618`).
+3. Close the remaining 5 sub-60 scenes from Section 8.4: large-quad ForwardAdd GPU cost (`Level 7-3` `+35.83 ms`, `Level 5-5` `+9.10 ms`, `Level 5-2` `+7.31 ms`, `Survival 6` `+4.42 ms`), stacked full-res Delirium post-FX (`Level 2-2` `11.07 ms` across 3 passes), and crowd CPU (`Level 5-5` `+3.17 ms`, `Level 2-2` `+1.93–2.63 ms`, P7e).
+4. Optional remaining boss spot-checks (`Level 1-3`, `Level 2-3`, `Level 3-4`, `Level 4-4`, `Level 6-3`, `Level 8-4`, `Survival 0`) were deferred from this sweep to keep shared console hardware free and can run in the next verification pass.
+
+---
+
+## 9. Reproducing These Measurements
 
 Run on a real PS Vita console under Radical's per-console lock (`--screen off` default, sandboxed saves, no `vitacompanion screenshot`):
 
