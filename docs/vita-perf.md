@@ -1,0 +1,304 @@
+# Mother Russia Bleeds — PS Vita 60 fps Performance Baseline & Optimization Plan
+
+Phase 3 baseline of Mother Russia Bleeds (`MRBR00001`, U2 Unity 6000.3.23f1 player `d004612a4235`) measured on **real PS Vita hardware** across 14 representative and worst-case active-combat scenes, establishing exact CPU vs GPU splits, per-subsystem `RADICAL_PROFILE=1` breakdowns, memory and load-time budgets, and a ranked 60 fps optimization backlog.
+
+Build & bring-up instructions: [vita.md](vita.md). Full PC gameplay & boss routes: [playable.md](playable.md).
+
+---
+
+## 1. Executive Summary
+
+- **6 of 14 scenes already run at ~60 fps p50 out of the box** (`Menu` 60.0, `Level 1-1` 60.0, `Level 4-3` 60.0, `Level 5-3` 60.0, `Level 8-1` 59.9, `Level 6-1` 59.8) — including two scenes that severely bottlenecked the old Unity 5.3 Vita port:
+  - **`Level 4-3` (uGUI + trains):** `10.4 fps` in old Unity Build 8 vs **`60.0 fps`** in Radical out of the box. Radical's Canvas pipeline takes only **`2.75 ms/f`** (`prepare_canvases` 1.39 + `scene_canvases` 1.36) vs `25 ms/f` in Unity 5.3.
+  - **`Level 5-3` (Delirium FX: Wiggle + Grayscale + BCG):** **`60.0 fps`** p50 out of the box (total GPU < 11 ms even with 4,147 GXM scenes over 1,200 frames).
+- **7 of the 8 sub-60 fps scenes are overwhelmingly SGX543 GPU-bound by `Sprites/Diffuse#1` ForwardAdd lighting** (`85.7%–98.2%` of total fragment cost):
+  - Purely GPU-bound (CPU already `< 16.7 ms` at 444 MHz): **`Level 5-2`** (`6.7 fps`, `gpu_wait` 135.2 ms vs CPU 14.3 ms) and **`Survival 6`** (`20.0 fps`, `gpu_wait` 35.5 ms vs CPU 12.0 ms).
+  - Dual-bound (GPU primary, CPU `17–25 ms` secondary): **`Level 7-3`** (`7.5 fps`), **`Level 8-5`** (`15.0 fps`), **`Level 3-2`** (`15.0 fps`), **`Level 2-2`** (`20.0 fps`), and **`Level 5-5`** (`20.0 fps`, spotlight + 33-character arena).
+  - Without ForwardAdd passes, the base lit scene (`Sprites/Diffuse#0` + UI + post-processing) costs only **`1.9–4.7 ms`** of estimated SGX543 time across all 14 scenes.
+- **Only 1 scene is purely CPU-bound:** **`Level 8-3`** (`50.1 fps`, `frame_ms` 19.95, `gpu_wait_ms` **0.03 ms**, CPU 19.68 ms) — where **`3.98 ms/f`** is a single linear `all_objects()` scan in `GameObject.FindGameObjectsWithTag` (`runtime/player/player.cpp:1570`). Indexing tags alone puts `Level 8-3` at **60 fps**.
+- **Two lossless post-FX / GXM wins apply to every gameplay level:** `RADICAL_GPU_PROFILE=gpu` shows neutral `Colorful.BrightnessContrastGamma` (`Hidden/BlitCopy#0` passthrough) costs **`2.20–2.26 ms/f`** hardware SGX543 time + `3.98 MiB` CDRAM on every level, and GXM's `keep_on_stencil_use` (`ds=-S`) wastes **`+0.68 ms/scene`** (`~1.36 ms/f`) storing `4.0 MiB/frame` of D24S8 to CDRAM despite `0` scenes ever loading it across splits.
+- **1% lows on every 60 fps gameplay level (`10.6–21.9 fps`) are caused by `RADICAL_AUDIO_PRELOAD=0` synchronous main-thread clip reads** (12–41 hitches of `10–126.6 ms` per level) plus rare mid-play lazy texture uploads (`406.9 ms` in `Level 5-3` f338, `265.9 ms` in `Level 6-1` f427) — NOT by GC (`0–1` incremental collections in steady combat, `0.22–2.06 KiB/f` alloc).
+- **Memory headroom is healthy across every scene:** `57.2–67.0 MiB` peak CDRAM (`26.0 MiB` free), **`0.0 MiB` LPDDR texture spill**, `26.3–39.6 MiB` peak C heap used (of 128 MiB), `15.6 MiB` GC heap, and **`175–176 MiB` free kernel user RAM**.
+- **Scene load times (`8.0–11.5 s`) are dominated by prewarming unused textures:** `77%–88%` of prewarmed textures (`35.2–43.3 MiB` CDRAM per level) are never drawn, while `texture-subst` spends `5.9–8.1 s` doing small random seeks (`~2.1–2.7 MiB/s`) + `1.0–1.27 s` in per-texture SHA-256 + `0.57–0.66 s` LZ4 decoding.
+
+---
+
+## 2. Build & Measurement Methodology
+
+| Parameter | Value |
+|---|---|
+| Radical engine commit | `8b7e6eac` (`main`, includes `#589` Vorbis decode-once, `#597` SystemInfo caps, `#598` built-in lit Cg + `run.txt` `arg` + audio mem flags, `#599` EOF before Present, `#601` multicam particle cache, `#602` dn2cpp dead box elision) |
+| MRB port commit | `60033d4` (`main`, includes `#20` Vita VPK/Cg/texture pack/stager and `#21` boss routes + `Animators.cs`) |
+| Game data | U2 Unity 6000.3.23f1 player (`d004612a4235`), slim staged data `748.8 MiB` (`ux0:radical-data/mrb/Data`), texture substitution pack SHA-256 `8415b994...` (`4,023` textures, `192.1 MiB` LZ4 -> `798.8 MiB` texels) |
+| ARMv7 VPK (`MRBR00001`) | `11.31 MiB` (`eboot.bin` `11.44 MiB`: `.text` `10.37 MiB`, `.rodata` `13.85 MiB`, `.data+.bss` `1.14 MiB`), `159` precompiled GXP blobs in `app0:shader-cache.bin` (`0.13 MiB`, `0` compile failures, `0` runtime shader misses, `libshacccg.suprx` not loaded) |
+| Clocks & display | Default Vita host max clocks (CPU 444 MHz, GPU 222 MHz, crossbar 166 MHz, bus 222 MHz), `960x544` fixed display, `vSyncCount=1`, `--screen off` agent default (identical timing to screen-on), sandboxed saves (`--clear-saves`) |
+| Workload | Active gameplay via `-mrb-play -mrb-bot -mrb-god -mrb-skip -mrb-seed 1986 -mrb-story "<Scene>" -mrb-play-out ux0:data/radical-game/MRBR00001/mrb-play` so enemies spawn, move, and fight (not an idle camera) |
+| Stepping | Primary baseline & profiling use `RADICAL_FIXED_DT=60` (deterministic frame-matched combat across runs and PC comparison); real-time catch-up (`no RADICAL_FIXED_DT`) is separately verified on dual-bound scenes in Section 3.4 |
+| Steady windows | Exclude boot and initial scene load; `Level 5-5` is measured in its arena crowd + spotlight phase (frames `1600–2199` in baseline, `1800–2090` in profile/A/B); `Level 8-5` in active Nekro combat (`900–1399` / `1000–1240`). |
+
+All 14 baseline runs exited cleanly with `RESULT exit 0`, `0` shader-cache misses, `0.0 MiB` LPDDR spill, and `0` exceptions in 13/14 scenes (standalone `Level 2-2` logs 1 benign `Enemy.Update` NRE on frame 225, matching PC). `Level 1-1`, `Survival 6`, and `Level 6-1` logged `drawn with no Cg program` only for unused optional FX shaders (`SunShaftsComposite`, `BlurEffectConeTap`, `FisheyeShader`, `Custom/Distortion`) on the `60033d4` VPK (subsequently covered in `#22`).
+
+---
+
+## 3. Real PS Vita Hardware Baseline (14 Scenes)
+
+### 3.1 Main Frame-Time Table (vs. Old Unity 5.3.6p5 Vita Port)
+
+Effective fps is `1000 / frame_ms_p50`; 1% low is `1000 / frame_ms_p99`. `Est CPU p50` is `median(max(0, work_ms - gpu_wait_ms))` from `frames.tsv`. Old Unity 5.3 Vita port reference numbers are published facts only (Build 8 = unoptimized 333/222 MHz; Final = after all 27 optimizations; `*` denotes Build 8 with fewer per-pixel lights or Final after scene-specific cuts).
+
+| Scene | Category | Vita fps (p50) | 1% low | `frame_ms` p50 / p90 / p99 | `work_ms` p50 / p90 / p99 | `gpu_wait_ms` p50 / p90 / p99 | Est CPU p50 | Draws p50 | PC GPU est p50 | Unity B8 / Final |
+|---|---|---:|---:|---|---|---|---:|---:|---:|---|
+| Menu | Reference | **60.0** | 59.5 | 16.68 / 16.72 / 16.76 | 16.49 / 16.52 / 16.56 | 10.52 / 10.96 / 11.21 | 5.95 | 9 | 1.29 | 27.0 / 54.5 |
+| Level 1-1 | Reference | **60.0** | 19.6 | 16.68 / 16.77 / 29.95 | 16.45 / 16.55 / 29.75 | 7.29 / 9.01 / 9.80 | 9.03 | 40 | 3.07 | 19.7 / 59.9 |
+| Level 5-2 | Light-heavy | **6.7** | 5.4 | 150.15 / 166.85 / 183.53 | 149.93 / 166.64 / 183.32 | 135.20 / 154.68 / 170.64 | 14.25 | 175 | 138.36 | 20.8* / 59.9 |
+| Level 2-2 | Light + crowd | **20.0** | 9.5 | 50.05 / 66.75 / 68.05 | 49.83 / 66.52 / 67.81 | 32.48 / 46.47 / 51.97 | 18.76 | 157 | 35.53 | - / 49.0 |
+| Level 7-3 | Light + boss | **7.5** | 6.7 | 133.47 / 150.15 / 150.20 | 133.25 / 149.93 / 149.98 | 117.48 / 133.23 / 135.66 | 16.76 | 390 | 94.62 | - / ~44 |
+| Level 8-1 | Light + rain | **59.9** | 18.5 | 16.69 / 33.36 / 45.84 | 16.48 / 33.15 / 45.61 | 3.96 / 14.32 / 23.00 | 12.58 | 87 | 11.06 | - / ~44 |
+| Level 8-5 | Light + boss | **15.0** | 12.0 | 66.77 / 83.44 / 83.50 | 66.55 / 83.22 / 83.28 | 50.78 / 65.80 / 67.17 | 17.89 | 464 | 52.66 | - / 50* |
+| Level 5-5 | Crowd + boss | **20.0** | 11.6 | 50.04 / 50.09 / 66.74 | 49.82 / 49.87 / 66.53 | 23.40 / 33.68 / 40.15 | 25.31 | 151 | 32.57 | - / 38.0 |
+| Level 8-3 | Crowd | **50.1** | 13.4 | 19.95 / 23.99 / 53.18 | 19.71 / 23.75 / 52.96 | 0.03 / 6.09 / 9.23 | 19.68 | 62 | 3.00 | - / 40.0 |
+| Survival 6 | Crowd + lights | **20.0** | 11.0 | 50.03 / 50.10 / 66.80 | 49.81 / 49.89 / 66.58 | 35.46 / 40.09 / 53.03 | 11.97 | 108 | 26.45 | - / 39.0 |
+| Level 4-3 | uGUI + trains | **60.0** | 21.9 | 16.67 / 17.60 / 28.79 | 16.45 / 17.38 / 28.59 | 1.74 / 7.49 / 9.46 | 14.07 | 41 | 4.27 | 10.4 / ~60 |
+| Level 3-2 | Snow + lights | **15.0** | 15.0 | 66.71 / 66.76 / 66.79 | 66.47 / 66.53 / 66.57 | 45.37 / 47.71 / 48.87 | 19.75 | 110 | 39.03 | 10.6 / ~60 |
+| Level 5-3 | Delirium FX | **60.0** | 10.6 | 16.68 / 16.81 / 37.21 | 16.44 / 16.57 / 36.95 | 4.31 / 6.03 / 8.44 | 11.89 | 46 | 10.62 | - / 60* |
+| Level 6-1 | Overdraw + assets | **59.8** | 12.3 | 16.72 / 33.39 / 41.25 | 16.50 / 33.18 / 41.05 | 8.92 / 25.49 / 26.69 | 8.87 | 41 | 13.45 | - / - |
+
+*Notes:*
+- `gpu_wait_ms` on 60 fps scenes includes VSync idle wait (`16.67 ms - CPU`), which is why `Menu` shows `10.52 ms` `gpu_wait_ms` when true GPU work is ~1–2 ms. On sub-60 fps scenes, `gpu_wait_ms` directly exposes how long the CPU blocks waiting for the SGX543 queue to drain.
+- `Level 5-5` transitions through three distinct regimes during the run: corridor entry (frames `250–1399`, ~60 fps), early crowd before spotlights (`1400–1799`, pure CPU `21.9 ms`, `gpu_wait` `0.03 ms`), and full 33-character crowd + arena spotlights (`1800–2199`, dual-bound CPU `25.3 ms` + `gpu_wait` `23.4–40.2 ms`, `151` draws).
+- `Level 8-1` and `Level 6-1` run at `~60 fps` median (`p50`), but `tools/spikes.py` shows `81` and `278` `gpu-wait` spikes (`> 25 ms`, frames dipping to `33.4 ms`) during outdoor light overlap (`8-1`) and smoke/rain/spotlight overdraw (`6-1`), plus `20–27` `io` audio hitches; P0 + P1 + P8 + P9 eliminate both.
+
+### 3.2 CPU vs GPU Split: 222 MHz vs 166 MHz GPU-Clock A/B
+
+Same VPK (`MRBR00001`), CPU pinned at 444 MHz, GPU toggled between `RADICAL_VITA_GPU_MHZ=222` and `166` (theoretical pure-GPU scaling: `222 / 166 = 1.337x`).
+
+| Scene | Window | 222 MHz `frame_ms` p50 | 166 MHz `frame_ms` p50 | `frame_ms` ratio | 222 MHz `gpu_wait` p50 | 166 MHz `gpu_wait` p50 | `gpu_wait` delta | 222 MHz CPU est | 166 MHz CPU est | Verdict |
+|---|---|---:|---:|---:|---:|---:|---:|---:|---:|---|
+| Level 5-2 | 500–740 | 150.14 | 200.16 | **1.333x** | 133.51 | 181.23 | +47.72 ms | 14.62 | 14.50 | **Pure GPU-bound** (CPU < 16.7 ms) |
+| Level 7-3 | 400–690 | 133.47 | 183.51 | **1.375x** | 115.75 | 162.51 | +46.76 ms | 17.56 | 17.71 | **GPU primary** (+0.9 ms CPU overhang) |
+| Level 8-5 | 1000–1240 | 66.75 | 100.10 | **1.500x** | 49.41 | 81.36 | +31.95 ms | 17.71 | 17.76 | **GPU primary** (+1.0 ms CPU overhang) |
+| Level 3-2 | 350–790 | 66.69 | 83.40 | **1.251x** | 42.78 | 62.08 | +19.30 ms | 20.32 | 20.30 | **Dual-bound** (GPU primary, snow CPU secondary) |
+| Level 5-5 | 1800–2090 | 50.05 | 66.73 | **1.333x** | 24.13 | 40.47 | +16.34 ms | 25.62 | 25.88 | **Dual-bound** (GPU primary in spotlight arena, crowd CPU secondary) |
+| Level 8-3 | 600–1040 | 21.12 | 21.42 | **1.014x** | 0.03 | 0.03 | +0.00 ms | 20.87 | 21.17 | **Pure CPU-bound** (control) |
+
+*Note:* Ratios on GPU-bound scenes quantize to integer 16.67 ms VSync multiples around `222 / 166 = 1.337x` (`12/9 = 1.333x` on `5-2`, `11/8 = 1.375x` on `7-3`, `6/4 = 1.500x` on `8-5`, `5/4 = 1.250x` on `3-2`, `4/3 = 1.333x` on `5-5`), while CPU stays flat within `0.3 ms` on every scene. `Level 8-3` confirms zero GPU clock sensitivity (`1.014x`, `gpu_wait` `0.03 -> 0.03 ms`). Hardware clock readback confirmed `CPU 444 MHz; GPU 222 vs 166 MHz; crossbar 166 MHz; bus 222 MHz`.
+
+### 3.3 Hardware SGX543 Per-Pass Timing (`RADICAL_GPU_PROFILE=gpu`) & Post-FX Cost
+
+Measured across 50 hardware-synced frames per scene (`RADICAL_GPU_PROFILE=gpu`, `sceGxmFinish` after each scene) to isolate exact SGX543 render-pass times, true triangle counts, `BrightnessContrastGamma` / Delirium post-processing cost, and GXM CPU submit cost (`us/draw`):
+
+| Scene | Window (50f) | Avg Hardware GPU (ms/f) | `Main Camera` (`RT 960x540`, `ds`) | `PostProcess` (`backbuffer 960x544`, BCG/Blit) | Extra FX Passes (`RT 960x540`, `ds=--`) | GXM CPU Submit | PC `est_ms` (bias) |
+|---|---|---:|---|---|---|---|---|
+| Menu | 60–109 | 4.44* (9.89 w/ VSync) | 2.92 ms (8 dr, 34 tris, `ds=--`) | 1.52 ms* (6.97 w/ VSync, `ds=--`) | — | 11.8 us/draw | 1.29 ms |
+| Level 1-1 | 344–393 | **7.58** | 5.28 ms (40 dr, 834 tris, `ds=-S`) | **2.21 ms** p50 / 2.30 mean (`ds=-S`) | — | 14.0 us/draw | 3.09 ms (-4.49) |
+| Level 5-2 | 540–589 | **147.01** | 144.81 ms (180 dr, 7,685 tris, `ds=-S`) | **2.20 ms** (`ds=-S`) | — | 11.6 us/draw | 121.82 ms (-25.20) |
+| Level 7-3 | 440–489 | **132.90** | 130.69 ms (357 dr, 4,631 tris, `ds=-S`) | **2.21 ms** (`ds=-S`) | — | 11.4 us/draw | 91.56 ms (-41.34) |
+| Level 8-5 | 1040–1089 | **73.60** | 71.38 ms (468 dr, 16,896 tris, `ds=-S`) | **2.22 ms** (`ds=-S`) | — | 10.9 us/draw | 48.01 ms (-25.59) |
+| Level 3-2 | 600–649 | **63.68** | 61.47 ms (109 dr, **28,763 tris**, `ds=-S`) | **2.21 ms** (`ds=-S`) | — | 13.7 us/draw | 39.09 ms (-24.59) |
+| Level 2-2 | 550–599 | **56.20** | 52.42 ms (158 dr, 6,003 tris, `ds=-S`) | **2.23 ms** (`ds=-S`) | 1.55 ms (1 dr, LensDistortion) | 15.2 us/draw | 36.06 ms (-20.14) |
+| Level 5-5 | 1840–1889 | **50.63** | 48.41 ms (153 dr, 3,841 tris, `ds=-S`) | **2.22 ms** (`ds=-S`) | — | 12.3 us/draw | 32.40 ms (-18.22) |
+| Level 5-3 | 390–439 | **17.03** | 6.79 ms (42 dr, 1,032 tris, `ds=-S`) | **2.26 ms** (`ds=-S`) | **7.97 ms** (2 passes: Grayscale ~1.5 + Wiggle ~6.5) | 15.3 us/draw | 10.55 ms (-6.48) |
+
+*Key hardware insights from `RADICAL_GPU_PROFILE=gpu`:*
+- **Exact neutral `BrightnessContrastGamma` cost:** **`2.20–2.26 ms/f`** hardware SGX543 time on every gameplay level (`1.52 ms` on `Menu` without `ds=-S`), plus `0.20–0.28 ms` CPU submit and `3.98 MiB` CDRAM for the `960x540` RGBA8+DS offscreen RT — solely to run a neutral `Hidden/BlitCopy#0` passthrough!
+- **Exact GXM `ds=-S` (`ForceStore`) waste:** `Level 2-2` runs two identical 1-draw, 2-triangle full-screen `PostProcess` passes on the exact same frames: `RT 960x540 RGBA8 | ds=--` takes **`1.55 ms`**, whereas `backbuffer 960x544+DS | ds=-S` takes **`2.23 ms`** (**`+0.68 ms/scene`** = **`~1.36 ms/frame`** wasted writing `2 x 2.0 MiB` D24S8 to CDRAM across all 13 levels despite `0 loading` across all 2,096–4,125 scenes!).
+- **`Level 5-3` Delirium:** Total hardware GPU is **`17.03 ms/f`** (`6.79` scene + `7.97` Grayscale+Wiggle + `2.26` neutral BCG). Disabling neutral BCG + `ds=-S` (P9) alone drops `5-3` to `~14.0 ms` (locked 60 fps margin without altering Wiggle).
+- **GXM driver efficiency:** CPU submit is a lean **`10.9–15.3 us/draw`** (`0` fallback uniforms, 100% `direct_f32`), so `render: scene_sprites` CPU spikes (`7.39–7.90 ms/f` in `7-3`/`8-5`) are purely proportional to unbatched ForwardAdd draw count (`357–468` draws/f). (`Menu` `*` shows frame 61 without VSync wait; VSync-paced frames wait `6.97 ms` on swapchain flip.)
+
+### 3.4 Real-Time Stepping Check (No `RADICAL_FIXED_DT`)
+
+MRB configures `TimeManager.fixedDeltaTime = 0.02 s` (50 Hz) and `maximumDeltaTime = 0.333 s` (up to **16 `FixedUpdate` catch-up steps per slow frame**). Under `RADICAL_FIXED_DT=60`, each frame executes at most `0.83` physics steps on average; without `RADICAL_FIXED_DT` (what real players experience), slow crowd frames trigger a FixedUpdate catch-up spiral:
+
+| Scene | Mode | Steady Window | fps (p50) | `frame_ms` p50 / p90 / p99 | `gpu_wait_ms` p50 | Est CPU p50 | `fixed_steps` mean / max | Impact |
+|---|---|---|---:|---|---:|---:|---:|---|
+| Level 5-5 | `FIXED_DT=60` | 1600–2199 | 20.0 | 50.04 / 50.09 / 66.74 | 23.40 | 25.31 | 0.83 / 1 | GPU-limited (`50.6 ms` GPU) |
+| **Level 5-5** | **Real-time** | 1435–2099 | **14.0** | **71.47 / 112.89 / 194.62** | **0.03** | **71.10** | **3.95 / 15** | **Full FixedUpdate spiral** (CPU 2.8x, overtakes GPU!) |
+| Level 2-2 | `FIXED_DT=60` | 400–1199 | 20.0 | 50.05 / 66.75 / 68.05 | 32.48 | 18.76 | 0.83 / 1 | GPU-limited (`56.2 ms` GPU) |
+| **Level 2-2** | **Real-time** | 250–897 | **20.0** | **50.05 / 66.74 / 91.77** | **10.43** | **35.63** | **2.56 / 8** | CPU 1.9x (masked by GPU at p50; p99 +24 ms) |
+| Level 8-3 | `FIXED_DT=60` | 500–1199 | 50.1 | 19.95 / 23.99 / 53.18 | 0.03 | 19.68 | 0.83 / 1 | Pure CPU-bound |
+| **Level 8-3** | **Real-time** | 411–1049 | **52.0** | **19.23 / 28.51 / 80.56** | **0.03** | **18.96** | **1.09 / 9** | Steady at ~50 fps; p99 +27 ms after audio hitches |
+
+**Takeaway:** Once a crowd scene drops below ~25 fps in real time (`Level 5-5`), 50 Hz physics catch-up multiplies `Physics2D` + `Enemy.FixedUpdate` by **4x–15x** (`25.3 -> 71.1 ms` CPU, `12–14 fps` real). Achieving locked 60 fps requires fixing BOTH GPU ForwardAdd (Tier 1) AND crowd CPU (Tier 2), plus capping `Time.maximumDeltaTime` at `0.06 s` (P7d) so rare hitches never cascade.
+
+### 3.5 Per-Shader Fragment Cost & PC `RADICAL_GPU_COST=1` Correlation
+
+PC `RADICAL_GPU_COST=1` (with `app0:shader-cache.bin` GXP instruction and sampler counts) correlates at **Pearson `r = 0.9715`** across the 7 GPU-bound scenes (**`r = 0.9806`** across all 14 scenes) and cleanly separates every 60 fps scene (`PC est <= 13.45 ms`) from every GPU-bound scene (`PC est >= 26.45 ms`). Frame-for-frame `tools/gpu_cost_fit.py check` against all 8 non-VSync-skewed hardware `gpu-profile.tsv` runs (`n = 400` frames) shows default Rubinite-fitted weights systematically underestimate MRB by `17%–39%` (`-4.5` to `-41.3 ms`, mainly because they omit MRB's `2.2 ms` `PostProcess`+`ds=-S` overhead and unweighted `16.9k–28.8k` tris / `357–468` draws), so **aim for `<= 10 ms` PC `RADICAL_GPU_COST=1` to safely stay under `16.67 ms` on Vita**. Fitting `tools/gpu_cost_fit.py fit` to MRB's 400 hardware frames achieves **`R^2 = 0.996` (`3%` median relative error, `2.25 ms` MAE)** driven by four physical SGX543 terms: **dependent texture reads (`mpx_dep = 1.82 ms/Mpx`)**, **render passes (`2.03 ms/pass`)**, **vertices (`kvert = 0.086 ms/kvert`, `~7.4 ms` in `Level 3-2` snow)**, and **draws (`0.041 ms/draw`, `~19 ms` in `Level 8-5`)**.
+
+Per-program PC GPU breakdown (steady combat frame, Vita `960x544` scaled pixels, GXP fragment instructions / samplers):
+
+| Scene | Total Draws / Tris | Total PC est | `Sprites/Diffuse#1` SPOT (43i/3s) | `Sprites/Diffuse#1` POINT (25i/2s) | `Pixel-Tint#1` (52–71i/2–3s) | ForwardAdd % of GPU | Base Pass (`#0`) | Post-FX / UI / Other |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| Level 5-2 | 167 / 7,395 | 121.66 ms | 61.59 ms (65 dr, 5.12 Mpx) | 57.89 ms (69 dr, 8.27 Mpx) | — | **98.2%** | 1.94 ms (1.6%) | 0.24 ms (0.2%) |
+| Level 7-3 | 423 / 9,879 | 96.00 ms | 74.06 ms (264 dr, 6.15 Mpx) | 15.30 ms (80 dr, 2.19 Mpx) | 3.50 ms (18 dr) | **96.7%** | 2.81 ms (2.9%) | 0.33 ms (0.3%) |
+| Level 8-5 | 454 / 13,393 | 50.86 ms | — | 47.16 ms (368 dr, 6.74 Mpx) | — | **92.7%** | 3.32 ms (6.5%) | 0.38 ms (0.7%) |
+| Level 3-2 | 110 / 28,692 | 39.18 ms | 34.80 ms (61 dr, 2.89 Mpx, 22.6k tris) | — | 1.03 ms (6 dr) | **91.4%** | 3.11 ms (7.9%) | 0.24 ms (0.6%) |
+| Level 5-5 | 151 / 2,460 | 32.28 ms | 29.45 ms (90 dr, 2.45 Mpx) | — | — | **91.2%** | 2.57 ms (8.0%) | 0.26 ms (0.8%) |
+| Level 2-2 | 179 / 5,630 | 35.64 ms | 11.67 ms (24 dr, 0.97 Mpx) | 18.81 ms (70 dr, 2.69 Mpx) | 1.02 ms (8 dr) | **88.4%** | 3.73 ms (10.5%) | 0.41 ms (1.2%) |
+| Survival 6 | 90 / 3,400 | 27.15 ms | 23.15 ms (35 dr, 1.92 Mpx) | — | 0.11 ms (1 dr) | **85.7%** | 3.30 ms (12.1%) | 0.59 ms (2.2%) |
+| Level 6-1 | 42 / 4,459 | 13.51 ms | 6.46 ms (2 dr, 0.54 Mpx) | — | — | 47.8% | 4.99 ms (36.9%) | 2.06 ms (15.2%) |
+| Level 5-3 | 44 / 817 | 10.53 ms | — | — | — | 0.0% | 4.01 ms (38.1%) | 6.52 ms (Wiggle 5.56 + Grayscale 0.73) |
+
+**Key takeaway:** Every single GPU-bound scene spends **85.7%–98.2%** of its fragment budget in ForwardAdd (`Sprites/Diffuse#1` and `Pixel-Tint#1`), with large (`>= 100k` Vita px) background quads alone accounting for **`49.8%–93.9%`** of total non-post-FX GPU time (`93.9%` in `5-2` from just two quads drawn 24–25x, `81.7%` in `Survival 6`, `60.3%` in `3-2`, `58.1%` in `5-5`, `55.3%` in `2-2`, `53.9%` in `8-5`, `49.8%` in `7-3`). Clipping each ForwardAdd draw to its light's projected screen-space AABB with `GxmDevice::set_scissor` (`sceGxmSetRegionClip`) and moving `unity_WorldToLight * world_pos` to the vertex shader directly attacks that bottleneck with zero visual change.
+
+---
+
+## 4. `RADICAL_PROFILE=1` Real-Hardware CPU Breakdown
+
+Measured on real PS Vita hardware (`RADICAL_PROFILE=1 RADICAL_PROFILE_ICALLS=0`, steady combat windows, self-time in ms/frame; `CPU excl. present = Work - render: present`). Includes all 8 sub-60 fps scenes plus `Level 4-3` (uGUI reference) and `Level 1-1` (baseline reference).
+
+| Scene | Work (ms/f) | Present (ms/f) | CPU excl. present | Sprites | Particles | Physics2D | Enemy C# | Canvases | Animators | Other C# | I/O + Upload |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| Level 5-2 | 144.79 | 128.90 | **15.90** | 3.76 | 0.46 | 0.94 | 0.42 | 2.54 | 0.66 | 4.44 | 0.98 |
+| Level 7-3 | 134.48 | 114.74 | **19.74** | 7.39 | 0.05 | 0.67 | 0.10 | 2.60 | 0.51 | 4.95 | 1.74 |
+| Level 3-2 | 58.51 | 36.83 | **21.68** | 2.54 | **9.67** | 0.72 | 0.83 | 2.45 | 0.57 | 2.18 | 0.39 |
+| Level 8-5 | 67.70 | 48.40 | **19.30** | **7.90** | 0.87 | 0.90 | 0.46 | 3.28 | 0.53 | 2.35 | 0.95 |
+| Level 5-5 | 49.84 | 21.93 | **27.91** | 3.76 | 0.13 | **6.21** | **8.28** | 2.27 | 1.26 | 2.21 | 1.62 |
+| Level 2-2 | 51.60 | 30.88 | **20.72** | 4.53 | 0.46 | 2.38 | 2.76 | 2.57 | 0.86 | 2.74 | 1.80 |
+| Survival 6 | 43.93 | 30.92 | **13.01** | 1.99 | 1.22 | 1.01 | 0.66 | 2.36 | 0.63 | 2.13 | 1.33 |
+| Level 8-3 | 22.02 | 0.13 | **21.88** | 2.07 | 0.29 | 4.04 | 2.92 | 2.83 | 0.88 | **6.10** | 0.93 |
+| Level 4-3 | 16.76 | 3.49 | **13.27** | 1.54 | 0.16 | 0.94 | 0.74 | 2.75 | 0.60 | 4.07 | 0.77 |
+| Level 1-1 | 16.55 | 5.23 | **11.32** | 0.84 | 0.04 | 0.91 | 0.35 | 2.43 | 0.58 | 3.79 | 0.70 |
+
+- **Why real-hardware profiling mattered:** Comparing PC `RADICAL_PROFILE=1` to real PS Vita Cortex-A9 (444 MHz, 32 KiB L1 / 512 KiB L2) shows pointer-chasing and heap-allocating loops scale **29x–105x** slower on Vita (`SpawnCheckpoint.Update` 51x–105x, `particles: update` 49x, `physics2d: sync` 32x–36x, `Enemy.LateUpdate` 29x), whereas GXM sprite submission scales only **9x–17x**. Items that look invisible on PC (`0.015–0.071 ms/f`) become `1.6–4.2 ms/f` blockers on console.
+
+### Exact CPU Bottlenecks Identified by Scene
+
+1. **`render: scene_sprites` (`7.90 ms/f` in `8-5`, `7.39 ms/f` in `7-3`, `4.53 ms/f` in `2-2`, `3.76 ms/f` in `5-2`/`5-5`):**
+   - Multi-pass ForwardAdd submits `151–464` unbatched draws/frame (`batches 1.0–2.0 of 3–5 draws` out of 151–464 total), re-running per-renderer light assignment, material uniform upload, and GXM draw setup on every light pass (`runtime/render/sprite.cpp:2999`, `lighting.cpp:625`). Collapsing ForwardAdd passes cuts CPU sprite submission in lockstep with GPU time.
+2. **Snow particles without per-particle frustum culling (`Level 3-2`: `9.67 ms/f` CPU = `7.13 ms/f` `render: scene_particles` + `2.54 ms/f` `particles: update`):**
+   - `runtime/particles/render.cpp:740` (`append_quads_impl`) builds quads for all off-screen flakes in large world-space snow systems (`28,692` triangles/frame total, `22,619` of which are re-drawn in ForwardAdd!). Per-particle frustum culling + reducing off-screen snow cuts both `7.13 ms/f` CPU and ~50%+ of `Level 3-2`'s GPU vertex/fragment cost.
+3. **`GameObject.FindGameObjectsWithTag` linear scan (`Level 8-3`: `3.98 ms/f` across `3.2` calls/f, `Level 4-3`: `1.89 ms/f`, `Level 7-3`: `1.82 ms/f` coroutines + `0.57 ms/f`, `Level 5-2`: `1.60 ms/f`):**
+   - `runtime/player/player.cpp:1566-1576` (`game_objects_with_tag`) iterates every `Object*` in `all_objects()` (`11,309–15,292` live objects per level, `~1.24 ms` per call on Cortex-A9) even though `g_find` already maintains a name index. `SpawnCheckpoint.Update` -> `GameManager.ForceCheckEnemies()` calls `FindGameObjectsWithTag("Enemy")` and `FindGameObjectsWithTag("Berserk")` every frame. Indexing by `tag_id` makes this `O(matching_enemies)` (`~0.02 ms/f`), immediately bringing `Level 8-3` under 16.7 ms.
+4. **`Physics2D` query sync storm (`Level 5-5`: `6.21 ms/f` total — `3.27 ms/f` in sync alone; `Level 8-3`: `4.04 ms/f` — `1.99 ms/f` in sync; `Level 2-2`: `2.38 ms/f` — `1.33 ms/f` in sync):**
+   - PC icall profiling confirms `Level 5-5` calls `PhysicsScene2D::LinecastArray_Internal_Injected` **`85.1 times/frame`** (`28.9/f` in `8-3`, `26.4/f` in `2-2`). Every query calls `physics2d::sync(true)` (`runtime/physics2d/world.cpp:1624`):
+     - `sync (structural)` (`2.32 ms/f` in `5-5`, `0.92 ms/f` in `8-3`) walks `sync_joints()` (`world.cpp:1327`) across all joints whenever `transform_change_generation()` ticks.
+     - `sync (pose)` (`0.95 ms/f` in `5-5`, `1.07 ms/f` in `8-3`) walks every live `Rigidbody2D` and `Collider2D` because the global `transform_change_generation()` is dirtied by any non-physics UI/camera/sprite Transform change between queries!
+   - Actual `b2World::Step` is only **`0.85 ms/f`** in `Level 5-5` (`0.47 ms/f` in `8-3`) — query sync costs **3.85x more than the physics solver itself**.
+5. **Crowd scripts + Animator/LayerMask string-hash heap allocations (`Level 5-5`: `8.28 ms/f` Enemy C# = `4.21 ms/f` `Enemy.LateUpdate` + `2.66 ms/f` `Enemy.FixedUpdate` + `1.41 ms/f` `Enemy.Update`; `Level 8-3`: `2.92 ms/f`; `Level 2-2`: `2.76 ms/f`):**
+   - `runtime/bindings/animation.cpp:27` (`hash_of`) and `runtime/bindings/core.cpp:436` (`LayerMask::NameToLayer_Injected`) call `managed::to_utf8(name)`, allocating and freeing a heap `std::string` on every call. In `Level 5-5`, PC icall profiling counts **`1,508.6` string-hash/name-lookup icalls per frame** (`625.1` `Animator.SetBool(string)`, `253.8` `Animator.StringToHash`, `242.7` `SetFloat(string)`, `241.6` `SetInteger(string)`, `145.4` `LayerMask.NameToLayer`).
+   - Direct UTF-16 hashing/comparison without heap allocation eliminates all 1,509 allocations/frame generically in Radical; caching Animator parameter hashes + skipping idle `ParticleCheck.LateUpdate` / off-screen crowd ticks in MRB's port attacks the remaining managed overhead.
+6. **Canvases (`2.27–3.28 ms/f` across every level):**
+   - Radical is already ~9x faster than old Unity 5.3 (`2.75 ms/f` vs `25 ms/f` in `Level 4-3`). `Level 8-5` is highest (`3.28 ms/f`) due to `219` `Canvas` / `1,152` `CanvasRenderer` objects. Not a primary blocker, though skipping inactive/unchanged canvases is a clean ~1 ms win.
+7. **Other steady CPU items:**
+   - `Rewired.InputManager.Update`: `0.59–0.68 ms/f` consistently across all levels (already cheaper than Unity's `1.0 ms/f`).
+   - `SpriteManager.Update`: `0.44–0.88 ms/f` (`GetComponentsForListInternal_Injected` `78–99` calls/f).
+   - `anim: animators`: `0.51–0.88 ms/f` (`1.26 ms/f` in 33-character `Level 5-5`) — already lean.
+   - `io: read` + `render: texture first upload`: `0.39–1.80 ms/f` amortized across the profiling window, concentrated in sharp `18–126.6 ms` main-thread hitches (Section 5.2).
+
+---
+
+## 5. Memory, Load Times, Audio Hitches & GC
+
+### 5.1 Memory, Load Times & Prewarm Waste (14 Scenes)
+
+| Scene | Load (s) | C heap peak (used / taken MiB) | GC heap (MiB) | CDRAM peak (MiB) | LPDDR / spill (MiB) | Min free RAM (MiB) | Prewarm drawn / never (unused MiB) | `texture-subst` read / SHA / dec (ms) | Audio hitches (>5 ms, max) |
+|---|---:|---|---:|---:|---|---:|---|---|---|
+| Menu | 9.64 | 26.3 / 27.4 | 15.6 | 27.3 | 10.0 / 0.0 | 176.0 | 8 / 131 (20.5) | 3099 / 542 / 263 (8.2 MiB) | 0 (0.1 ms) |
+| Level 1-1 | 10.27 | 27.8 / 32.4 | 15.6 | 63.1 | 10.0 / 0.0 | 175.0 | 45 / 307 (42.6) | 8066 / 1106 / 601 (16.8 MiB) | 24 (51.8 ms) |
+| Level 5-2 | 11.52 | 29.1 / 32.5 | 15.6 | 58.7 | 10.0 / 0.0 | 176.0 | 45 / 320 (42.8) | 7762 / 1086 / 595 (16.4 MiB) | 17 (55.2 ms) |
+| Level 2-2 | 10.32 | 39.6 / 41.6 | 15.6 | 67.0 | 10.0 / 0.0 | 175.0 | 58 / 253 (41.1) | 7602 / 1270 / 659 (19.2 MiB) | 31 (126.6 ms) |
+| Level 7-3 | 9.01 | 34.7 / 35.9 | 15.6 | 59.3 | 10.0 / 0.0 | 176.0 | 53 / 199 (41.9) | 6230 / 1115 / 606 (16.8 MiB) | 25 (57.8 ms) |
+| Level 8-1 | 11.42 | 33.3 / 35.5 | 15.6 | 59.5 | 10.0 / 0.0 | 176.0 | 53 / 320 (38.7) | 7897 / 1074 / 597 (16.3 MiB) | 35 (47.9 ms) |
+| Level 8-5 | 8.61 | 35.3 / 37.0 | 15.6 | 59.9 | 10.0 / 0.0 | 176.0 | 46 / 197 (38.4) | 6144 / 1043 / 587 (15.8 MiB) | 15 (33.7 ms) |
+| Level 5-5 | 8.11 | 33.4 / 39.6 | 15.6 | 65.5 | 10.0 / 0.0 | 176.0 | 43 / 192 (39.3) | 6554 / 1207 / 660 (18.2 MiB) | 20 (46.1 ms) |
+| Level 8-3 | 8.63 | 34.0 / 35.6 | 15.6 | 60.9 | 10.0 / 0.0 | 176.0 | 45 / 200 (41.9) | 6038 / 1132 / 606 (17.1 MiB) | 23 (43.0 ms) |
+| Survival 6 | 8.80 | 36.0 / 43.9 | 15.6 | 63.7 | 10.0 / 0.0 | 175.0 | 47 / 197 (40.7) | 5882 / 1079 / 602 (16.4 MiB) | 21 (47.6 ms) |
+| Level 4-3 | 9.12 | 33.7 / 35.3 | 15.6 | 58.7 | 10.0 / 0.0 | 176.0 | 46 / 244 (41.5) | 6582 / 1015 / 584 (15.4 MiB) | 17 (76.9 ms) |
+| Level 3-2 | 8.70 | 26.3 / 32.6 | 15.6 | 57.2 | 10.0 / 0.0 | 176.0 | 60 / 202 (35.2) | 6138 / 1006 / 568 (15.3 MiB) | 12 (18.3 ms) |
+| Level 5-3 | 7.99 | 31.4 / 33.4 | 15.6 | 64.6 | 10.0 / 0.0 | 175.0 | 40 / 222 (41.4) | 6447 / 1096 / 612 (16.6 MiB) | 41 (36.2 ms) |
+| Level 6-1 | 10.32 | 30.7 / 35.0 | 15.6 | 58.6 | 10.0 / 0.0 | 176.0 | 39 / 270 (43.3) | 7106 / 1084 / 592 (16.4 MiB) | 26 (57.0 ms) |
+
+### 5.2 Root Causes of Mid-Play Hitches & Slow Loads
+
+- **Audio hitches (`RADICAL_AUDIO_PRELOAD=0` in `radical/pack.json`):** Every gameplay level suffers **12–41 synchronous main-thread clip reads** of `10–126.6 ms` (`au_main_ms`) on first SFX play (`Level 2-2` f523: `126.6 ms`, `Level 4-3` f815: `76.9 ms`, `Level 7-3`: `57.8 ms`, `Level 6-1`: `57.0 ms`, `Level 5-2`: `55.2 ms`, `Level 1-1`: `51.8 ms`). These single-handedly pull 60 fps scenes (`1-1`, `4-3`, `5-3`, `6-1`, `8-1`) down to `10.6–21.9 fps` 1% lows. Verified on PC: turning `RADICAL_AUDIO_PRELOAD=1` (with `RADICAL_AUDIO_KEEP_COMPRESSED=1`) drops first-play delay to `0.0 ms` but preloads MRB's entire 1,100-clip global soundbank (`53.8 MiB` compressed into the 128 MiB C heap, adding ~5–8 s to boot), whereas any single level actually plays only `20–72` clips (`1.1–7.4 MiB` compressed + `0.5–1.0 MiB` read-ahead + `0.10–2.51 MiB` decoded-once via `#589`). The clean generic fix is **offloading lazy `RADICAL_AUDIO_PRELOAD=0` clip reads to the audio worker thread** in Radical (`runtime/audio/`) — zero main-thread hitches, zero boot-time penalty, and `1.1–7.4 MiB` RAM.
+- **Mid-play lazy texture uploads:** `Level 5-3` f338 spikes **`406.9 ms`** (`cdram 62.39 -> 64.01 MiB`, Delirium effect textures + temporary RTs), `Level 6-1` f427 spikes **`265.9 ms`**, and `Survival 6` f976 spikes **`195.7 ms`** (`cdram 59.34 -> 63.51 MiB`, wave spawn textures). Generating an MRB `first-use` list (Radical's `docs/first-use.md`) prewarms/prefetches active gameplay & FX textures ahead of use.
+- **Scene load time (`8.0–11.5 s`):** `texture-subst` accounts for `7.6–9.8 s` (`~85%` of total load time) reading `336–455` textures (`15.3–19.2 MiB`) via individual random-offset seeks (`~2.1–2.7 MiB/s` vs `7–11 MiB/s` sequential on Vita storage), plus `1.0–1.27 s` in per-texture SHA-256 and `0.57–0.66 s` LZ4 decode — yet **`77%–88%` (`35.2–43.3 MiB` CDRAM)** of those prewarmed textures are never drawn during the run (mostly the 3 unselected fighters, inactive cutscenes, and later checkpoints).
+
+### 5.3 What Radical Already Solves vs. Old Unity 5.3 Vita Port
+
+| Subsystem | Old Unity 5.3 Vita Port | Radical (`8b7e6eac`) on Real Vita Hardware |
+|---|---|---|
+| Clocks | 333 MHz default until patched | 444 MHz CPU / 222 MHz GPU out of the box |
+| GC pauses in play | 120–150 ms full Boehm stops | Incremental 3 ms slice: **0 collections** in 12/14 scenes, 1 incremental collection in `1-1`/`2-2` (`8–11 ms` total across 5–6 stops, **max `2.1 ms` world stop**); `0.22–2.06 KiB/f` alloc |
+| uGUI (`Level 4-3`) | 25 ms/f CPU (`10.4 fps`) | **`2.75 ms/f`** CPU (`60.0 fps`) |
+| Audio mixer thread | ~90% of one core, crackled | `0.48–2.02 ms` mean mixer call (`< 10%` of a core); 0 dry grains in 12/14 scenes (1 dry grain in `4-3`/`8-3`) |
+| Vorbis decode-once | Re-decoded / 186 MB PCM | `#589` active: 2–18 clips cached (`0.10–2.51 MiB`) |
+| Shader compilation | Runtime stalls / missing lit | `159` precompiled GXP blobs, **`0` runtime misses** |
+| CDRAM / Texture memory | CDRAM full (142–204 MB assets) | `57.2–67.0 MiB` peak CDRAM (`26 MiB` free), **`0.0 MiB` LPDDR spill**, `175–176 MiB` free user RAM |
+| Delirium FX (`Level 5-3`) | 30 fps (20 ms Wiggle GPU) | **`60.0 fps`** p50 out of the box |
+
+---
+
+## 6. Ranked Phase 3 60 fps Optimization Plan
+
+Ordered by measured real-hardware impact (`ms/frame` saved and number of scenes unblocked), cleanly split between **Generic Radical Engine PRs (`xob0t/radical`)** and **MRB Port PRs (`xob0t/mrb-radical`)**.
+
+### Tier 1 — Unlocks 60 fps Across All 7 GPU-Bound Scenes (ForwardAdd Lighting)
+
+| Priority | Repo | Optimization & Target | Affected Scenes | Est. Savings | Risk / Visual Tradeoff |
+|---:|---|---|---|---|---|
+| **P0** | `radical` | **Screen-space light scissor rect + tight spot-cone AABB culling:** Compute each point/spot light's projected screen-space AABB and clip ForwardAdd draws with `GxmDevice::set_scissor` (`runtime/gfx/gxm/device_gxm.cpp:2987`, `sceGxmSetRegionClip` already implemented!). Add proper cone-vs-AABB test in `runtime/render/lighting.cpp:637` (currently only tests the half-space behind the spot plane). | `5-2`, `7-3`, `2-2`, `3-2`, `5-5`, `Survival 6`, `8-1` | **35–75 ms GPU** in `5-2`/`7-3`; **10–25 ms GPU** in `2-2`/`3-2`/`5-5`/`S6` | **Zero visual change** (100% lossless!) |
+| **P1** | `radical` | **Eliminate SGX543 dependent texture reads (`_LightTexture0`/`_LightTextureB0`), move `unity_WorldToLight * world_pos` to VS, and add single-pass multi-light sprite ForwardBase (top 4 lights in 1 pass + batching):** NNLS regression (`R^2 = 0.995`) proves dependent texture reads (`mpx_dep`, `1.82 ms/Mpx`) dominate SGX543 time. Moving affine `unity_WorldToLight` to VS (`runtime/render/builtin_cg.cpp:653-670`) and replacing distance/spot LUT fetches with analytic half-precision falloff eliminates 100% of dependent reads and cuts `Sprites/Diffuse#1` from 43i/3s to ~15i/1s. Adding a single-pass 4-light `Sprites/Diffuse` ForwardBase variant (folding overflow into vertex/SH) then enables lit sprite batching (`runtime/render/sprite.cpp:2999`). | All 7 GPU-bound scenes (`5-2`, `7-3`, `8-5`, `3-2`, `2-2`, `5-5`, `S6`) | **35–70 ms GPU + 3–6 ms CPU** (`scene_sprites` draws collapse 390–464 -> ~50–70) | VS math + analytic falloff: **imperceptible visual diff**. 4-light cap: negligible in `< 5`-light rooms; minor softening in 20+-light rooms (preserves floor pools, unlike folding all lights into SH per `lighting.h:203`) |
+| **P2** | `mrb-radical` | **Optimize `pixel-tint-add.frag.cg` (VS light coords + early alpha discard) & `Level 8-5` wide fire-light policy:** Move `unity_WorldToLight * world_pos` to `pixel-tint-add.vert.cg`, early-`discard` `t.a == 0` before 4-slot palette matching + light fetches (cuts 71i/3s -> ~25i and skips ~60% transparent quad padding). For `Level 8-5`'s 4 range-100 full-room fire lights (`47.2 ms` GPU / `368` draws), evaluate them per-vertex (`ForceVertex`) or via the P1 single-pass shader. | `8-5`, `7-3`, `2-2`, `3-2` | **35–42 ms GPU + 5 ms CPU** in `8-5`; **1–3 ms GPU** in `7-3`/`2-2`/`3-2` | Slight smoothing on `8-5` ambient fire glow (matches old port's verified `8-5` cut) |
+
+### Tier 2 — Unlocks 60 fps on CPU-Bound & Dual-Bound Crowd/Snow Scenes
+
+| Priority | Repo | Optimization & Target | Affected Scenes | Est. Savings | Risk / Visual Tradeoff |
+|---:|---|---|---|---|---|
+| **P3** | `radical` | **Index `GameObject`s by `tag_id` in `g_find`:** Replace the linear `all_objects()` (`11.3k–15.3k` objects) scan in `player::game_objects_with_tag` (`runtime/player/player.cpp:1566-1576`) with a per-`tag_id` vector maintained on spawn/destroy/tag-change. | `8-3`, `4-3`, `7-3`, `5-2` | **`3.98 ms/f` in `8-3`** (instant 60 fps!), **`1.89 ms/f` in `4-3`**, **`1.82–2.39 ms/f` in `7-3`**, **`1.60 ms/f` in `5-2`** | **Zero visual/gameplay change** |
+| **P4** | `radical` | **Eliminate `Physics2D` query sync storm (`world.cpp:1327, 1510, 1624`):** Separate a physics-transform generation counter from the global UI/camera/sprite `transform_change_generation()` (only bump when a Transform with a `Rigidbody2D`/`Collider2D`/`Joint2D` moves!), and skip `sync_joints()` inside read-only `Linecast`/`Overlap` queries (joints only affect `b2World::Step`, never spatial queries). | `5-5`, `8-3`, `2-2`, `7-3`, `4-3` | **`2.8–3.2 ms/f` in `5-5`**, **`1.6–1.9 ms/f` in `8-3`**, **`1.0–1.3 ms/f` in `2-2`** | **Zero visual/gameplay change** (full Unity conformance) |
+| **P5** | `radical` | **Per-particle frustum culling in `append_quads_impl` (`runtime/particles/render.cpp:740`):** Cull individual particles outside the active camera's expanded frustum/ortho rect before sorting & building vertex quads. | `3-2`, `8-1`, `8-5`, `S6` | **`4–6 ms/f` CPU + `10–18 ms` GPU** in `3-2` (snow) | **Zero visual change** |
+| **P6** | `radical` | **Zero-allocation UTF-16 string hashing & lookup (`animation.cpp:27`, `core.cpp:436`):** Hash `ManagedSpanWrapper` UTF-16 directly into CRC32 in `Animator::hash_of` (`SetBool`/`SetFloat`/`SetInteger`/`StringToHash`) and compare directly in `LayerMask::NameToLayer_Injected`, eliminating **1,509 heap `std::string` allocations/frame** in `Level 5-5`. | `5-5`, `8-3`, `2-2` | **`1.5–2.5 ms/f` CPU** in `5-5`, **`0.5–1.0 ms/f`** in `8-3`/`2-2` | **Zero visual/gameplay change** |
+| **P7** | `mrb-radical` | **MRB crowd script micro-cuts & `maximumDeltaTime` safety cap (Cecil pass on `MRB.Game`):** (a) Pre-hash constant Animator parameter strings in `Character.Animate` / `Enemy.LateUpdate`; (b) early-return `ParticleCheck.LateUpdate` when `particleCount == 0`; (c) cache `Renderer` in `SpriteManager.Update` (`0.44–0.88 ms/f`); (d) cap `Time.maximumDeltaTime` at `0.06 s` (max 3 physics steps/frame instead of 16) so rare hitches cannot trigger a real-time FixedUpdate death spiral (Section 3.4); (e) throttle idle off-screen crowd AI/linecasts in `Level 5-5` if CPU still exceeds `16.0 ms` after P3–P6. | `5-5`, `8-3`, `2-2`, `1-1` | **`2.0–4.0 ms/f` CPU** in `5-5`, **`0.8–1.5 ms/f`** in `8-3`/`2-2`; prevents 3–15x FixedUpdate spirals | (a)-(c): **zero gameplay change**; (d) only slows clock below 17 fps; (e) Vita-only if needed |
+
+### Tier 3 — Eliminates 1% Low Hitches, Post-FX Overhead & Cuts Load Times ~2–3x
+
+| Priority | Repo | Optimization & Target | Affected Scenes | Est. Savings | Risk / Visual Tradeoff |
+|---:|---|---|---|---|---|
+| **P8** | `radical` | **Async worker reads for lazy `RADICAL_AUDIO_PRELOAD=0` clips (`runtime/audio/`):** When `AudioSource.Play()` hits an unloaded clip under `RADICAL_AUDIO_PRELOAD=0`, queue the compressed file read onto the existing audio worker thread instead of blocking the main game thread for `10–126.6 ms`. (Eagerly setting `RADICAL_AUDIO_PRELOAD=1` preloads all 1,100 global clips = `53.8 MiB` compressed at boot; async lazy reads keep RAM at `1.1–7.4 MiB` and boot fast.) | All 13 gameplay levels | **1% low jumps `10.6–21.9 fps` -> `55–60 fps`** on all 60 fps levels; removes `0.4–1.4 ms/f` amortized `io: read` | First play of a brand-new SFX starts 1–2 mixer grains later (~20–40 ms), imperceptible vs 50–127 ms visual freeze |
+| **P9** | `mrb-radical` + `radical` | **Disable neutral `Colorful.BrightnessContrastGamma` (`CameraFollowing.bcg`) + fix unnecessary GXM D24S8 `ForceStore` (`gxm_surface_keep.h:51`):** Currently `effects > 0` (`renderer.cpp:1193`) forces a `960x540` offscreen RGBA8+DS RT (`3.98 MiB` CDRAM) and a second GXM `PostProcess` scene (`Hidden/BlitCopy#0`) costing **`2.20–2.23 ms` hardware GPU** on every single level. Furthermore, `keep_on_stencil_use` (`runtime/gfx/gxm/gxm_surface_keep.h:51`) permanently latches `ForceStore` (`ds=-S`) on both targets after a single stencil draw even though **0 of 2,096–4,125 scenes ever load depth/stencil across splits** (`0 loading` in all 13 levels); `Level 2-2` directly proves `+0.68 ms/scene` (`2.23 ms` `ds=-S` vs `1.55 ms` `ds=--` on identical 1-draw blits, `~1.36 ms/frame` wasted across both scenes). | All 14 scenes | **`~2.9–3.6 ms` GPU** (`2.2 ms` from skipping neutral BCG + `~0.68–1.36 ms` from avoiding `ds=-S` D24S8 stores) + **`0.3 ms` CPU** + **`4.0 MiB` CDRAM** | **Zero visual change** |
+| **P10** | `mrb-radical` + `radical` | **MRB `radical-first-use.txt` (`tools/first_use.py make`) + sorted/coalesced `scene_prewarm.cpp` reads:** Ship `<data>/radical-first-use.txt` from `RADICAL_FIRST_USE_TRACE` routes so active gameplay & FX textures prefetch on background threads during scene load (eliminating `Level 5-3` f338 `406.9 ms` and `Level 6-1` f427 `265.9 ms` hitches) instead of greedily prewarming `77%–88%` (`35–43 MiB` CDRAM) of never-drawn prefab textures via `scene_prewarm.cpp:430`. Sort `to_upload` (`scene_prewarm.cpp:468`) by `textures.bin` container offset and skip per-texture SHA-256 once the pack is verified/bound (`1.0–1.27 s`). | All 14 scenes | **Load times `8.0–11.5 s` -> `~2.5–4.0 s`**; **`-35 to -43 MiB` CDRAM**; removes `266–407 ms` mid-play upload hitches | **Zero visual change** |
+| **P11** | `radical` | **Canvas dirty-skip for static/inactive HUD (`runtime/render/ui.cpp:3879`, `prepare_canvases` / `scene_canvases`):** Skip rebuilding unchanged HUD canvases (`2.27–3.28 ms/f` steady overhead across `817–1,152` `CanvasRenderer` objects per level). | All 14 scenes (especially `8-5`, `8-3`, `4-3`) | **`~1.0–1.5 ms/f` CPU** | **Zero visual change** |
+
+### Projected Post-Phase-3 Budget on Hardest Scenes
+
+- **`Level 5-2`:** GPU `135 ms` -> `~12–15 ms` (P0 + P1 + P9); CPU `14.3 ms` -> `~9.5 ms` (P1 + P3) => **60 fps**.
+- **`Level 7-3`:** GPU `117 ms` -> `~12–15 ms` (P0 + P1 + P2 + P9); CPU `16.8 ms` -> `~10.5 ms` (P1 + P3) => **60 fps**.
+- **`Level 8-5`:** GPU `51 ms` -> `~8–11 ms` (P1 + P2 + P9); CPU `17.9 ms` -> `~11.0 ms` (P1 + P2 + P11) => **60 fps**.
+- **`Level 3-2`:** GPU `45 ms` -> `~10–14 ms` (P0 + P1 + P5 + P9); CPU `19.8 ms` -> `~12.0 ms` (P5 + P1) => **60 fps**.
+- **`Level 5-5`:** GPU `23 ms` -> `~7–10 ms` (P0 + P1 + P9); CPU `25.3 ms` -> `~13.5–15.5 ms` (P4 + P6 + P7 + P1) => **60 fps**.
+- **`Level 2-2`:** GPU `32 ms` -> `~9–12 ms` (P0 + P1 + P9); CPU `18.8 ms` -> `~12.5 ms` (P1 + P4 + P6 + P7) => **60 fps**.
+- **`Survival 6`:** GPU `35 ms` -> `~9–12 ms` (P0 + P1 + P9); CPU `12.0 ms` -> `~9.5 ms` (P1 + P8) => **60 fps**.
+- **`Level 8-3`:** GPU `< 4 ms`; CPU `19.7 ms` -> `~12.5 ms` (P3 + P4 + P6) => **60 fps**.
+
+---
+
+## 7. Reproducing These Measurements
+
+Run on a real PS Vita console under Radical's per-console lock (`--screen off` default, sandboxed saves, no `vitacompanion screenshot`):
+
+```sh
+# 1. Build fresh ARMv7 VPK with precompiled GXP shaders
+RADICAL_ROOT=<radical> MRB_PLAYER=<u2 player> python -I radical/build.py \
+    --arch armv7 --dn2cpp-trim-reflection --precompile-shaders
+
+# 2. Unprofiled active-play baseline for one scene (replace <Scene> and <Frames>)
+python -I <radical>/tools/vita-console/run.py --host <host> game \
+    --vpk <vpk> --out work/vita/perf --frames <Frames> --seconds 360 --deploy auto --clear-saves \
+    --env RADICAL_FIXED_DT=60 \
+    --arg=-mrb-play --arg=-mrb-play-out --arg=ux0:data/radical-game/MRBR00001/mrb-play \
+    --arg=-mrb-bot --arg=-mrb-god --arg=-mrb-skip --arg=-mrb-seed --arg=1986 \
+    --arg=-mrb-story "--arg=<Scene>"
+
+# 3. CPU subsystem breakdown (add RADICAL_PROFILE=1, disable per-icall overhead)
+#    --env RADICAL_PROFILE=1 --env RADICAL_PROFILE_ICALLS=0 --env RADICAL_PROFILE_WINDOW=<lo>-<hi>
+
+# 4. GPU-clock A/B (run back-to-back with --deploy none)
+#    --env RADICAL_VITA_GPU_MHZ=222   vs   --env RADICAL_VITA_GPU_MHZ=166
+
+# 5. Hardware SGX543 per-pass timing (50 steady frames)
+#    --env RADICAL_GPU_PROFILE=gpu --env RADICAL_GPU_PROFILE_WINDOW=<lo>-<hi>
+
+# 6. Summarize frames.tsv
+python -I <radical>/tools/frames.py work/vita/perf/<run>/frames.tsv <lo>-<hi>
+```
