@@ -50,7 +50,7 @@ program	Hidden/Colorful/RGB Split	0	-	blit.vert.cg	colorful-rgbsplit.frag.cg
 program	Hidden/Colorful/Levels	0	-	blit.vert.cg	colorful-levels.frag.cg
 program	Hidden/Colorful/LensDistortionBlur	0	-	blit.vert.cg	colorful-lens.frag.cg
 program	Hidden/Colorful/Wiggle	0	-	blit.vert.cg	colorful-wiggle.frag.cg
-program	Hidden/Colorful/Wiggle	1	-	blit.vert.cg	colorful-wiggle.frag.cg
+program	Hidden/Colorful/Wiggle	1	-	colorful-wiggle-complex.vert.cg	colorful-wiggle-complex.frag.cg
 program	Hidden/Colorful/Glitch	0	-	blit.vert.cg	blit.frag.cg
 program	Hidden/Colorful/Glitch	1	-	blit.vert.cg	blit.frag.cg
 program	Hidden/Colorful/Glitch	2	-	blit.vert.cg	blit.frag.cg

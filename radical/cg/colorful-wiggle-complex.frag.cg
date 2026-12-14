@@ -1,0 +1,31 @@
+uniform sampler2D _MainTex;
+#ifdef HAS__Params
+uniform float4 _Params;
+#else
+#define _Params float4(12.0, 0.0, 0.0, 0.0)
+#endif
+
+// Fold one period onto [-1,1] for a degree-7 Chebyshev interpolant of sin(pi*x/2).
+// A pair holds the same wave at two phases one UV unit apart.
+float2 cosine(float2 cycles) {
+    float2 x = 4.0 * abs(frac(cycles) - 0.5) - 1.0;
+    float2 xx = x * x;
+    return x * (1.57079513 + xx * (-0.64592572 + xx * (0.07950001 - 0.00437059 * xx)));
+}
+
+// cos(a) - cos(b) through sixth order. The two products are bounded by 1.
+float difference(float2 ab) {
+    float2 q = ab * ab;
+    float sum = q.x + q.y;
+    return (q.y - q.x) * (0.5 - sum / 24.0 + (sum * sum - q.x * q.y) / 720.0);
+}
+
+half4 main(float2 uv : TEXCOORD0, float2 x : TEXCOORD1,
+           float2 minusX : TEXCOORD2, float2 plusX : TEXCOORD3) : COLOR {
+    // Product-to-sum for cos(y) cos(x-y) and sin(y) sin(x+y).
+    float2 c = cosine(x);
+    float2 dx = (c + cosine(minusX)) * 0.5;
+    float2 dy = (c - cosine(plusX)) * 0.5;
+    float2 offset = float2(difference(dx), difference(dy));
+    return (half4)tex2D(_MainTex, uv + offset * _Params.y);
+}

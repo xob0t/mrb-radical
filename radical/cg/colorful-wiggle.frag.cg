@@ -2,12 +2,13 @@ uniform sampler2D _MainTex;
 #ifdef HAS__Params
 uniform float4 _Params;
 #else
-#define _Params float4(0.0, 12.0, 0.0, 0.0)
+#define _Params float4(12.0, 0.0, 0.0, 0.0)
 #endif
 
+// Simple mode. Camera supplies frequency, amplitude and phase respectively.
+// The vertical wave is biased down by one amplitude.
 half4 main(float2 uv : TEXCOORD0) : COLOR {
-    float2 u = uv;
-    u.x += sin(_Params.x + u.y * _Params.y) * _Params.z;
-    u.y += cos(_Params.x + u.x * _Params.y) * _Params.z;
-    return (half4)tex2D(_MainTex, u);
+    float2 phase = uv * _Params.x + _Params.z;
+    float2 offset = float2(sin(phase.x), cos(phase.y) - 1.0);
+    return (half4)tex2D(_MainTex, uv + offset * _Params.y);
 }
