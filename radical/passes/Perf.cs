@@ -2064,7 +2064,7 @@ static class Perf
         }
         TypeReference spriteType = ((MethodReference)setSpriteCalls[0].Operand).Parameters[0].ParameterType;
         var lastSpriteField = new FieldDefinition("mrbLastSprite", FieldAttributes.Private | FieldAttributes.NotSerialized, spriteType);
-        var hasSpriteField = new FieldDefinition("mrbHasLastSprite", FieldAttributes.Private | FieldAttributes.NotSerialized, module.TypeSystem.Byte);
+        var hasSpriteField = new FieldDefinition("mrbLastSpriteState", FieldAttributes.Private | FieldAttributes.NotSerialized, module.TypeSystem.Int32);
         t.Fields.Add(lastSpriteField);
         t.Fields.Add(hasSpriteField);
 
@@ -2072,7 +2072,7 @@ static class Perf
         setAnimSpriteRef.Parameters.Add(new ParameterDefinition(srField.FieldType));
         setAnimSpriteRef.Parameters.Add(new ParameterDefinition(spriteType));
         setAnimSpriteRef.Parameters.Add(new ParameterDefinition(new ByReferenceType(spriteType)));
-        setAnimSpriteRef.Parameters.Add(new ParameterDefinition(new ByReferenceType(module.TypeSystem.Byte)));
+        setAnimSpriteRef.Parameters.Add(new ParameterDefinition(new ByReferenceType(module.TypeSystem.Int32)));
 
         foreach (Instruction call in setSpriteCalls)
         {
@@ -2086,6 +2086,39 @@ static class Perf
             call.Operand = setAnimSpriteRef;
         }
         changed.Add(update);
+
+        // Route all other SpriteRenderer.set_sprite calls in MRB.Game (excluding AnimatedSprite.Update and
+        // ShadowMaker.Animate, whose Shadow objects have no AnimatedSprite) through SetOtherSprite so any
+        // external writer (e.g. Weapon.TakeFullDamage on shared renderers) immediately invalidates AnimatedSprite.
+        var setOtherSpriteRef = new MethodReference("SetOtherSprite", module.TypeSystem.Void, perfType) { HasThis = false };
+        setOtherSpriteRef.Parameters.Add(new ParameterDefinition(srField.FieldType));
+        setOtherSpriteRef.Parameters.Add(new ParameterDefinition(spriteType));
+        int externalSpriteSites = 0;
+        foreach (TypeDefinition td in AssemblyRefs.AllTypes(module.Types))
+        {
+            foreach (MethodDefinition m in td.Methods)
+            {
+                if (!m.HasBody || m == update) continue;
+                if (td.FullName == "ShadowMaker" && m.Name == "Animate") continue;
+                bool mod = false;
+                foreach (Instruction ci in m.Body.Instructions)
+                {
+                    if (IsCall(ci, "System.Void UnityEngine.SpriteRenderer::set_sprite(UnityEngine.Sprite)"))
+                    {
+                        ci.OpCode = OpCodes.Call;
+                        ci.Operand = setOtherSpriteRef;
+                        externalSpriteSites++;
+                        mod = true;
+                    }
+                }
+                if (mod) changed.Add(m);
+            }
+        }
+        if (externalSpriteSites == 0)
+        {
+            errors.Add("perf anim-writes AnimatedSprite: expected >=1 external SpriteRenderer.set_sprite invalidator");
+            return 0;
+        }
 
         // Reset mrbHasLastSprite = 0 on Awake, Reset, OnEnable, OnDisable.
         Action<MethodDefinition> prependReset = m =>
@@ -2118,8 +2151,8 @@ static class Perf
             else if (m.HasBody) prependReset(m);
         }
 
-        log.Add("perf anim-writes AnimatedSprite: lazy get_color (!do_fade) + " + setSpriteCalls.Count + " sprite write-on-change guards");
-        return 1 + setSpriteCalls.Count;
+        log.Add("perf anim-writes AnimatedSprite: lazy get_color (!do_fade) + " + setSpriteCalls.Count + " sprite write-on-change guards + " + externalSpriteSites + " external invalidators");
+        return 1 + setSpriteCalls.Count + externalSpriteSites;
     }
 
     // ---- Wave 2: MRB_PERF_UI_GUARDS ----
@@ -2454,8 +2487,8 @@ static class Perf
         var ins = body.Instructions;
         ILProcessor il = body.GetILProcessor();
 
-        // 1) Find combo active text block: score_gray_text.text = ""; score_text.text = nb_hits + " HIT" + ...;
-        int comboStart = -1, comboEnd = -1;
+        // 1) Find both combo active text blocks: score_gray_text.text = ""; score_text.text = nb_hits + " HIT" + ...;
+        var comboRanges = new List<Tuple<int, int>>();
         for (int i = 0; i + 18 < ins.Count; i++)
         {
             if (ins[i].OpCode == OpCodes.Ldarg_0 &&
@@ -2471,12 +2504,11 @@ static class Perf
                 {
                     if (IsCall(ins[j], "System.Void UnityEngine.UI.Text::set_text(System.String)"))
                     {
-                        comboStart = i;
-                        comboEnd = j;
+                        comboRanges.Add(Tuple.Create(i, j));
+                        i = j;
                         break;
                     }
                 }
-                if (comboStart >= 0) break;
             }
         }
 
@@ -2524,15 +2556,20 @@ static class Perf
             }
         }
 
-        if (comboStart < 0 || cmpStart < 0 || hurryStart < 0)
+        if (comboRanges.Count != 2 || cmpStart < 0 || hurryStart < 0)
         {
-            errors.Add("perf ui PlayerScore: NO MATCH (combo=" + comboStart + ", cmp=" + cmpStart + ", hurry=" + hurryStart + ")");
+            errors.Add("perf ui PlayerScore: NO MATCH (combos=" + comboRanges.Count + ", cmp=" + cmpStart + ", hurry=" + hurryStart + ")");
             return 0;
         }
 
         // Capture old instruction slices before mutating.
-        var comboOld = new List<Instruction>();
-        for (int k = comboStart; k <= comboEnd; k++) comboOld.Add(ins[k]);
+        var comboSlices = new List<List<Instruction>>();
+        foreach (var r in comboRanges)
+        {
+            var slice = new List<Instruction>();
+            for (int k = r.Item1; k <= r.Item2; k++) slice.Add(ins[k]);
+            comboSlices.Add(slice);
+        }
         var cmpOld = new List<Instruction>();
         for (int k = cmpStart; k <= cmpEnd; k++) cmpOld.Add(ins[k]);
         var hurryOld = new List<Instruction>();
@@ -2587,26 +2624,29 @@ static class Perf
         Retarget(body, cmpOld[0], cmpAdded[0]);
         foreach (Instruction x in cmpOld) il.Remove(x);
 
-        // Replace combo hits text block.
-        var comboAdded = new[]
+        // Replace both combo hits text blocks.
+        foreach (var comboOld in comboSlices)
         {
-            il.Create(OpCodes.Ldarg_0),
-            il.Create(OpCodes.Ldfld, scoreText),
-            il.Create(OpCodes.Ldarg_0),
-            il.Create(OpCodes.Ldfld, grayText),
-            il.Create(OpCodes.Ldarg_0),
-            il.Create(OpCodes.Ldfld, nbHits),
-            il.Create(OpCodes.Ldarg_0),
-            il.Create(OpCodes.Ldflda, cacheField),
-            il.Create(OpCodes.Call, setHitsRef),
-        };
-        foreach (Instruction x in comboAdded) il.InsertBefore(comboOld[0], x);
-        Retarget(body, comboOld[0], comboAdded[0]);
-        foreach (Instruction x in comboOld) il.Remove(x);
+            var comboAdded = new[]
+            {
+                il.Create(OpCodes.Ldarg_0),
+                il.Create(OpCodes.Ldfld, scoreText),
+                il.Create(OpCodes.Ldarg_0),
+                il.Create(OpCodes.Ldfld, grayText),
+                il.Create(OpCodes.Ldarg_0),
+                il.Create(OpCodes.Ldfld, nbHits),
+                il.Create(OpCodes.Ldarg_0),
+                il.Create(OpCodes.Ldflda, cacheField),
+                il.Create(OpCodes.Call, setHitsRef),
+            };
+            foreach (Instruction x in comboAdded) il.InsertBefore(comboOld[0], x);
+            Retarget(body, comboOld[0], comboAdded[0]);
+            foreach (Instruction x in comboOld) il.Remove(x);
+        }
 
         changed.Add(update);
-        log.Add("perf ui PlayerScore: guarded idle score compare, combo hits text, and Hurry SetBool (3 sites)");
-        return 3;
+        log.Add("perf ui PlayerScore: guarded idle score compare, 2x combo hits text, and Hurry SetBool (4 sites)");
+        return 4;
     }
 
     static int HookFadeInOut(ModuleDefinition module, TypeReference perfType, AssemblyNameReference compatScope,
@@ -2777,7 +2817,8 @@ static class Perf
                                 List<string> log, List<string> errors)
     {
         TypeDefinition cs = module.GetType("UnityEngine.UI.CanvasScaler");
-        MethodDefinition preWill = cs == null ? null : cs.Methods.SingleOrDefault(m => m.Name == "Canvas_preWillRenderCanvases" && !m.HasParameters && m.HasBody);
+        MethodDefinition preWill = cs == null ? null : cs.Methods.SingleOrDefault(
+            m => (m.Name == "Canvas_preWillRenderCanvases" || m.Name == "Update") && !m.HasParameters && m.HasBody);
         MethodDefinition onEnable = cs == null ? null : cs.Methods.SingleOrDefault(m => m.Name == "OnEnable" && !m.HasParameters && m.HasBody);
         MethodDefinition onDisable = cs == null ? null : cs.Methods.SingleOrDefault(m => m.Name == "OnDisable" && !m.HasParameters && m.HasBody);
         if (cs == null || preWill == null || onEnable == null || onDisable == null)
@@ -2826,7 +2867,7 @@ static class Perf
             resetMethods++;
         }
 
-        log.Add("perf ui CanvasScaler: guarded Canvas_preWillRenderCanvases + " + resetMethods + " reset hooks");
+        log.Add("perf ui CanvasScaler: guarded " + preWill.Name + " + " + resetMethods + " reset hooks");
         return 1 + resetMethods;
     }
 
@@ -2836,84 +2877,9 @@ static class Perf
                              List<string> log, List<string> errors)
     {
         int total = 0;
-        total += HookAudioManagerSleep(module, perfType, changed, log, errors);
         total += HookAudioSourceGuards(module, perfType, changed, log, errors);
         total += HookGameManagerAmbiances(module, perfType, changed, log, errors);
         return total;
-    }
-
-    static int HookAudioManagerSleep(ModuleDefinition module, TypeReference perfType, HashSet<MethodDefinition> changed,
-                                     List<string> log, List<string> errors)
-    {
-        TypeDefinition am = module.GetType("AudioManager");
-        MethodDefinition start = am == null ? null : am.Methods.SingleOrDefault(m => m.Name == "Start" && !m.HasParameters && m.HasBody);
-        MethodDefinition update = am == null ? null : am.Methods.SingleOrDefault(m => m.Name == "Update" && !m.HasParameters && m.HasBody);
-        MethodDefinition playSound = am == null ? null : am.Methods.SingleOrDefault(m => m.Name == "PlaySound" && m.HasBody);
-        MethodDefinition loopSound = am == null ? null : am.Methods.SingleOrDefault(m => m.Name == "LoopSound" && m.HasBody);
-        FieldDefinition lockDur = am == null ? null : am.Fields.SingleOrDefault(f => f.Name == "lock_duration");
-        FieldDefinition loopDur = am == null ? null : am.Fields.SingleOrDefault(f => f.Name == "loop_duration");
-        FieldDefinition lastLock = am == null ? null : am.Fields.SingleOrDefault(f => f.Name == "last_sound_lock_timer");
-        if (am == null || start == null || update == null || playSound == null || loopSound == null ||
-            lockDur == null || loopDur == null || lastLock == null)
-        {
-            errors.Add("perf audio AudioManager: NO MATCH");
-            return 0;
-        }
-
-        // Resolve UnityEngine.Behaviour TypeReference from module references.
-        TypeReference behaviourType = null;
-        foreach (Instruction ins in module.GetType("PlayerGUI").Methods.Single(m => m.Name == "Refresh").Body.Instructions)
-        {
-            var mr = ins.Operand as MethodReference;
-            if (mr != null && mr.DeclaringType.FullName == "UnityEngine.Behaviour") { behaviourType = mr.DeclaringType; break; }
-        }
-        if (behaviourType == null)
-        {
-            errors.Add("perf audio AudioManager: failed to resolve UnityEngine.Behaviour");
-            return 0;
-        }
-
-        var sleepRef = new MethodReference("SleepAudioManagerIfIdle", module.TypeSystem.Void, perfType) { HasThis = false };
-        sleepRef.Parameters.Add(new ParameterDefinition(behaviourType));
-        sleepRef.Parameters.Add(new ParameterDefinition(module.TypeSystem.Single));
-        sleepRef.Parameters.Add(new ParameterDefinition(module.TypeSystem.Single));
-        sleepRef.Parameters.Add(new ParameterDefinition(module.TypeSystem.Single));
-
-        var wakeRef = new MethodReference("WakeAudioManagerIfBusy", module.TypeSystem.Void, perfType) { HasThis = false };
-        wakeRef.Parameters.Add(new ParameterDefinition(behaviourType));
-        wakeRef.Parameters.Add(new ParameterDefinition(module.TypeSystem.Single));
-        wakeRef.Parameters.Add(new ParameterDefinition(module.TypeSystem.Single));
-        wakeRef.Parameters.Add(new ParameterDefinition(module.TypeSystem.Single));
-
-        foreach (MethodDefinition m in new[] { start, update })
-        {
-            Repairs.Cleanup.LongBranches(m.Body);
-            InsertBeforeReturns(m, il => new[]
-            {
-                il.Create(OpCodes.Ldarg_0),
-                il.Create(OpCodes.Ldarg_0), il.Create(OpCodes.Ldfld, lockDur),
-                il.Create(OpCodes.Ldarg_0), il.Create(OpCodes.Ldfld, loopDur),
-                il.Create(OpCodes.Ldarg_0), il.Create(OpCodes.Ldfld, lastLock),
-                il.Create(OpCodes.Call, sleepRef),
-            });
-            changed.Add(m);
-        }
-        foreach (MethodDefinition m in new[] { playSound, loopSound })
-        {
-            Repairs.Cleanup.LongBranches(m.Body);
-            InsertBeforeReturns(m, il => new[]
-            {
-                il.Create(OpCodes.Ldarg_0),
-                il.Create(OpCodes.Ldarg_0), il.Create(OpCodes.Ldfld, lockDur),
-                il.Create(OpCodes.Ldarg_0), il.Create(OpCodes.Ldfld, loopDur),
-                il.Create(OpCodes.Ldarg_0), il.Create(OpCodes.Ldfld, lastLock),
-                il.Create(OpCodes.Call, wakeRef),
-            });
-            changed.Add(m);
-        }
-
-        log.Add("perf audio AudioManager: self-sleep on idle (Start/Update) + wake on PlaySound/LoopSound");
-        return 4;
     }
 
     static int HookAudioSourceGuards(ModuleDefinition module, TypeReference perfType, HashSet<MethodDefinition> changed,

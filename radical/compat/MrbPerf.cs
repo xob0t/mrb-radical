@@ -133,11 +133,13 @@ namespace MrbRadical
 
         static int[] s_LayerCache = new int[64];
         static bool s_LayerCacheInit;
+        const int kMaxCacheEntries = 4096;
         static readonly Dictionary<int, Renderer> s_RendererCache = new Dictionary<int, Renderer>(128);
         static readonly Dictionary<int, int> s_SortingOrderCache = new Dictionary<int, int>(256);
         static readonly Dictionary<int, int> s_CanvasSortOrderCache = new Dictionary<int, int>(32);
         static readonly Dictionary<int, float> s_AudioPitchCache = new Dictionary<int, float>(64);
         static readonly Dictionary<int, float> s_AudioVolumeCache = new Dictionary<int, float>(64);
+        static int s_ExternalSpriteGen = 1;
 
         static int s_CanvasScalerGen = 1;
         static int s_LastScreenW = -1;
@@ -627,6 +629,7 @@ namespace MrbRadical
             Renderer r;
             if (s_RendererCache.TryGetValue(id, out r)) return r;
             r = go.GetComponent<Renderer>();
+            if (s_RendererCache.Count >= kMaxCacheEntries) s_RendererCache.Clear();
             s_RendererCache[id] = r;
             return r;
         }
@@ -774,21 +777,37 @@ namespace MrbRadical
             int prev;
             if (s_SortingOrderCache.TryGetValue(id, out prev) && prev == order) return;
             r.sortingOrder = order;
+            if (s_SortingOrderCache.Count >= kMaxCacheEntries) s_SortingOrderCache.Clear();
             s_SortingOrderCache[id] = order;
         }
 
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        public static void SetAnimSprite(SpriteRenderer sr, Sprite sprite, ref Sprite lastSprite, ref byte hasLastSprite)
+        public static void SetOtherSprite(SpriteRenderer sr, Sprite sprite)
         {
-            if (!s_AnimWrites)
+            sr.sprite = sprite;
+            int next = s_ExternalSpriteGen + 1;
+            s_ExternalSpriteGen = next <= 0 ? 1 : next;
+        }
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public static void SetAnimSprite(SpriteRenderer sr, Sprite sprite, ref Sprite lastSprite, ref int lastState)
+        {
+            if (!s_AnimWrites || lastState < 0)
             {
                 sr.sprite = sprite;
                 return;
             }
-            if (hasLastSprite != 0 && object.ReferenceEquals(lastSprite, sprite)) return;
+            if (lastState == 0 && !object.ReferenceEquals(sr, null) && !object.ReferenceEquals(sr.GetComponent<Animator>(), null))
+            {
+                lastState = -1;
+                sr.sprite = sprite;
+                return;
+            }
+            int gen = s_ExternalSpriteGen;
+            if (lastState == gen && object.ReferenceEquals(lastSprite, sprite)) return;
             sr.sprite = sprite;
             lastSprite = sprite;
-            hasLastSprite = 1;
+            lastState = gen;
         }
 
         // ---- Wave 2: MRB_PERF_UI_GUARDS ----
@@ -992,6 +1011,7 @@ namespace MrbRadical
             int prev;
             if (s_CanvasSortOrderCache.TryGetValue(id, out prev) && prev == order) return;
             c.sortingOrder = order;
+            if (s_CanvasSortOrderCache.Count >= kMaxCacheEntries) s_CanvasSortOrderCache.Clear();
             s_CanvasSortOrderCache[id] = order;
         }
 
@@ -1038,20 +1058,6 @@ namespace MrbRadical
         }
 
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        public static void SleepAudioManagerIfIdle(Behaviour am, float lockDur, float loopDur, float lastLock)
-        {
-            if (s_AudioIdle && lockDur <= 0f && loopDur <= 0f && lastLock <= 0f && am.enabled)
-                am.enabled = false;
-        }
-
-        [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        public static void WakeAudioManagerIfBusy(Behaviour am, float lockDur, float loopDur, float lastLock)
-        {
-            if (s_AudioIdle && (lockDur > 0f || loopDur > 0f || lastLock > 0f) && !am.enabled)
-                am.enabled = true;
-        }
-
-        [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public static float GetAudioPitch(AudioSource src)
         {
             if (!s_AudioIdle || object.ReferenceEquals(src, null)) return src.pitch;
@@ -1059,6 +1065,7 @@ namespace MrbRadical
             float p;
             if (s_AudioPitchCache.TryGetValue(id, out p)) return p;
             p = src.pitch;
+            if (s_AudioPitchCache.Count >= kMaxCacheEntries) s_AudioPitchCache.Clear();
             s_AudioPitchCache[id] = p;
             return p;
         }
@@ -1077,6 +1084,7 @@ namespace MrbRadical
                 float prev;
                 if (s_AudioPitchCache.TryGetValue(id, out prev) && FloatExactEqual(prev, value)) return;
                 src.pitch = value;
+                if (s_AudioPitchCache.Count >= kMaxCacheEntries) s_AudioPitchCache.Clear();
                 s_AudioPitchCache[id] = value;
             }
             else
@@ -1100,6 +1108,7 @@ namespace MrbRadical
                 float prev;
                 if (s_AudioVolumeCache.TryGetValue(id, out prev) && FloatExactEqual(prev, value)) return;
                 src.volume = value;
+                if (s_AudioVolumeCache.Count >= kMaxCacheEntries) s_AudioVolumeCache.Clear();
                 s_AudioVolumeCache[id] = value;
             }
             else
