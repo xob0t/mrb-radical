@@ -30,7 +30,7 @@ namespace Radical
 
 namespace MrbRadical
 {
-    public static class MrbPerf
+    public static partial class MrbPerf
     {
         static bool s_EnvInit;
         static bool s_Booted;
@@ -123,10 +123,12 @@ namespace MrbRadical
         static void OnSceneUnloaded(Scene scene)
         {
             s_RendererCache.Clear();
+            if (scene == s_WallScene) s_Walls = null;
         }
 
         static void ApplyScenePolicies(Scene scene)
         {
+            PrepareWalls(scene);
             if (!s_Level85VertexLights) return;
             if (!string.Equals(scene.name, "Level 8-5", StringComparison.Ordinal)) return;
 
