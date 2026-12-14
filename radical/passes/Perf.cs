@@ -12,6 +12,12 @@
 //     and caches constant-string LayerMask.NameToLayer via MrbPerf.CachedNameToLayer(slot, name).
 //   - P7b: ParticleCheck.LateUpdate early-returns via MrbPerf.ShouldSkipParticleCheck when particleCount == 0.
 //   - P7c: SpriteManager.Update / CheckSprites route GetComponent<Renderer>() through MrbPerf.GetCachedRenderer.
+//   - Crowd CPU cuts (independently toggleable at runtime via MRB_PERF_* env vars):
+//     - Pixel rounding: Toolbox.AdaptToPixelPerfect & ShadowMaker.Animate Math.Round(..., 2) -> MrbPerf.RoundPixel.
+//     - Shadow materials: ShadowMaker.Awake / ChangeReflection .material -> MrbPerf.GetShadowMaterial / SetShadowMaterial.
+//     - Enemy viewport: Enemy.UpdateAI computes Camera.main.WorldToViewportPoint lazily only on branches that read it.
+//     - Quaternion & ShadowMaker fast paths: ShadowMaker.Animate Euler + unchanged-write skipping,
+//       Character.LateUpdate eulerAngles.z == 180f -> MrbPerf.IsEulerZ180, Quaternion.Euler(Vector3.zero) -> MrbPerf.EulerZero.
 using System;
 using System.Collections.Generic;
 using System.Linq;
@@ -62,13 +68,893 @@ static class Perf
         int n = 0;
         n += HookBoot(module, perfType, changed, log, errors);
         n += HookBcg(module, perfType, changed, log, errors);
+        n += HookEnemyViewport(module, perfType, changed, log, errors);
         n += RewriteStringHashes(module, perfType, changed, log, errors);
         n += HookWallQueries(module, perfType, changed, log, errors);
+        n += HookPixelRounding(module, perfType, changed, log, errors);
+        n += HookShadowMaterials(module, perfType, changed, log, errors);
+        n += HookQuaternionFast(module, perfType, scope, changed, log, errors);
         n += HookParticleCheck(module, perfType, changed, log, errors);
         n += HookSpriteManager(module, perfType, changed, log, errors);
 
         PlatformStubs.CheckStacks(changed, "perf", errors);
         return n;
+    }
+
+    static int HookPixelRounding(ModuleDefinition module, TypeReference perfType, HashSet<MethodDefinition> changed,
+                                 List<string> log, List<string> errors)
+    {
+        int count = 0;
+        MethodReference wrapper = null;
+        foreach (string name in new[] { "Toolbox", "ShadowMaker" })
+        {
+            string method = name == "Toolbox" ? "AdaptToPixelPerfect" : "Animate";
+            int expected = name == "Toolbox" ? 2 : 3;
+            var type = module.GetType(name);
+            var m = type == null ? null : type.Methods.SingleOrDefault(x => x.Name == method);
+            int found = 0;
+            if (m != null && m.HasBody)
+            {
+                foreach (Instruction ins in m.Body.Instructions)
+                {
+                    var call = ins.Operand as MethodReference;
+                    if (ins.OpCode != OpCodes.Call || call == null ||
+                        call.FullName != "System.Double System.Math::Round(System.Double,System.Int32)" ||
+                        ins.Previous == null || ins.Previous.OpCode != OpCodes.Ldc_I4_2)
+                        continue;
+                    if (wrapper == null)
+                    {
+                        wrapper = new MethodReference("RoundPixel", call.ReturnType, perfType) { HasThis = false };
+                        foreach (var p in call.Parameters)
+                            wrapper.Parameters.Add(new ParameterDefinition(p.ParameterType));
+                    }
+                    ins.Operand = wrapper;
+                    changed.Add(m);
+                    found++;
+                }
+            }
+            if (found != expected)
+                errors.Add("perf pixel rounding: expected " + expected + " in " + name + "." + method + ", found " + found);
+            count += found;
+        }
+        log.Add("perf pixel rounding: " + count + " coordinate and shadow calls");
+        return count;
+    }
+
+    static int HookShadowMaterials(ModuleDefinition module, TypeReference perfType, HashSet<MethodDefinition> changed,
+                                   List<string> log, List<string> errors)
+    {
+        TypeDefinition sm = module.GetType("ShadowMaker");
+        FieldDefinition srField = sm == null ? null : sm.Fields.SingleOrDefault(f => f.Name == "sprite_renderer");
+        MethodDefinition awake = sm == null ? null : sm.Methods.SingleOrDefault(m => m.Name == "Awake" && !m.HasParameters && m.HasBody);
+        MethodDefinition changeRefl = sm == null ? null : sm.Methods.SingleOrDefault(m => m.Name == "ChangeReflection" && m.Parameters.Count == 2 && m.HasBody);
+        if (sm == null || srField == null || awake == null || changeRefl == null)
+        {
+            errors.Add("perf shadow mat: NO MATCH (ShadowMaker.Awake/ChangeReflection/sprite_renderer)");
+            return 0;
+        }
+
+        int getCount = 0;
+        MethodReference getMatRef = null;
+        foreach (Instruction ins in awake.Body.Instructions)
+        {
+            var call = ins.Operand as MethodReference;
+            if (ins.OpCode != OpCodes.Callvirt || call == null ||
+                call.FullName != "UnityEngine.Material UnityEngine.Renderer::get_material()")
+                continue;
+            if (ins.Previous == null || ins.Previous.OpCode != OpCodes.Ldfld ||
+                !ReferenceEquals(ins.Previous.Operand, srField))
+            {
+                errors.Add("perf shadow mat: unexpected get_material receiver in ShadowMaker.Awake");
+                continue;
+            }
+            if (getMatRef == null)
+            {
+                getMatRef = new MethodReference("GetShadowMaterial", call.ReturnType, perfType) { HasThis = false };
+                getMatRef.Parameters.Add(new ParameterDefinition(srField.FieldType));
+            }
+            ins.OpCode = OpCodes.Call;
+            ins.Operand = getMatRef;
+            changed.Add(awake);
+            getCount++;
+        }
+
+        int setCount = 0;
+        MethodReference setMatRef = null;
+        foreach (Instruction ins in changeRefl.Body.Instructions)
+        {
+            var call = ins.Operand as MethodReference;
+            if (ins.OpCode != OpCodes.Callvirt || call == null ||
+                call.FullName != "System.Void UnityEngine.Renderer::set_material(UnityEngine.Material)")
+                continue;
+            if (setMatRef == null)
+            {
+                setMatRef = new MethodReference("SetShadowMaterial", module.TypeSystem.Void, perfType) { HasThis = false };
+                setMatRef.Parameters.Add(new ParameterDefinition(srField.FieldType));
+                setMatRef.Parameters.Add(new ParameterDefinition(call.Parameters[0].ParameterType));
+            }
+            ins.OpCode = OpCodes.Call;
+            ins.Operand = setMatRef;
+            changed.Add(changeRefl);
+            setCount++;
+        }
+
+        if (getCount != 1 || setCount != 2)
+            errors.Add("perf shadow mat: expected 1 get + 2 set, found " + getCount + " get + " + setCount + " set");
+        log.Add("perf shadow mat: rewrote " + getCount + " get_material (Awake) + " + setCount + " set_material (ChangeReflection)");
+        return getCount + setCount;
+    }
+
+    static bool IsCall(Instruction ins, string fullName)
+    {
+        if (ins == null || (ins.OpCode != OpCodes.Call && ins.OpCode != OpCodes.Callvirt)) return false;
+        var mr = ins.Operand as MethodReference;
+        return mr != null && mr.FullName == fullName;
+    }
+
+    static bool IsLdfld(Instruction ins, string fullName)
+    {
+        if (ins == null || (ins.OpCode != OpCodes.Ldfld && ins.OpCode != OpCodes.Ldflda)) return false;
+        var fr = ins.Operand as FieldReference;
+        return fr != null && fr.FullName == fullName;
+    }
+
+    static VariableDefinition GetLocVar(MethodBody body, Instruction ins)
+    {
+        if (ins == null) return null;
+        var v = ins.Operand as VariableDefinition;
+        if (v != null) return v;
+        Code c = ins.OpCode.Code;
+        if (c == Code.Ldloc_0 || c == Code.Stloc_0) return body.Variables[0];
+        if (c == Code.Ldloc_1 || c == Code.Stloc_1) return body.Variables[1];
+        if (c == Code.Ldloc_2 || c == Code.Stloc_2) return body.Variables[2];
+        if (c == Code.Ldloc_3 || c == Code.Stloc_3) return body.Variables[3];
+        return null;
+    }
+
+    static bool IsFloatConst(Instruction ins, float value)
+    {
+        return ins != null && ins.OpCode == OpCodes.Ldc_R4 && ins.Operand is float && (float)ins.Operand == value;
+    }
+
+    static bool IsIntConst(Instruction ins, int value)
+    {
+        if (ins == null) return false;
+        Code c = ins.OpCode.Code;
+        if (c == Code.Ldc_I4) return ins.Operand is int && (int)ins.Operand == value;
+        if (c == Code.Ldc_I4_S) return ins.Operand is sbyte && (sbyte)ins.Operand == value;
+        if (c == Code.Ldc_I4_M1) return value == -1;
+        if (c == Code.Ldc_I4_0) return value == 0;
+        if (c == Code.Ldc_I4_1) return value == 1;
+        if (c == Code.Ldc_I4_2) return value == 2;
+        if (c == Code.Ldc_I4_3) return value == 3;
+        if (c == Code.Ldc_I4_4) return value == 4;
+        if (c == Code.Ldc_I4_5) return value == 5;
+        if (c == Code.Ldc_I4_6) return value == 6;
+        if (c == Code.Ldc_I4_7) return value == 7;
+        if (c == Code.Ldc_I4_8) return value == 8;
+        return false;
+    }
+
+    static int HookEnemyViewport(ModuleDefinition module, TypeReference perfType, HashSet<MethodDefinition> changed,
+                                 List<string> log, List<string> errors)
+    {
+        TypeDefinition enemy = module.GetType("Enemy");
+        MethodDefinition m = enemy == null ? null : enemy.Methods.SingleOrDefault(x => x.Name == "UpdateAI" && !x.HasParameters && x.HasBody);
+        if (m == null)
+        {
+            errors.Add("perf enemy viewport: NO MATCH (Enemy.UpdateAI)");
+            return 0;
+        }
+
+        MethodBody body = m.Body;
+        Repairs.Cleanup.LongBranches(body);
+        var ins = body.Instructions;
+
+        var vpCalls = new List<int>();
+        for (int i = 0; i < ins.Count; i++)
+        {
+            if (IsCall(ins[i], "UnityEngine.Vector3 UnityEngine.Camera::WorldToViewportPoint(UnityEngine.Vector3)"))
+                vpCalls.Add(i);
+        }
+        if (vpCalls.Count != 1)
+        {
+            errors.Add("perf enemy viewport: expected 1 WorldToViewportPoint in Enemy.UpdateAI, found " + vpCalls.Count);
+            return 0;
+        }
+
+        int ci = vpCalls[0];
+        if (ci < 5 || ci + 1 >= ins.Count ||
+            !IsCall(ins[ci - 5], "UnityEngine.Camera UnityEngine.Camera::get_main()") ||
+            ins[ci - 4].OpCode != OpCodes.Ldarg_0 ||
+            !IsLdfld(ins[ci - 3], "UnityEngine.GameObject Character::ground_box") ||
+            !IsCall(ins[ci - 2], "UnityEngine.Transform UnityEngine.GameObject::get_transform()") ||
+            !IsCall(ins[ci - 1], "UnityEngine.Vector3 UnityEngine.Transform::get_position()"))
+        {
+            errors.Add("perf enemy viewport: unexpected eager WorldToViewportPoint sequence in Enemy.UpdateAI");
+            return 0;
+        }
+
+        VariableDefinition vpVar = GetLocVar(body, ins[ci + 1]);
+        if (vpVar == null || vpVar.VariableType.FullName != "UnityEngine.Vector3")
+        {
+            errors.Add("perf enemy viewport: expected Vector3 stloc after WorldToViewportPoint");
+            return 0;
+        }
+        var groundBoxField = (FieldReference)ins[ci - 3].Operand;
+
+        // Collect EVERY instruction touching vpVar so we never miss a read.
+        var vpUses = new List<int>();
+        for (int i = 0; i < ins.Count; i++)
+        {
+            if (ReferenceEquals(GetLocVar(body, ins[i]), vpVar))
+                vpUses.Add(i);
+        }
+        if (vpUses.Count != 7 || vpUses[0] != ci + 1)
+        {
+            errors.Add("perf enemy viewport: expected 7 uses of viewport local (1 store + 6 loads), found " + vpUses.Count);
+            return 0;
+        }
+
+        // Site 1: if (vector2.y > 1f && !is_visible && hard_punched) { ForceDestroy(); return; }
+        int s1 = vpUses[1];
+        if (s1 != ci + 2 || s1 + 12 >= ins.Count ||
+            !IsLdfld(ins[s1 + 1], "System.Single UnityEngine.Vector3::y") ||
+            !IsFloatConst(ins[s1 + 2], 1f) ||
+            ins[s1 + 3].OpCode != OpCodes.Ble_Un ||
+            ins[s1 + 4].OpCode != OpCodes.Ldarg_0 ||
+            !IsLdfld(ins[s1 + 5], "System.Boolean Character::is_visible") ||
+            ins[s1 + 6].OpCode != OpCodes.Brtrue ||
+            ins[s1 + 7].OpCode != OpCodes.Ldarg_0 ||
+            !IsLdfld(ins[s1 + 8], "System.Boolean Character::hard_punched") ||
+            ins[s1 + 9].OpCode != OpCodes.Brfalse ||
+            !IsCall(ins[s1 + 11], "System.Void Character::ForceDestroy()") ||
+            !ReferenceEquals(ins[s1 + 3].Operand, ins[s1 + 6].Operand) ||
+            !ReferenceEquals(ins[s1 + 3].Operand, ins[s1 + 9].Operand))
+        {
+            errors.Add("perf enemy viewport: Site 1 mismatch in Enemy.UpdateAI");
+            return 0;
+        }
+        Instruction s1Next = (Instruction)ins[s1 + 3].Operand;
+        var isVisibleField = (FieldReference)ins[s1 + 5].Operand;
+        var hardPunchedField = (FieldReference)ins[s1 + 8].Operand;
+
+        // Site 2: else if (punched && (vector2.x > screen_limit || vector2.x < 1f - screen_limit) && !IsBoss())
+        int s2 = vpUses[2];
+        if (s2 < 3 || s2 + 14 >= ins.Count ||
+            vpUses[3] != s2 + 5 ||
+            ins[s2 - 3].OpCode != OpCodes.Ldarg_0 ||
+            !IsLdfld(ins[s2 - 2], "System.Boolean Character::punched") ||
+            ins[s2 - 1].OpCode != OpCodes.Brfalse ||
+            !IsLdfld(ins[s2 + 1], "System.Single UnityEngine.Vector3::x") ||
+            !IsLdfld(ins[s2 + 3], "System.Single Enemy::screen_limit") ||
+            ins[s2 + 4].OpCode != OpCodes.Bgt ||
+            !ReferenceEquals(ins[s2 + 4].Operand, ins[s2 + 12]) ||
+            !IsLdfld(ins[s2 + 6], "System.Single UnityEngine.Vector3::x") ||
+            ins[s2 + 11].OpCode != OpCodes.Ble_Un && ins[s2 + 11].OpCode != OpCodes.Bge_Un ||
+            ins[s2 + 12].OpCode != OpCodes.Ldarg_0 ||
+            !IsCall(ins[s2 + 13], "System.Boolean Character::IsBoss()") ||
+            ins[s2 + 14].OpCode != OpCodes.Brtrue ||
+            !ReferenceEquals(ins[s2 - 1].Operand, ins[s2 + 14].Operand))
+        {
+            errors.Add("perf enemy viewport: Site 2 mismatch in Enemy.UpdateAI");
+            return 0;
+        }
+        Instruction s2Else = (Instruction)ins[s2 - 1].Operand;
+        var isBossRef = (MethodReference)ins[s2 + 13].Operand;
+
+        // Site 3: if (... && (vector2.x < 0f || vector2.x > 1f) && (anim_info.IsName("Idle") || anim_info.IsName("Walk")) && ai_type != CRAZY_KNIFE)
+        int s3 = vpUses[4];
+        if (s3 + 22 >= ins.Count ||
+            vpUses[5] != s3 + 4 ||
+            !IsLdfld(ins[s3 + 1], "System.Single UnityEngine.Vector3::x") ||
+            !IsFloatConst(ins[s3 + 2], 0f) ||
+            ins[s3 + 3].OpCode != OpCodes.Blt ||
+            !ReferenceEquals(ins[s3 + 3].Operand, ins[s3 + 8]) ||
+            !IsLdfld(ins[s3 + 5], "System.Single UnityEngine.Vector3::x") ||
+            !IsFloatConst(ins[s3 + 6], 1f) ||
+            ins[s3 + 7].OpCode != OpCodes.Ble_Un ||
+            ins[s3 + 8].OpCode != OpCodes.Ldarg_0 ||
+            !IsLdfld(ins[s3 + 9], "UnityEngine.AnimatorStateInfo Character::anim_info") ||
+            ins[s3 + 10].OpCode != OpCodes.Ldstr || (string)ins[s3 + 10].Operand != "Idle" ||
+            !IsCall(ins[s3 + 11], "System.Boolean UnityEngine.AnimatorStateInfo::IsName(System.String)") ||
+            ins[s3 + 12].OpCode != OpCodes.Brtrue ||
+            !ReferenceEquals(ins[s3 + 12].Operand, ins[s3 + 18]) ||
+            ins[s3 + 13].OpCode != OpCodes.Ldarg_0 ||
+            !IsLdfld(ins[s3 + 14], "UnityEngine.AnimatorStateInfo Character::anim_info") ||
+            ins[s3 + 15].OpCode != OpCodes.Ldstr || (string)ins[s3 + 15].Operand != "Walk" ||
+            !IsCall(ins[s3 + 16], "System.Boolean UnityEngine.AnimatorStateInfo::IsName(System.String)") ||
+            ins[s3 + 17].OpCode != OpCodes.Brfalse ||
+            ins[s3 + 18].OpCode != OpCodes.Ldarg_0 ||
+            !IsLdfld(ins[s3 + 19], "AI/Type Enemy::ai_type") ||
+            !IsIntConst(ins[s3 + 20], 55) ||
+            ins[s3 + 21].OpCode != OpCodes.Beq ||
+            !ReferenceEquals(ins[s3 + 7].Operand, ins[s3 + 17].Operand) ||
+            !ReferenceEquals(ins[s3 + 7].Operand, ins[s3 + 21].Operand))
+        {
+            errors.Add("perf enemy viewport: Site 3 mismatch in Enemy.UpdateAI");
+            return 0;
+        }
+        Instruction s3Else = (Instruction)ins[s3 + 7].Operand;
+        int s3ElseIdx = ins.IndexOf(s3Else);
+        if (vpUses[6] <= s3 + 21 || vpUses[6] >= s3ElseIdx)
+        {
+            errors.Add("perf enemy viewport: 6th viewport read not inside Site 3 body");
+            return 0;
+        }
+
+        // Capture instruction anchors before mutating the list.
+        Instruction vpStart = ins[ci - 5];
+        Instruction vpStore = ins[ci + 1];
+        Instruction s1Anchor = ins[s1];
+        Instruction[] s1Remove = new[] { ins[s1 + 4], ins[s1 + 5], ins[s1 + 6], ins[s1 + 7], ins[s1 + 8], ins[s1 + 9] };
+        Instruction s2Anchor = ins[s2];
+        Instruction s3Anchor = ins[s3];
+        Instruction s3Blt = ins[s3 + 3];
+        Instruction s3Body = ins[s3 + 22];
+        var animInfoField = (FieldReference)ins[s3 + 9].Operand;
+        var isNameRef = (MethodReference)ins[s3 + 11].Operand;
+        var aiTypeField = (FieldReference)ins[s3 + 19].Operand;
+        Instruction[] s3Remove = new Instruction[14];
+        for (int k = 0; k < 14; k++) s3Remove[k] = ins[s3 + 8 + k];
+
+        var hasVp = new VariableDefinition(module.TypeSystem.Boolean);
+        body.Variables.Add(hasVp);
+        body.InitLocals = true;
+
+        var deadVpEnabled = new MethodReference("DeadViewportEnabled", module.TypeSystem.Boolean, perfType) { HasThis = false };
+        var ensureVp = new MethodReference("EnsureViewport", module.TypeSystem.Void, perfType) { HasThis = false };
+        ensureVp.Parameters.Add(new ParameterDefinition(new ByReferenceType(vpVar.VariableType)));
+        ensureVp.Parameters.Add(new ParameterDefinition(new ByReferenceType(module.TypeSystem.Boolean)));
+        ensureVp.Parameters.Add(new ParameterDefinition(groundBoxField.FieldType));
+
+        ILProcessor il = body.GetILProcessor();
+
+        // 1) Site 3: check ai_type != 55 and (IsName("Idle") || IsName("Walk")) before EnsureViewport + V_8.x test.
+        Instruction ensure3 = il.Create(OpCodes.Ldloca, vpVar);
+        var s3Added = new[]
+        {
+            il.Create(OpCodes.Ldarg_0),
+            il.Create(OpCodes.Ldfld, aiTypeField),
+            il.Create(OpCodes.Ldc_I4_S, (sbyte)55),
+            il.Create(OpCodes.Beq, s3Else),
+            il.Create(OpCodes.Ldarg_0),
+            il.Create(OpCodes.Ldflda, animInfoField),
+            il.Create(OpCodes.Ldstr, "Idle"),
+            il.Create(OpCodes.Call, isNameRef),
+            il.Create(OpCodes.Brtrue, ensure3),
+            il.Create(OpCodes.Ldarg_0),
+            il.Create(OpCodes.Ldflda, animInfoField),
+            il.Create(OpCodes.Ldstr, "Walk"),
+            il.Create(OpCodes.Call, isNameRef),
+            il.Create(OpCodes.Brfalse, s3Else),
+            ensure3,
+            il.Create(OpCodes.Ldloca, hasVp),
+            il.Create(OpCodes.Ldarg_0),
+            il.Create(OpCodes.Ldfld, groundBoxField),
+            il.Create(OpCodes.Call, ensureVp),
+        };
+        foreach (Instruction x in s3Added) il.InsertBefore(s3Anchor, x);
+        Retarget(body, s3Anchor, s3Added[0]);
+        s3Blt.Operand = s3Body;
+        foreach (Instruction x in s3Remove) il.Remove(x);
+
+        // 2) Site 2: check !IsBoss() then EnsureViewport right before V_8.x test (already guarded by punched).
+        var s2Added = new[]
+        {
+            il.Create(OpCodes.Ldarg_0),
+            il.Create(OpCodes.Call, isBossRef),
+            il.Create(OpCodes.Brtrue, s2Else),
+            il.Create(OpCodes.Ldloca, vpVar),
+            il.Create(OpCodes.Ldloca, hasVp),
+            il.Create(OpCodes.Ldarg_0),
+            il.Create(OpCodes.Ldfld, groundBoxField),
+            il.Create(OpCodes.Call, ensureVp),
+        };
+        foreach (Instruction x in s2Added) il.InsertBefore(s2Anchor, x);
+        Retarget(body, s2Anchor, s2Added[0]);
+
+        // 3) Site 1: check !is_visible && hard_punched BEFORE EnsureViewport + V_8.y > 1f test.
+        var s1Added = new[]
+        {
+            il.Create(OpCodes.Ldarg_0),
+            il.Create(OpCodes.Ldfld, isVisibleField),
+            il.Create(OpCodes.Brtrue, s1Next),
+            il.Create(OpCodes.Ldarg_0),
+            il.Create(OpCodes.Ldfld, hardPunchedField),
+            il.Create(OpCodes.Brfalse, s1Next),
+            il.Create(OpCodes.Ldloca, vpVar),
+            il.Create(OpCodes.Ldloca, hasVp),
+            il.Create(OpCodes.Ldarg_0),
+            il.Create(OpCodes.Ldfld, groundBoxField),
+            il.Create(OpCodes.Call, ensureVp),
+        };
+        foreach (Instruction x in s1Added) il.InsertBefore(s1Anchor, x);
+        Retarget(body, s1Anchor, s1Added[0]);
+        foreach (Instruction x in s1Remove) il.Remove(x);
+
+        // 4) Eager site: skip WorldToViewportPoint when DeadViewportEnabled() is true; when false, run eagerly and set hasVp = true.
+        var eagerPrefix = new[]
+        {
+            il.Create(OpCodes.Ldc_I4_0),
+            il.Create(OpCodes.Stloc, hasVp),
+            il.Create(OpCodes.Call, deadVpEnabled),
+            il.Create(OpCodes.Brtrue, s1Added[0]),
+        };
+        foreach (Instruction x in eagerPrefix) il.InsertBefore(vpStart, x);
+        Retarget(body, vpStart, eagerPrefix[0]);
+        il.InsertAfter(vpStore, il.Create(OpCodes.Stloc, hasVp));
+        il.InsertAfter(vpStore, il.Create(OpCodes.Ldc_I4_1));
+
+        changed.Add(m);
+        log.Add("perf enemy viewport: guarded Enemy.UpdateAI WorldToViewportPoint lazily across all 3 use sites (6 reads)");
+        return 1;
+    }
+
+    static int HookQuaternionFast(ModuleDefinition module, TypeReference perfType, AssemblyNameReference compatScope,
+                                  HashSet<MethodDefinition> changed, List<string> log, List<string> errors)
+    {
+        int total = 0;
+        total += HookShadowMakerFast(module, perfType, compatScope, changed, log, errors);
+        total += HookCharacterLateUpdateEuler(module, perfType, changed, log, errors);
+        total += HookEulerZero(module, perfType, changed, log, errors);
+        return total;
+    }
+
+    static int HookShadowMakerFast(ModuleDefinition module, TypeReference perfType, AssemblyNameReference compatScope,
+                                   HashSet<MethodDefinition> changed, List<string> log, List<string> errors)
+    {
+        TypeDefinition sm = module.GetType("ShadowMaker");
+        if (sm == null)
+        {
+            errors.Add("perf quat shadow: NO MATCH (ShadowMaker)");
+            return 0;
+        }
+        FieldDefinition srField = sm.Fields.SingleOrDefault(f => f.Name == "sprite_renderer");
+        FieldDefinition reflField = sm.Fields.SingleOrDefault(f => f.Name == "reflection_renderer");
+        MethodDefinition animate = sm.Methods.SingleOrDefault(m => m.Name == "Animate" && m.Parameters.Count == 5 && m.HasBody);
+        MethodDefinition init = sm.Methods.SingleOrDefault(m => m.Name == "Init" && m.Parameters.Count == 1 && m.HasBody);
+        MethodDefinition changeRefl = sm.Methods.SingleOrDefault(m => m.Name == "ChangeReflection" && m.Parameters.Count == 2 && m.HasBody);
+        if (srField == null || reflField == null || animate == null || init == null || changeRefl == null)
+        {
+            errors.Add("perf quat shadow: missing ShadowMaker fields/methods");
+            return 0;
+        }
+
+        // Add private [NotSerialized] MrbShadowCache mrbShadowCache field to ShadowMaker.
+        var cacheType = new TypeReference(Compat, "MrbShadowCache", module, compatScope, true);
+        var cacheField = new FieldDefinition("mrbShadowCache", FieldAttributes.Private | FieldAttributes.NotSerialized, cacheType);
+        sm.Fields.Add(cacheField);
+
+        var cacheByRef = new ByReferenceType(cacheType);
+        var resetCache = new MethodReference("ResetShadowCache", module.TypeSystem.Void, perfType) { HasThis = false };
+        resetCache.Parameters.Add(new ParameterDefinition(cacheByRef));
+
+        // Invalidate cache in Init, ChangeReflection, and OnEnable.
+        MethodDefinition onEnable = sm.Methods.SingleOrDefault(m => m.Name == "OnEnable" && !m.HasParameters);
+        if (onEnable == null)
+        {
+            onEnable = new MethodDefinition("OnEnable", MethodAttributes.Private | MethodAttributes.HideBySig, module.TypeSystem.Void);
+            var eil = onEnable.Body.GetILProcessor();
+            eil.Append(eil.Create(OpCodes.Ldarg_0));
+            eil.Append(eil.Create(OpCodes.Ldflda, cacheField));
+            eil.Append(eil.Create(OpCodes.Call, resetCache));
+            eil.Append(eil.Create(OpCodes.Ret));
+            sm.Methods.Add(onEnable);
+            changed.Add(onEnable);
+        }
+        else if (onEnable.HasBody)
+        {
+            PrependShadowReset(onEnable, cacheField, resetCache);
+            changed.Add(onEnable);
+        }
+        PrependShadowReset(init, cacheField, resetCache);
+        changed.Add(init);
+        PrependShadowReset(changeRefl, cacheField, resetCache);
+        changed.Add(changeRefl);
+
+        MethodBody body = animate.Body;
+        Repairs.Cleanup.LongBranches(body);
+        var ins = body.Instructions;
+
+        ParameterDefinition spriteParam = animate.Parameters[0];
+        ParameterDefinition dirParam = animate.Parameters[2];
+        ParameterDefinition rotParam = animate.Parameters[3];
+        ParameterDefinition scaleParam = animate.Parameters[4];
+        TypeReference quatType = rotParam.ParameterType;
+        TypeReference vec3Type = scaleParam.ParameterType;
+        TypeReference srType = srField.FieldType;
+        TypeReference compType = null;
+        FieldReference vec3XField = null;
+
+        // Locate reflection_renderer boundary (only ShadowType writes before this use mrbShadowCache).
+        Instruction reflIns = null;
+        for (int i = 0; i < ins.Count; i++)
+        {
+            if (ins[i].OpCode == OpCodes.Ldfld && ReferenceEquals(ins[i].Operand, reflField))
+            {
+                reflIns = ins[i];
+                break;
+            }
+        }
+        if (reflIns == null)
+        {
+            errors.Add("perf quat shadow: NO MATCH (reflection_renderer anchor in ShadowMaker.Animate)");
+            return 0;
+        }
+
+        // Build helper references.
+        var rot284Ref = new MethodReference("ShadowLocalRotation284", quatType, perfType) { HasThis = false };
+        rot284Ref.Parameters.Add(new ParameterDefinition(quatType));
+
+        var rot288Ref = new MethodReference("ShadowLocalRotation288", quatType, perfType) { HasThis = false };
+        rot288Ref.Parameters.Add(new ParameterDefinition(quatType));
+        rot288Ref.Parameters.Add(new ParameterDefinition(module.TypeSystem.Int32));
+        rot288Ref.Parameters.Add(new ParameterDefinition(module.TypeSystem.Single));
+
+        var rotReflRef = new MethodReference("ShadowReflectionRotation", quatType, perfType) { HasThis = false };
+        rotReflRef.Parameters.Add(new ParameterDefinition(quatType));
+        rotReflRef.Parameters.Add(new ParameterDefinition(module.TypeSystem.Int32));
+
+        ILProcessor il = body.GetILProcessor();
+
+        // 1) Replace the 3x Quaternion.Euler(284f, rot.eulerAngles.y, rot.eulerAngles.z) blocks.
+        int count284 = 0;
+        for (int i = 0; i + 11 < ins.Count; i++)
+        {
+            if (!IsFloatConst(ins[i], 284f)) continue;
+            if (ins[i + 1].OpCode == OpCodes.Ldarga_S && ReferenceEquals(ins[i + 1].Operand, rotParam) &&
+                IsCall(ins[i + 2], "UnityEngine.Vector3 UnityEngine.Quaternion::get_eulerAngles()") &&
+                GetLocVar(body, ins[i + 3]) != null &&
+                ReferenceEquals(GetLocVar(body, ins[i + 4]), GetLocVar(body, ins[i + 3])) &&
+                IsLdfld(ins[i + 5], "System.Single UnityEngine.Vector3::y") &&
+                ins[i + 6].OpCode == OpCodes.Ldarga_S && ReferenceEquals(ins[i + 6].Operand, rotParam) &&
+                IsCall(ins[i + 7], "UnityEngine.Vector3 UnityEngine.Quaternion::get_eulerAngles()") &&
+                GetLocVar(body, ins[i + 8]) != null &&
+                ReferenceEquals(GetLocVar(body, ins[i + 9]), GetLocVar(body, ins[i + 8])) &&
+                IsLdfld(ins[i + 10], "System.Single UnityEngine.Vector3::z") &&
+                IsCall(ins[i + 11], "UnityEngine.Quaternion UnityEngine.Quaternion::Euler(System.Single,System.Single,System.Single)"))
+            {
+                Instruction anchor = ins[i];
+                Instruction[] old = new Instruction[12];
+                for (int k = 0; k < 12; k++) old[k] = ins[i + k];
+                Instruction loadRot = il.Create(OpCodes.Ldarg, rotParam);
+                Instruction callRot = il.Create(OpCodes.Call, rot284Ref);
+                il.InsertBefore(anchor, loadRot);
+                il.InsertBefore(anchor, callRot);
+                Retarget(body, anchor, loadRot);
+                foreach (Instruction x in old) il.Remove(x);
+                count284++;
+                i += 1;
+            }
+        }
+
+        // 2) Replace the 1x Quaternion.Euler(288f, rot.eulerAngles.y, ...) block (WEAPON).
+        int count288 = 0;
+        for (int i = 0; i + 24 < ins.Count; i++)
+        {
+            if (!IsFloatConst(ins[i], 288f)) continue;
+            if (ins[i + 1].OpCode == OpCodes.Ldarga_S && ReferenceEquals(ins[i + 1].Operand, rotParam) &&
+                IsCall(ins[i + 2], "UnityEngine.Vector3 UnityEngine.Quaternion::get_eulerAngles()") &&
+                IsLdfld(ins[i + 5], "System.Single UnityEngine.Vector3::y") &&
+                ins[i + 6].OpCode == OpCodes.Ldarg_3 &&
+                ins[i + 7].OpCode == OpCodes.Conv_R4 &&
+                ins[i + 8].OpCode == OpCodes.Ldarga_S && ReferenceEquals(ins[i + 8].Operand, scaleParam) &&
+                IsLdfld(ins[i + 9], "System.Single UnityEngine.Vector3::x") &&
+                ins[i + 10].OpCode == OpCodes.Bne_Un &&
+                IsFloatConst(ins[i + 11], 360f) &&
+                IsCall(ins[i + 13], "UnityEngine.Vector3 UnityEngine.Quaternion::get_eulerAngles()") &&
+                IsLdfld(ins[i + 16], "System.Single UnityEngine.Vector3::z") &&
+                ins[i + 17].OpCode == OpCodes.Sub &&
+                ins[i + 18].OpCode == OpCodes.Br &&
+                IsCall(ins[i + 20], "UnityEngine.Vector3 UnityEngine.Quaternion::get_eulerAngles()") &&
+                IsLdfld(ins[i + 23], "System.Single UnityEngine.Vector3::z") &&
+                IsCall(ins[i + 24], "UnityEngine.Quaternion UnityEngine.Quaternion::Euler(System.Single,System.Single,System.Single)"))
+            {
+                vec3XField = (FieldReference)ins[i + 9].Operand;
+                Instruction anchor = ins[i];
+                Instruction[] old = new Instruction[25];
+                for (int k = 0; k < 25; k++) old[k] = ins[i + k];
+                Instruction loadRot = il.Create(OpCodes.Ldarg, rotParam);
+                il.InsertBefore(anchor, loadRot);
+                il.InsertBefore(anchor, il.Create(OpCodes.Ldarg, dirParam));
+                il.InsertBefore(anchor, il.Create(OpCodes.Ldarga, scaleParam));
+                il.InsertBefore(anchor, il.Create(OpCodes.Ldfld, vec3XField));
+                il.InsertBefore(anchor, il.Create(OpCodes.Call, rot288Ref));
+                Retarget(body, anchor, loadRot);
+                foreach (Instruction x in old) il.Remove(x);
+                count288++;
+                break;
+            }
+        }
+
+        // 3) Replace the 1x reflection_renderer Quaternion.Euler(e.x, e.y, dir_x * e.z) block.
+        int countRefl = 0;
+        int reflIdx = ins.IndexOf(reflIns);
+        for (int i = reflIdx; i + 16 < ins.Count; i++)
+        {
+            VariableDefinition eVar = GetLocVar(body, ins[i + 2]);
+            if (ins[i].OpCode == OpCodes.Ldarga_S && ReferenceEquals(ins[i].Operand, rotParam) &&
+                IsCall(ins[i + 1], "UnityEngine.Vector3 UnityEngine.Quaternion::get_eulerAngles()") &&
+                eVar != null &&
+                ReferenceEquals(GetLocVar(body, ins[i + 6]), eVar) &&
+                IsLdfld(ins[i + 7], "System.Single UnityEngine.Vector3::x") &&
+                ReferenceEquals(GetLocVar(body, ins[i + 8]), eVar) &&
+                IsLdfld(ins[i + 9], "System.Single UnityEngine.Vector3::y") &&
+                ins[i + 10].OpCode == OpCodes.Ldarg_3 &&
+                ins[i + 11].OpCode == OpCodes.Conv_R4 &&
+                ReferenceEquals(GetLocVar(body, ins[i + 12]), eVar) &&
+                IsLdfld(ins[i + 13], "System.Single UnityEngine.Vector3::z") &&
+                ins[i + 14].OpCode == OpCodes.Mul &&
+                IsCall(ins[i + 15], "UnityEngine.Quaternion UnityEngine.Quaternion::Euler(System.Single,System.Single,System.Single)"))
+            {
+                // Verify eVar has no other uses.
+                int eUses = 0;
+                for (int k = 0; k < ins.Count; k++)
+                    if (ReferenceEquals(GetLocVar(body, ins[k]), eVar)) eUses++;
+                if (eUses != 4)
+                {
+                    errors.Add("perf quat shadow: unexpected reflection euler local uses: " + eUses);
+                    break;
+                }
+                Instruction[] oldHead = new[] { ins[i], ins[i + 1], ins[i + 2] };
+                Instruction keepFirst = ins[i + 3];
+                Instruction[] oldTail = new Instruction[10];
+                for (int k = 0; k < 10; k++) oldTail[k] = ins[i + 6 + k];
+                Instruction tailAnchor = oldTail[0];
+                Instruction loadRot = il.Create(OpCodes.Ldarg, rotParam);
+                il.InsertBefore(tailAnchor, loadRot);
+                il.InsertBefore(tailAnchor, il.Create(OpCodes.Ldarg, dirParam));
+                il.InsertBefore(tailAnchor, il.Create(OpCodes.Call, rotReflRef));
+                Retarget(body, oldHead[0], keepFirst);
+                Retarget(body, tailAnchor, loadRot);
+                foreach (Instruction x in oldHead) il.Remove(x);
+                foreach (Instruction x in oldTail) il.Remove(x);
+                countRefl++;
+                break;
+            }
+        }
+
+        // 4) Rewrite unchanged-write-skipping setters before reflection_renderer.
+        reflIdx = ins.IndexOf(reflIns);
+        int getTfCount = 0;
+        for (int i = 0; i < reflIdx; i++)
+        {
+            if (IsCall(ins[i], "UnityEngine.Transform UnityEngine.Component::get_transform()"))
+            {
+                if (i == 0 || ins[i - 1].OpCode != OpCodes.Ldarg_0)
+                {
+                    errors.Add("perf quat shadow: unexpected get_transform receiver in ShadowMaker.Animate");
+                    continue;
+                }
+                compType = ((MethodReference)ins[i].Operand).DeclaringType;
+                ins[i].OpCode = OpCodes.Nop;
+                ins[i].Operand = null;
+                getTfCount++;
+            }
+        }
+        if (compType == null)
+        {
+            errors.Add("perf quat shadow: failed to resolve UnityEngine.Component type");
+            return 0;
+        }
+
+        var setSpriteRef = new MethodReference("SetShadowSprite", module.TypeSystem.Void, perfType) { HasThis = false };
+        setSpriteRef.Parameters.Add(new ParameterDefinition(srType));
+        setSpriteRef.Parameters.Add(new ParameterDefinition(spriteParam.ParameterType));
+        setSpriteRef.Parameters.Add(new ParameterDefinition(cacheByRef));
+
+        var setFlipXRef = new MethodReference("SetShadowFlipX", module.TypeSystem.Void, perfType) { HasThis = false };
+        setFlipXRef.Parameters.Add(new ParameterDefinition(srType));
+        setFlipXRef.Parameters.Add(new ParameterDefinition(module.TypeSystem.Boolean));
+        setFlipXRef.Parameters.Add(new ParameterDefinition(cacheByRef));
+
+        var setPosRef = new MethodReference("SetShadowLocalPos", module.TypeSystem.Void, perfType) { HasThis = false };
+        setPosRef.Parameters.Add(new ParameterDefinition(compType));
+        setPosRef.Parameters.Add(new ParameterDefinition(vec3Type));
+        setPosRef.Parameters.Add(new ParameterDefinition(cacheByRef));
+
+        var setRotRef = new MethodReference("SetShadowLocalRot", module.TypeSystem.Void, perfType) { HasThis = false };
+        setRotRef.Parameters.Add(new ParameterDefinition(compType));
+        setRotRef.Parameters.Add(new ParameterDefinition(quatType));
+        setRotRef.Parameters.Add(new ParameterDefinition(cacheByRef));
+
+        var setScaleRef = new MethodReference("SetShadowLocalScale", module.TypeSystem.Void, perfType) { HasThis = false };
+        setScaleRef.Parameters.Add(new ParameterDefinition(compType));
+        setScaleRef.Parameters.Add(new ParameterDefinition(vec3Type));
+        setScaleRef.Parameters.Add(new ParameterDefinition(cacheByRef));
+
+        int cSprite = 0, cFlipX = 0, cPos = 0, cRot = 0, cScale = 0;
+        var setterTargets = new List<Tuple<Instruction, MethodReference>>();
+        for (int i = 0; i < reflIdx; i++)
+        {
+            Instruction cur = ins[i];
+            if (IsCall(cur, "System.Void UnityEngine.SpriteRenderer::set_sprite(UnityEngine.Sprite)"))
+            { setterTargets.Add(Tuple.Create(cur, setSpriteRef)); cSprite++; }
+            else if (IsCall(cur, "System.Void UnityEngine.SpriteRenderer::set_flipX(System.Boolean)"))
+            { setterTargets.Add(Tuple.Create(cur, setFlipXRef)); cFlipX++; }
+            else if (IsCall(cur, "System.Void UnityEngine.Transform::set_localPosition(UnityEngine.Vector3)"))
+            { setterTargets.Add(Tuple.Create(cur, setPosRef)); cPos++; }
+            else if (IsCall(cur, "System.Void UnityEngine.Transform::set_localRotation(UnityEngine.Quaternion)"))
+            { setterTargets.Add(Tuple.Create(cur, setRotRef)); cRot++; }
+            else if (IsCall(cur, "System.Void UnityEngine.Transform::set_localScale(UnityEngine.Vector3)"))
+            { setterTargets.Add(Tuple.Create(cur, setScaleRef)); cScale++; }
+        }
+        foreach (var pair in setterTargets)
+        {
+            Instruction callIns = pair.Item1;
+            Instruction loadThis = il.Create(OpCodes.Ldarg_0);
+            il.InsertBefore(callIns, loadThis);
+            Retarget(body, callIns, loadThis);
+            il.InsertBefore(callIns, il.Create(OpCodes.Ldflda, cacheField));
+            callIns.OpCode = OpCodes.Call;
+            callIns.Operand = pair.Item2;
+        }
+
+        if (count284 != 3 || count288 != 1 || countRefl != 1 ||
+            getTfCount != 9 || cSprite != 1 || cFlipX != 2 || cPos != 4 || cRot != 4 || cScale != 1)
+        {
+            errors.Add("perf quat shadow: count mismatch (284=" + count284 + ", 288=" + count288 +
+                       ", refl=" + countRefl + ", getTf=" + getTfCount + ", sprite=" + cSprite +
+                       ", flipX=" + cFlipX + ", pos=" + cPos + ", rot=" + cRot + ", scale=" + cScale + ")");
+        }
+        changed.Add(animate);
+        log.Add("perf quat shadow: rewrote " + count284 + "x284 + " + count288 + "x288 + " + countRefl +
+                "xRefl Euler and " + setterTargets.Count + " cached ShadowMaker.Animate setters (9 get_transform elided)");
+        return count284 + count288 + countRefl + setterTargets.Count;
+    }
+
+    static void PrependShadowReset(MethodDefinition method, FieldDefinition cacheField, MethodReference resetCache)
+    {
+        ILProcessor il = method.Body.GetILProcessor();
+        Instruction first = method.Body.Instructions[0];
+        Instruction ldThis = il.Create(OpCodes.Ldarg_0);
+        il.InsertBefore(first, ldThis);
+        Retarget(method.Body, first, ldThis);
+        il.InsertBefore(first, il.Create(OpCodes.Ldflda, cacheField));
+        il.InsertBefore(first, il.Create(OpCodes.Call, resetCache));
+    }
+
+    static int HookCharacterLateUpdateEuler(ModuleDefinition module, TypeReference perfType, HashSet<MethodDefinition> changed,
+                                            List<string> log, List<string> errors)
+    {
+        TypeDefinition ch = module.GetType("Character");
+        MethodDefinition m = ch == null ? null : ch.Methods.SingleOrDefault(x => x.Name == "LateUpdate" && !x.HasParameters && x.HasBody);
+        if (m == null)
+        {
+            errors.Add("perf quat char: NO MATCH (Character.LateUpdate)");
+            return 0;
+        }
+
+        MethodBody body = m.Body;
+        Repairs.Cleanup.LongBranches(body);
+        var ins = body.Instructions;
+        ILProcessor il = body.GetILProcessor();
+
+        int found = 0;
+        for (int i = 0; i + 8 < ins.Count; i++)
+        {
+            if (!IsCall(ins[i], "UnityEngine.Quaternion UnityEngine.Transform::get_rotation()")) continue;
+            VariableDefinition qVar = GetLocVar(body, ins[i + 1]);
+            VariableDefinition eVar = GetLocVar(body, ins[i + 4]);
+            if (qVar == null || eVar == null) continue;
+            if (!ReferenceEquals(GetLocVar(body, ins[i + 2]), qVar)) continue;
+            if (!IsCall(ins[i + 3], "UnityEngine.Vector3 UnityEngine.Quaternion::get_eulerAngles()")) continue;
+            if (!ReferenceEquals(GetLocVar(body, ins[i + 5]), eVar)) continue;
+            if (!IsLdfld(ins[i + 6], "System.Single UnityEngine.Vector3::z")) continue;
+            if (!IsFloatConst(ins[i + 7], 180f)) continue;
+            if (ins[i + 8].OpCode != OpCodes.Bne_Un) continue;
+
+            // Verify qVar and eVar have no other uses.
+            int qUses = 0, eUses = 0;
+            for (int k = 0; k < ins.Count; k++)
+            {
+                if (ReferenceEquals(GetLocVar(body, ins[k]), qVar)) qUses++;
+                if (ReferenceEquals(GetLocVar(body, ins[k]), eVar)) eUses++;
+            }
+            if (qUses != 2 || eUses != 2) continue;
+
+            var getRot = (MethodReference)ins[i].Operand;
+            var is180 = new MethodReference("IsEulerZ180", module.TypeSystem.Boolean, perfType) { HasThis = false };
+            is180.Parameters.Add(new ParameterDefinition(getRot.ReturnType));
+
+            Instruction target = (Instruction)ins[i + 8].Operand;
+            Instruction anchor = ins[i + 1];
+            Instruction[] old = new Instruction[8];
+            for (int k = 0; k < 8; k++) old[k] = ins[i + 1 + k];
+
+            Instruction callIs180 = il.Create(OpCodes.Call, is180);
+            il.InsertBefore(anchor, callIs180);
+            il.InsertBefore(anchor, il.Create(OpCodes.Brfalse, target));
+            Retarget(body, anchor, callIs180);
+            foreach (Instruction x in old) il.Remove(x);
+
+            changed.Add(m);
+            found++;
+        }
+
+        if (found != 1)
+            errors.Add("perf quat char: expected 1 eulerAngles.z == 180f in Character.LateUpdate, found " + found);
+        log.Add("perf quat char: rewrote " + found + " Character.LateUpdate eulerAngles.z == 180f -> MrbPerf.IsEulerZ180");
+        return found;
+    }
+
+    static int HookEulerZero(ModuleDefinition module, TypeReference perfType, HashSet<MethodDefinition> changed,
+                             List<string> log, List<string> errors)
+    {
+        int total = 0;
+        int updateBoxes = 0;
+        MethodReference eulerZero = null;
+
+        foreach (TypeDefinition t in AssemblyRefs.AllTypes(module.Types))
+        {
+            foreach (MethodDefinition m in t.Methods)
+            {
+                if (!m.HasBody || m.Body.Instructions.Count < 2) continue;
+                var ins = m.Body.Instructions;
+
+                // Quick scan before building target set.
+                bool any = false;
+                for (int i = 1; i < ins.Count; i++)
+                {
+                    if (IsCall(ins[i], "UnityEngine.Quaternion UnityEngine.Quaternion::Euler(UnityEngine.Vector3)") &&
+                        IsCall(ins[i - 1], "UnityEngine.Vector3 UnityEngine.Vector3::get_zero()"))
+                    {
+                        any = true;
+                        break;
+                    }
+                }
+                if (!any) continue;
+
+                var targets = new HashSet<Instruction>();
+                for (int i = 0; i < ins.Count; i++)
+                {
+                    var tgt = ins[i].Operand as Instruction;
+                    if (tgt != null) targets.Add(tgt);
+                    var tgts = ins[i].Operand as Instruction[];
+                    if (tgts != null)
+                        for (int j = 0; j < tgts.Length; j++) targets.Add(tgts[j]);
+                }
+                if (m.Body.HasExceptionHandlers)
+                {
+                    foreach (ExceptionHandler eh in m.Body.ExceptionHandlers)
+                    {
+                        if (eh.TryStart != null) targets.Add(eh.TryStart);
+                        if (eh.TryEnd != null) targets.Add(eh.TryEnd);
+                        if (eh.HandlerStart != null) targets.Add(eh.HandlerStart);
+                        if (eh.HandlerEnd != null) targets.Add(eh.HandlerEnd);
+                        if (eh.FilterStart != null) targets.Add(eh.FilterStart);
+                    }
+                }
+
+                bool mod = false;
+                for (int i = 1; i < ins.Count; i++)
+                {
+                    if (!IsCall(ins[i], "UnityEngine.Quaternion UnityEngine.Quaternion::Euler(UnityEngine.Vector3)")) continue;
+                    if (!IsCall(ins[i - 1], "UnityEngine.Vector3 UnityEngine.Vector3::get_zero()")) continue;
+                    if (targets.Contains(ins[i])) continue;
+
+                    if (eulerZero == null)
+                    {
+                        var mr = (MethodReference)ins[i].Operand;
+                        eulerZero = new MethodReference("EulerZero", mr.ReturnType, perfType) { HasThis = false };
+                    }
+                    ins[i - 1].OpCode = OpCodes.Nop;
+                    ins[i - 1].Operand = null;
+                    ins[i].OpCode = OpCodes.Call;
+                    ins[i].Operand = eulerZero;
+                    mod = true;
+                    total++;
+                    if (t.FullName == "Character" && m.Name == "UpdateBoxes") updateBoxes++;
+                }
+                if (mod) changed.Add(m);
+            }
+        }
+
+        if (updateBoxes != 1 || total == 0)
+            errors.Add("perf euler zero: expected 1 in Character.UpdateBoxes (got " + updateBoxes + "), total=" + total);
+        log.Add("perf euler zero: rewrote " + total + " Quaternion.Euler(Vector3.zero) calls (" + updateBoxes + " in Character.UpdateBoxes)");
+        return total;
     }
 
     // Restrict the hook to the two wall recovery probes in each fixed step.
