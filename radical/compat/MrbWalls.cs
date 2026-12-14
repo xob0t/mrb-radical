@@ -26,7 +26,7 @@ namespace MrbRadical
         {
             s_Walls = null;
             string mode;
-            try { mode = Environment.GetEnvironmentVariable("MRB_WALL_CAST"); }
+            try { mode = Environment.GetEnvironmentVariable("RADICAL_MRB_WALL_CAST"); }
             catch (Exception) { return; }
             s_CheckWalls = mode == "check";
             if (mode != "1" && !s_CheckWalls) return;
