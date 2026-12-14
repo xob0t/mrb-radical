@@ -73,13 +73,15 @@
         "Platform",
         "Animators",
         "Play",
-        "Perf"
+        "Perf",
+        "VitaInput"
       ]
     },
     {
       "name": "Rewired_Core",
       "passes": [
-        "Platform"
+        "Platform",
+        "VitaInput"
       ]
     },
     {
