@@ -474,9 +474,9 @@ python -I <radical>/tools/vita-console/run.py --host <host> game \
 # 6. Summarize frames.tsv
 python -I <radical>/tools/frames.py work/vita/perf/<run>/frames.tsv <lo>-<hi>
 
-# 7. Capture the Vita supplements below before regenerating the list.
+# 7. Capture the Vita supplements below to regenerate the base list. Then apply section 12.
 # Add --reuse if the eight PC traces already match this player and these routes.
-RADICAL_ROOT=<radical> MRB_PLAYER=<u2 player> python -I tools/first_use_list.py --device-traces work/vita-level-2-2/first-use-trace.tsv \
+RADICAL_ROOT=<radical> MRB_PLAYER=<u2 player> python -I tools/first_use_list.py --out work/base.txt --device-traces work/vita-level-2-2/first-use-trace.tsv \
     work/vita-level-7-3/first-use-trace.tsv \
     work/vita-level-5-2/first-use-trace.tsv \
     work/vita-level-5-5/first-use-trace.tsv \
@@ -575,3 +575,46 @@ Raw physics and delivery logs differed on 631 of 1,126 lines in 7-3 and 147 of 1
 - On the bound texture pack, header reuse cut reads taking at least 5 ms from 62 to 2 across four traced starts. Separate unprofiled trials reduced Survival 6 frame 444 from 113.47 to 36.04 ms and 3-2 frame 206 from 93.84 to 40.62 ms. All 44 RGBA pairs matched. The first Survival 6 pair differed on 423 of 1,124 physics lines with 55 versus 57 audio sources. A PC replay with two additional allocations reproduced the logged hashes. Both repeat arms matched the original off hashes.
 
 The measurements used per-run overrides in separate test packages. They do not measure the combined defaults in a newly built VPK. Offline packaging on Radical `3386b3ee` verified 301 precompiled shaders, including the existing 300 and the grid fragment. The generated ARM code and shader cache match the corresponding test inputs. No extra CDRAM reservation or audio priming is enabled by this change.
+
+## 12. Keeping first-use textures ready in Level 6-2
+
+A texture can be read during scene prewarm and still be needed for the first visible draw in play. In 6-2 the original list marked seven such textures `LP`. The loader discarded their staged data at the end of the load. All seven uploads then coincided with missed refreshes. A PC capture without prewarm or a first-use list matched all 62 texture keys and first-draw frames in a separate Vita trace. The first-use trace numbers the draw one frame after the upload row in `frames.tsv`.
+
+The supplement promotes 41 existing texture rows from `LP` to `L` and adds 15 packed textures (447,825 stored bytes). It skips any texture whose object appears in the scene's run-phase object trace. The broader variant changed object construction order and 499 of 2,004 raw PC physics records despite matching states. The conservative set covers the seven stalls and eight of ten textures first drawn at trace frame 207. It leaves the other two objects to be constructed during play.
+
+The second pass lists eight HUD object reads (8,444 bytes) with flag `S`, including nested objects. This reads the serialized bytes ahead of use and leaves construction to the normal load.
+
+### Reproduction
+
+Run the [base list generator](#9-reproducing-these-measurements) with the previous traces as above, writing to `work/base.txt` with `--out`. Alternatively extract the LF list at MRB `0040110` (SHA-256 prefix `28240f39`). Use the same U2 player, PC assembly, texture manifest and locally staged slim data as the Vita build. Use separate empty work directories. As in section 10, start `Level 6-2` with the bot, god mode, skip and seed 1986 for 1,200 frames.
+
+1. On the full PC data use `RADICAL_WINDOW=hidden`, `RADICAL_AUDIO=null`, `RADICAL_AUDIO_CLOCK=frames`, `RADICAL_FIXED_DT=60`, `RADICAL_FIXED_DISPLAY=960x544`, `RADICAL_SPRITE_ONEPASS_LIGHTS=1`, `RADICAL_MRB_WALL_CAST=1`, `RADICAL_FIRST_USE=none` and `RADICAL_SCENE_PREWARM=0`. Set `RADICAL_FIRST_USE_TRACE` to the absolute path of `work/draw.tsv`.
+2. Run the first command below. For the second trace use normal prewarm on the locally staged data with its required texture pack. Keep the fixed simulation, use section 11's Vita lighting and header settings, point `RADICAL_FIRST_USE` at the absolute path of `work/tex.txt` and capture `work/objects.tsv`.
+3. Run the second command. The tool keys textures and objects separately by file and path ID. It preserves existing ordering and appends the new entries within the selected scene. Repeating the same supplement gives identical output.
+
+```sh
+python -I tools/supplement_first_use.py --scene "Level 6-2" --manifest work/textures/pack/manifest.bin \
+    --base work/base.txt --draws work/draw.tsv --out work/tex.txt
+python -I tools/supplement_first_use.py --scene "Level 6-2" --manifest work/textures/pack/manifest.bin \
+    --base work/base.txt --draws work/draw.tsv --objects work/objects.tsv --out radical/vita/radical-first-use.txt
+```
+
+### Measurements
+
+In one test VPK, the original and texture-only lists ran in off/on/on/off order with the 24-pixel grid, NEON, extended geometry coverage, header reuse and block reservation enabled. The extra geometry and reservation switches were experimental. The list was the only input changed between arms. All timing runs used separate processes without captures or profiling. CPU excludes GPU wait.
+
+| 6-2 frames | Original | Texture supplement |
+| --- | ---: | ---: |
+| Load at 123 | 7,855 ms | 7,508 ms |
+| Total 123-1199 | 26,223 ms | 25,562 ms |
+| Missed refreshes 130-1199 | 23 | 7 |
+| Frame 206 | 199.36 ms | 85.48 ms |
+| Mean frame 304-1199 | 16.83 ms | 16.68 ms |
+| Mean CPU / wait 304-1199 | 12.93 / 3.67 ms | 12.60 / 3.86 ms |
+| Missed refreshes 304-1199 | 8 | 0 |
+
+Each of the seven uploads at 449, 499, 585, 643, 679, 721 and 825 fell from 43-66 ms to 16-19 ms on average. Reservation moved one CDRAM block allocation to load on the supplemented list only. Two later texture-only runs with reservation disabled still had zero missed refreshes from 304, though frame 585 took 39.2 ms. Load times varied. Minimum free user memory fell from 177 to 173 MiB and recovered to 177 by the end. The second original run had one 1.05 ms audio output gap at frame 810.
+
+In a separate comparison with reservation disabled, adding the eight `S` rows reduced the total at 204-210 from 172.09 / 173.69 ms to 150.28 / 150.19 ms and missed refreshes from three to two in both runs. Frame 206 still took 68.49 / 58.75 ms. Both arms missed zero refreshes from 304. Load-inclusive totals at 123-1199 averaged 25.73 / 25.54 s. These runs were sequential, so the load-time difference is inconclusive. Minimum free user memory was 171 / 173 MiB with the object rows, ending at 173 / 177 MiB. Peak CDRAM and LPDDR usage stayed at 67.09 and 8 MiB respectively. No mixer underruns, runtime shader misses or texture spill occurred across the list trials.
+
+Both hardware comparisons matched 22 full RGBA pairs, all 1,200 path states, 1,797 raw physics and delivery records and the per-frame workload, including object loads. The revised list read eight objects ahead and constructed none early. Both variants against the original on PC matched all 1,200 states, 2,004 physics records and 15 images per pair, with zero measured file I/O for those eight objects in the final trace. The existing `Enemy.Update` exception at frame 254 persists. PC also retained the same two unsupported Vorbis clip errors. The final list has 9,726 entries across 48 scenes (633,330 bytes LF, SHA-256 prefix `bbdf0b25`). Only Level 6-2 changes.
