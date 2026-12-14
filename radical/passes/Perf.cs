@@ -25,8 +25,7 @@
 //     - MRB_PERF_UI_GUARDS: PlayerGUI.Refresh, Syringue.Update, Toolbox.UpdateGame timer text,
 //       PlayerScore.Update score/combo text & Hurry, FadeInOut.Update alpha, Canvas.sortingOrder,
 //       and UnityEngine.UI.CanvasScaler screen-unchanged guard.
-//     - MRB_PERF_AUDIO_IDLE: AudioManager self-sleep when idle, AudioSource pitch/volume guards,
-//       and GameManager.Update idle ambiances loop skip.
+//     - MRB_PERF_AUDIO_IDLE: AudioSource pitch/volume guards and GameManager.Update idle ambiances loop skip.
 using System;
 using System.Collections.Generic;
 using System.Linq;
