@@ -160,11 +160,13 @@ static class Perf
     static readonly HashSet<string> AnimTwoArg = new HashSet<string> { "SetBool", "SetFloat", "SetInteger" };
     static readonly HashSet<string> AnimOneArg = new HashSet<string> { "GetBool", "GetFloat", "GetInteger", "SetTrigger", "ResetTrigger" };
 
+    static readonly string[] DamageFlags = { "StateArmor", "StateDefault", "StateDamaged1", "StateDamaged2", "StateDamaged3" };
+
     static int RewriteStringHashes(ModuleDefinition module, TypeReference perfType, HashSet<MethodDefinition> changed,
                                    List<string> log, List<string> errors)
     {
         int animSetCount = 0, animGetCount = 0, stateIsNameCount = 0, layerCount = 0;
-        var characterWrites = new Dictionary<string, Instruction>();
+        var characterWrites = new Dictionary<string, List<Instruction>>();
         var layerSlots = new Dictionary<string, int>(StringComparer.Ordinal);
         MethodReference cachedNameToLayer = null;
         MethodReference stateIsHash = null;
@@ -276,12 +278,17 @@ static class Perf
                             strIns.OpCode = OpCodes.Ldc_I4;
                             strIns.Operand = AnimatorStringToHash(s);
                             ins.Operand = intMr;
+                            bool damage = DamageFlags.Contains(s);
                             if (t.FullName == "Character" && m.Name == "Animate" && !m.HasParameters &&
-                                (mr.Name == "SetBool" || mr.Name == "SetInteger"))
+                                (mr.Name == "SetBool" || mr.Name == "SetInteger" || damage))
                             {
-                                if (characterWrites.ContainsKey(s)) errors.Add("perf character: duplicate setter " + s);
-                                else characterWrites.Add(s, ins);
+                                List<Instruction> sites;
+                                if (!characterWrites.TryGetValue(s, out sites))
+                                    characterWrites.Add(s, sites = new List<Instruction>());
+                                sites.Add(ins);
                             }
+                            else if (damage && !(t.FullName == "Character" && m.Name == "EjectArmor" && !m.HasParameters))
+                                errors.Add("perf character: unexpected writer of " + s + " in " + m.FullName);
                             animSetCount++;
                             mod = true;
                         }
@@ -324,33 +331,43 @@ static class Perf
         return (animSetCount + animGetCount + stateIsNameCount + layerCount) > 0 ? 1 : 0;
     }
 
-    // Animate is the sole writer of these discrete parameters between Start/Rebind and
-    // OnDisable. Some controllers use Jump, Land or Throw as self-resetting triggers.
-    // Leave those, floats (including curve bindings) and any future parameters alone.
+    // Animate writes the five binary damage weights on two mutually exclusive paths.
+    // EjectArmor also writes two of them. Keep those rare writes unconditional and
+    // invalidate the same mask before them. Leave triggers and other floats alone.
+    // MRB gets its Animator on the Character itself. Animate checks a nonzero current
+    // state before these writes. No independent Animator disable, controller swap,
+    // rebind outside Start or animation curve writes these parameters in this build.
     static void CacheCharacterWrites(ModuleDefinition module, TypeReference perfType,
-                                     Dictionary<string, Instruction> writes, HashSet<MethodDefinition> changed,
+                                     Dictionary<string, List<Instruction>> writes, HashSet<MethodDefinition> changed,
                                      List<string> log, List<string> errors)
     {
-        string[] names = {
+        string[] names = new[] {
             "Grounded", "Combo", "Punch", "Hited", "Struck", "Punched", "Ejected", "Bounce",
             "Focus", "Grab", "Catched", "CatchedBack", "CatchedUp", "Run", "Dash", "Pick",
             "Block", "Special", "Berserk", "Invulnerability", "Charge", "Life", "Slide"
-        };
+        }.Concat(DamageFlags).ToArray();
         TypeDefinition character = module.GetType("Character");
         Func<string, MethodDefinition> find = name => character == null ? null :
             character.Methods.SingleOrDefault(m => m.Name == name && !m.HasParameters && m.HasBody);
         var animate = find("Animate");
         var start = find("Start");
         var disable = find("OnDisable");
-        if (animate == null || start == null || disable == null || names.Length > 32)
+        var eject = find("EjectArmor");
+        if (animate == null || start == null || disable == null || eject == null || names.Length > 32)
         {
-            errors.Add("perf character: expected Character.Animate, Start, OnDisable and at most 32 parameters");
+            errors.Add("perf character: expected Character.Animate, Start, OnDisable, EjectArmor and at most 32 parameters");
             return;
         }
-        if (names.Any(name => !writes.ContainsKey(name)))
+        foreach (string name in names)
         {
-            errors.Add("perf character: missing Animate setters: " + string.Join(", ", names.Where(n => !writes.ContainsKey(n))));
-            return;
+            List<Instruction> sites;
+            bool damage = DamageFlags.Contains(name);
+            if (!writes.TryGetValue(name, out sites) || sites.Count != (damage ? 2 : 1) ||
+                (damage && sites.Any(site => ((MethodReference)site.Operand).Name != "SetFloat")))
+            {
+                errors.Add("perf character: unexpected Animate setters for " + name);
+                return;
+            }
         }
 
         // Keep the shadows on each character. A separate validity bit handles the first
@@ -363,7 +380,7 @@ static class Perf
         };
         var known = addField("Known");
         var flags = addField("Flags");
-        foreach (var method in new[] { start, disable })
+        foreach (var method in new[] { start, disable, eject })
         {
             var entry = method.Body.GetILProcessor();
             var first = method.Body.Instructions[0];
@@ -380,9 +397,9 @@ static class Perf
         var wrappers = new Dictionary<string, MethodReference>();
         for (int i = 0; i < names.Length; i++)
         {
-            var call = writes[names[i]];
-            var setter = (MethodReference)call.Operand;
-            var previous = setter.Name == "SetBool" ? flags : addField(names[i]);
+            var sites = writes[names[i]];
+            var setter = (MethodReference)sites[0].Operand;
+            var previous = setter.Name == "SetInteger" ? addField(names[i]) : flags;
             MethodReference wrapper;
             if (!wrappers.TryGetValue(setter.Name, out wrapper))
             {
@@ -395,15 +412,18 @@ static class Perf
                 wrappers.Add(setter.Name, wrapper);
             }
 
-            var first = il.Create(OpCodes.Ldarg_0);
-            il.InsertBefore(call, first);
-            Retarget(animate.Body, call, first);
-            il.InsertBefore(call, il.Create(OpCodes.Ldflda, known));
-            il.InsertBefore(call, il.Create(OpCodes.Ldarg_0));
-            il.InsertBefore(call, il.Create(OpCodes.Ldflda, previous));
-            il.InsertBefore(call, il.Create(OpCodes.Ldc_I4, 1 << i));
-            call.OpCode = OpCodes.Call;
-            call.Operand = wrapper;
+            foreach (var call in sites)
+            {
+                var first = il.Create(OpCodes.Ldarg_0);
+                il.InsertBefore(call, first);
+                Retarget(animate.Body, call, first);
+                il.InsertBefore(call, il.Create(OpCodes.Ldflda, known));
+                il.InsertBefore(call, il.Create(OpCodes.Ldarg_0));
+                il.InsertBefore(call, il.Create(OpCodes.Ldflda, previous));
+                il.InsertBefore(call, il.Create(OpCodes.Ldc_I4, 1 << i));
+                call.OpCode = OpCodes.Call;
+                call.Operand = wrapper;
+            }
         }
         changed.Add(animate);
         log.Add("perf character: " + names.Length + " discrete Animate parameters write on change");
