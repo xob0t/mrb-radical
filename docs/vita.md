@@ -1,6 +1,6 @@
 # Mother Russia Bleeds on the PS Vita (Radical)
 
-Mother Russia Bleeds (`MRBR00001`, dn2cpp ARMv7, from U2's Unity 6000.3.23f1 player) builds, stages, boots, and runs all 49 scenes (34 story levels, `Level 8-6`, all 10 Survival arenas, `Menu`, `Loading`, `EndScore`, and `Credits`) plus persistent Vita saves on Vita3K with 190 precompiled Cg shaders (`app0:shader-cache.bin`, `0` compile failures, `0` runtime misses), whole-texture substitution, and native Vita pad mapping through Rewired.
+Mother Russia Bleeds (`MRBR00001`, dn2cpp ARMv7, from U2's Unity 6000.3.23f1 player) builds, stages, boots, and runs all 49 scenes (34 story levels, `Level 8-6`, all 10 Survival arenas, `Menu`, `Loading`, `EndScore`, and `Credits`) plus persistent Vita saves on Vita3K. The original all-scene run used 190 precompiled Cg shaders (`app0:shader-cache.bin`, `0` compile failures, `0` runtime misses), whole-texture substitution, and native Vita pad mapping through Rewired. The [latest hardware comparison](vita-perf.md#10-vita-sprite-spotlight-clipping) used 300 precompiled shader entries.
 
 ## Repeat it
 
@@ -45,7 +45,10 @@ The `vita` block configures:
 - `platform`: `WindowsPlayer` (matches U2's player data and Rewired's Windows fallback hardware definitions)
 - `cg_programs`: `cg/cg-programs.txt`
 - `gc_time_slice_ms`: `3`
-- `env`: `RADICAL_AUDIO_PRELOAD=0`, `RADICAL_AUDIO_KEEP_COMPRESSED=1` (defers clip decoding to first play and keeps decoded clips compressed in memory so MRB's audio bank fits comfortably in the 128 MiB C heap)
+- The pack sets four Vita environment variables in `env`.
+  - `RADICAL_AUDIO_PRELOAD=0` and `RADICAL_AUDIO_KEEP_COMPRESSED=1` defer decoding to first play and keep clip data compressed to fit the 128 MiB C heap.
+  - `RADICAL_MRB_WALL_CAST=1` enables the port's wall cast optimization.
+  - `RADICAL_SPRITE_SPOT_SCISSOR=1` enables [spotlight clipping](vita-perf.md#10-vita-sprite-spotlight-clipping).
 
 ## Textures
 

@@ -22,7 +22,8 @@
     "env": {
       "RADICAL_AUDIO_PRELOAD": "0",
       "RADICAL_AUDIO_KEEP_COMPRESSED": "1",
-      "RADICAL_MRB_WALL_CAST": "1"
+      "RADICAL_MRB_WALL_CAST": "1",
+      "RADICAL_SPRITE_SPOT_SCISSOR": "1"
     }
   },
   "assemblies": [
