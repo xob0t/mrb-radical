@@ -12,6 +12,14 @@
 //   - P7c: GetCachedRenderer caches Renderer lookups for SpriteManager.Update / CheckSprites.
 //   - P7d: Caps Time.maximumDeltaTime to 0.06f on Vita ONLY (max 3 physics steps/frame at 50 Hz fixedDeltaTime,
 //     preventing real-time FixedUpdate catch-up spirals). Override with MRB_MAX_DELTA_TIME=<sec> (0 disables).
+//   - Crowd CPU cuts (all lossless, default ON, independently toggleable via env):
+//     - MRB_PERF_PIXEL_ROUND: guarded binary64 two-decimal nearest-even rounding for Toolbox.AdaptToPixelPerfect
+//       and ShadowMaker.Animate.
+//     - MRB_PERF_SHADOW_SHARED_MAT: use sharedMaterial in ShadowMaker.Awake / ChangeReflection (no per-actor clones).
+//     - MRB_PERF_DEAD_VIEWPORT: compute Camera.main.WorldToViewportPoint lazily in Enemy.UpdateAI only on branches
+//       that actually read it.
+//     - MRB_PERF_QUAT_FAST: identity fast paths for Quaternion Euler conversions in ShadowMaker.Animate,
+//       Character.LateUpdate, and Quaternion.Euler(Vector3.zero), plus unchanged-write skipping in ShadowMaker.Animate.
 using System;
 using System.Collections.Generic;
 using System.Globalization;
@@ -30,6 +38,21 @@ namespace Radical
 
 namespace MrbRadical
 {
+    public struct MrbShadowCache
+    {
+        public int mask;
+        public Sprite sprite;
+        public bool flipX;
+        public float posX;
+        public float posY;
+        public float posZ;
+        public Quaternion rot;
+        public float scaleX;
+        public float scaleY;
+        public float scaleZ;
+        public Transform transform;
+    }
+
     public static partial class MrbPerf
     {
         static bool s_EnvInit;
@@ -38,10 +61,239 @@ namespace MrbRadical
         static bool s_SkipNeutralBcg = true;
         static bool s_Level85VertexLights;
         static float s_MaxDeltaTime;
+        static bool s_PixelRound = true;
+        static bool s_ShadowSharedMat = true;
+        static bool s_DeadViewport = true;
+        static bool s_QuatFast = true;
+
+        static bool s_ShadowQuatsInit;
+        static Quaternion s_Shadow284;
+        static Quaternion s_Shadow288;
+        static Quaternion s_Shadow288Flip;
 
         static int[] s_LayerCache = new int[64];
         static bool s_LayerCacheInit;
         static readonly Dictionary<int, Renderer> s_RendererCache = new Dictionary<int, Renderer>(128);
+
+        static MrbPerf()
+        {
+            InitEnv();
+        }
+
+        // A binary32 coordinate times 100 fits exactly in binary64. Round the
+        // exact product to even before dividing, preserving the sign of zero.
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public static double RoundPixel(double value, int digits)
+        {
+            if (s_PixelRound && digits == 2 && Math.Abs(value) < 65536.0 && (double)(float)value == value)
+                return Math.Round(value * 100.0) / 100.0;
+            return Math.Round(value, digits);
+        }
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public static Material GetShadowMaterial(SpriteRenderer renderer)
+        {
+            return s_ShadowSharedMat ? renderer.sharedMaterial : renderer.material;
+        }
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public static void SetShadowMaterial(SpriteRenderer renderer, Material material)
+        {
+            if (s_ShadowSharedMat)
+                renderer.sharedMaterial = material;
+            else
+                renderer.material = material;
+        }
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public static bool DeadViewportEnabled()
+        {
+            return s_DeadViewport;
+        }
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public static void EnsureViewport(ref Vector3 viewport, ref bool hasViewport, GameObject groundBox)
+        {
+            if (!hasViewport)
+            {
+                viewport = Camera.main.WorldToViewportPoint(groundBox.transform.position);
+                hasViewport = true;
+            }
+        }
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        static void EnsureShadowQuats()
+        {
+            if (!s_ShadowQuatsInit)
+            {
+                s_Shadow284 = Quaternion.Euler(284f, 0f, 0f);
+                s_Shadow288 = Quaternion.Euler(288f, 0f, 0f);
+                s_Shadow288Flip = Quaternion.Euler(288f, 0f, 360f);
+                s_ShadowQuatsInit = true;
+            }
+        }
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public static Quaternion ShadowLocalRotation284(Quaternion rot)
+        {
+            if (!s_QuatFast)
+                return Quaternion.Euler(284f, rot.eulerAngles.y, rot.eulerAngles.z);
+            if (rot.x == 0f && rot.y == 0f && rot.z == 0f && !float.IsNaN(rot.w))
+            {
+                EnsureShadowQuats();
+                return s_Shadow284;
+            }
+            Vector3 e = rot.eulerAngles;
+            return Quaternion.Euler(284f, e.y, e.z);
+        }
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public static Quaternion ShadowLocalRotation288(Quaternion rot, int dirX, float parentScaleX)
+        {
+            if (!s_QuatFast)
+                return Quaternion.Euler(288f, rot.eulerAngles.y, ((float)dirX != parentScaleX) ? rot.eulerAngles.z : (360f - rot.eulerAngles.z));
+            bool flip = (float)dirX == parentScaleX;
+            if (rot.x == 0f && rot.y == 0f && rot.z == 0f && !float.IsNaN(rot.w))
+            {
+                EnsureShadowQuats();
+                return flip ? s_Shadow288Flip : s_Shadow288;
+            }
+            Vector3 e = rot.eulerAngles;
+            return Quaternion.Euler(288f, e.y, flip ? (360f - e.z) : e.z);
+        }
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public static Quaternion ShadowReflectionRotation(Quaternion rot, int dirX)
+        {
+            if (!s_QuatFast)
+            {
+                Vector3 euler = rot.eulerAngles;
+                return Quaternion.Euler(euler.x, euler.y, (float)dirX * euler.z);
+            }
+            if (rot.x == 0f && rot.y == 0f && rot.z == 0f && !float.IsNaN(rot.w))
+                return Quaternion.identity;
+            Vector3 e = rot.eulerAngles;
+            return Quaternion.Euler(e.x, e.y, (float)dirX * e.z);
+        }
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public static void ResetShadowCache(ref MrbShadowCache cache)
+        {
+            cache.mask = 0;
+            cache.sprite = null;
+        }
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public static void SetShadowSprite(SpriteRenderer sr, Sprite sprite, ref MrbShadowCache cache)
+        {
+            if (!s_QuatFast)
+            {
+                sr.sprite = sprite;
+                return;
+            }
+            if ((cache.mask & 1) != 0 && object.ReferenceEquals(cache.sprite, sprite))
+                return;
+            sr.sprite = sprite;
+            cache.sprite = sprite;
+            cache.mask |= 1;
+        }
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public static void SetShadowFlipX(SpriteRenderer sr, bool flipX, ref MrbShadowCache cache)
+        {
+            if (!s_QuatFast)
+            {
+                sr.flipX = flipX;
+                return;
+            }
+            if ((cache.mask & 2) != 0 && cache.flipX == flipX)
+                return;
+            sr.flipX = flipX;
+            cache.flipX = flipX;
+            cache.mask |= 2;
+        }
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public static void SetShadowLocalPos(Component self, Vector3 pos, ref MrbShadowCache cache)
+        {
+            if (!s_QuatFast)
+            {
+                self.transform.localPosition = pos;
+                return;
+            }
+            if ((cache.mask & 4) != 0 && cache.posX == pos.x && cache.posY == pos.y && cache.posZ == pos.z)
+                return;
+            Transform tf = cache.transform;
+            if (object.ReferenceEquals(tf, null))
+            {
+                tf = self.transform;
+                cache.transform = tf;
+            }
+            tf.localPosition = pos;
+            cache.posX = pos.x;
+            cache.posY = pos.y;
+            cache.posZ = pos.z;
+            cache.mask |= 4;
+        }
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public static void SetShadowLocalRot(Component self, Quaternion rot, ref MrbShadowCache cache)
+        {
+            if (!s_QuatFast)
+            {
+                self.transform.localRotation = rot;
+                return;
+            }
+            if ((cache.mask & 8) != 0 &&
+                cache.rot.x == rot.x && cache.rot.y == rot.y && cache.rot.z == rot.z && cache.rot.w == rot.w)
+                return;
+            Transform tf = cache.transform;
+            if (object.ReferenceEquals(tf, null))
+            {
+                tf = self.transform;
+                cache.transform = tf;
+            }
+            tf.localRotation = rot;
+            cache.rot = rot;
+            cache.mask |= 8;
+        }
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public static void SetShadowLocalScale(Component self, Vector3 scale, ref MrbShadowCache cache)
+        {
+            if (!s_QuatFast)
+            {
+                self.transform.localScale = scale;
+                return;
+            }
+            if ((cache.mask & 16) != 0 && cache.scaleX == scale.x && cache.scaleY == scale.y && cache.scaleZ == scale.z)
+                return;
+            Transform tf = cache.transform;
+            if (object.ReferenceEquals(tf, null))
+            {
+                tf = self.transform;
+                cache.transform = tf;
+            }
+            tf.localScale = scale;
+            cache.scaleX = scale.x;
+            cache.scaleY = scale.y;
+            cache.scaleZ = scale.z;
+            cache.mask |= 16;
+        }
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public static bool IsEulerZ180(Quaternion q)
+        {
+            if (s_QuatFast && q.x == 0f && q.y == 0f && q.z == 0f && !float.IsNaN(q.w))
+                return false;
+            return q.eulerAngles.z == 180f;
+        }
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public static Quaternion EulerZero()
+        {
+            return s_QuatFast ? Quaternion.identity : Quaternion.Euler(Vector3.zero);
+        }
 
         // The pass supplies one bit per parameter, shared by the validity mask and
         // the packed bool and binary float values. Set validity after the setter returns.
@@ -99,6 +351,10 @@ namespace MrbRadical
             s_SkipNeutralBcg = ReadBoolEnv("MRB_PERF_SKIP_BCG", true);
             s_Level85VertexLights = ReadBoolEnv("MRB_VITA_8_5_VERTEX_LIGHTS", s_IsVita);
             s_MaxDeltaTime = ReadFloatEnv("MRB_MAX_DELTA_TIME", s_IsVita ? 0.06f : 0f);
+            s_PixelRound = ReadBoolEnv("MRB_PERF_PIXEL_ROUND", true);
+            s_ShadowSharedMat = ReadBoolEnv("MRB_PERF_SHADOW_SHARED_MAT", true);
+            s_DeadViewport = ReadBoolEnv("MRB_PERF_DEAD_VIEWPORT", true);
+            s_QuatFast = ReadBoolEnv("MRB_PERF_QUAT_FAST", true);
         }
 
         static bool ReadBoolEnv(string name, bool fallback)
