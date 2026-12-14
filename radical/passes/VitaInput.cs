@@ -29,7 +29,8 @@ static class VitaInput
 
     public static int Run(ModuleDefinition module, List<string> log, List<string> errors)
     {
-        if (module.Assembly.Name.Name != "Rewired_Core") return 0;
+        string asmName = module.Assembly.Name.Name;
+        if (asmName != "Rewired_Core" && asmName != "MRB.Game") return 0;
 
         var changed = new HashSet<MethodDefinition>();
         AssemblyNameReference scope = module.AssemblyReferences.FirstOrDefault(a => a.Name == Compat);
@@ -41,6 +42,18 @@ static class VitaInput
         var vitaInput = new TypeReference(Compat, "MrbVitaInput", module, scope);
 
         var getEnabled = new MethodReference("get_Enabled", module.TypeSystem.Boolean, vitaInput) { HasThis = false };
+
+        if (asmName == "MRB.Game")
+        {
+            int g = 0;
+            g += HookSelectMapping(module, "Menu", getEnabled, changed, log, errors);
+            g += HookSelectMapping(module, "PauseMenu", getEnabled, changed, log, errors);
+            if (g != 2)
+                errors.Add("vita-input: expected 2 MRB.Game SelectMapping guards, applied " + g);
+            PlatformStubs.CheckStacks(changed, "vita-input-game", errors);
+            return g;
+        }
+
         var shouldSkipAxis = new MethodReference("ShouldSkipAxis", module.TypeSystem.Boolean, vitaInput) { HasThis = false };
         shouldSkipAxis.Parameters.Add(new ParameterDefinition(module.TypeSystem.Int32));
         var shouldSkipButton = new MethodReference("ShouldSkipButton", module.TypeSystem.Boolean, vitaInput) { HasThis = false };
@@ -61,6 +74,26 @@ static class VitaInput
 
         PlatformStubs.CheckStacks(changed, "vita-input", errors);
         return n;
+    }
+
+    // Keyboard remapping waits on ReInput.controllers.Keyboard.PollForFirstKeyDown() without a controller
+    // cancel path; when keyboard polling is disabled on Vita, ignore SelectMapping so players can't get trapped.
+    static int HookSelectMapping(ModuleDefinition module, string typeName, MethodReference getEnabled,
+                                 HashSet<MethodDefinition> changed, List<string> log, List<string> errors)
+    {
+        TypeDefinition t = module.GetType(typeName);
+        MethodDefinition m = t == null ? null : t.Methods.SingleOrDefault(x =>
+            x.Name == "SelectMapping" && x.Parameters.Count == 1 &&
+            x.Parameters[0].ParameterType.FullName == "System.String" && x.HasBody);
+        if (m == null || m.ReturnType.FullName != "System.Void")
+        {
+            errors.Add("vita-input: NO MATCH (" + typeName + "::SelectMapping(System.String))");
+            return 0;
+        }
+        PrependEarlyReturnVoid(m, getEnabled);
+        changed.Add(m);
+        log.Add("vita-input: " + m.FullName + " early-returns when MrbVitaInput.Enabled (prevents keyboard-remap trap)");
+        return 1;
     }
 
     static int HookDisableKeyboard(ModuleDefinition module, MethodReference getEnabled,
