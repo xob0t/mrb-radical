@@ -1,6 +1,6 @@
 # radical first-use v1
 # scene	kind	file	path_id	flags (L: load ahead, S: read ahead only; P: in the scene's own load)	class	size	name (the engine checks class and size; the name is for reading)
-# made by tools/first_use.py from: check/first-use-trace.tsv, story-warp/first-use-trace.tsv, survival-extras/first-use-trace.tsv, survival-6/first-use-trace.tsv, level-5-3/first-use-trace.tsv, level-5-5/first-use-trace.tsv, level-6-1/first-use-trace.tsv, level-8-5/first-use-trace.tsv, vita-level-2-2/first-use-trace.tsv, vita-level-7-3/first-use-trace.tsv, vita-level-5-2/first-use-trace.tsv, vita-level-5-5/first-use-trace.tsv
+# made by tools/first_use.py from: check/first-use-trace.tsv, story-warp/first-use-trace.tsv, survival-extras/first-use-trace.tsv, survival-6/first-use-trace.tsv, level-5-3/first-use-trace.tsv, level-5-5/first-use-trace.tsv, level-6-1/first-use-trace.tsv, level-8-5/first-use-trace.tsv, vita-level-2-2/first-use-trace.tsv, vita-level-7-3/first-use-trace.tsv, vita-level-5-2/first-use-trace.tsv, vita-level-5-5/first-use-trace.tsv, vita-level-1-1/first-use-trace.tsv, vita-survival-6/first-use-trace.tsv, vita-level-3-2/first-use-trace.tsv, vita-level-8-3/first-use-trace.tsv
 EndScore	tex	sharedassets46.assets	22	LP	28	152	Faisceau_Or
 EndScore	tex	sharedassets46.assets	7	LP	28	156	Faisceau_Argent
 EndScore	tex	sharedassets46.assets	41	LP	28	156	Faisceau_Bronze
@@ -265,6 +265,65 @@ Level 0-1	obj	resources.assets	856	L	213	428	Empty
 Level 0-1	obj	resources.assets	431	-	28	144	Empty
 Level 0-1	tex	resources.assets	431	L	28	144	Empty
 Level 0-1	tex	sharedassets2.assets	204	L	28	156	Leader_Marche
+Level 1-1	tex	sharedassets3.assets	5	L	28	152	Level1_Lab1
+Level 1-1	tex	sharedassets4.assets	206	L	28	152	Level1_Lab2
+Level 1-1	tex	sharedassets3.assets	19	L	28	156	Labo_Ventilo3
+Level 1-1	tex	sharedassets3.assets	7	L	28	156	Labo_Ventilo2b
+Level 1-1	tex	sharedassets3.assets	15	L	28	156	Labo_Ventilo1
+Level 1-1	tex	sharedassets3.assets	13	L	28	148	Mouche1
+Level 1-1	tex	sharedassets3.assets	23	L	28	148	Mouche2
+Level 1-1	tex	sharedassets3.assets	9	L	28	148	Mouche3
+Level 1-1	tex	sharedassets3.assets	11	L	28	144	Mur1
+Level 1-1	tex	sharedassets3.assets	18	L	28	144	Mur2
+Level 1-1	tex	sharedassets4.assets	211	L	28	164	MurFin_Portes_Reflets
+Level 1-1	tex	sharedassets1.assets	227	L	28	156	Natasha_Chute
+Level 1-1	tex	sharedassets1.assets	215	L	28	148	J4_chute
+Level 1-1	tex	sharedassets4.assets	29	L	28	148	Cartons
+Level 1-1	tex	sharedassets4.assets	101	L	28	160	CameraSurveillance1
+Level 1-1	tex	resources.assets	441	L	28	152	BulleDialogue
+Level 1-1	tex	sharedassets1.assets	51	L	28	160	BulleDialogue_Fleche
+Level 1-1	tex	sharedassets1.assets	413	L	28	164	Serguei_SpeakSouffrance
+Level 1-1	obj	resources.assets	705	L	213	572	Avatar_Sergei
+Level 1-1	obj	resources.assets	186	-	28	152	Avatar_Sergei
+Level 1-1	obj	resources.assets	749	L	213	7024	TacheSangBlanche
+Level 1-1	obj	resources.assets	263	-	28	152	TacheSangBlanche
+Level 1-1	obj	resources.assets	17	L	21	148	Font Material
+Level 1-1	obj	resources.assets	203	-	28	124	Font Texture
+Level 1-1	obj	resources.assets	19	L	21	148	Font Material
+Level 1-1	obj	resources.assets	377	-	28	124	Font Texture
+Level 1-1	tex	resources.assets	263	L	28	152	TacheSangBlanche
+Level 1-1	tex	resources.assets	127	L	28	160	Avatar_SergeiSouffrance
+Level 1-1	tex	resources.assets	35	L	28	148	lifebar_vide
+Level 1-1	tex	resources.assets	266	L	28	152	lifebar_pleine
+Level 1-1	tex	resources.assets	304	L	28	144	Seringue
+Level 1-1	tex	resources.assets	253	L	28	160	KREMLINCOLONEL_SlotsOFF
+Level 1-1	tex	resources.assets	435	L	28	160	KREMLINCOLONEL_SlotOFF1
+Level 1-1	tex	resources.assets	139	L	28	156	Seringue_Graduation
+Level 1-1	tex	sharedassets1.assets	234	L	28	156	Serguei_Marche 1
+Level 1-1	tex	sharedassets3.assets	22	L	28	164	MurPortesouverteAnime
+Level 1-1	tex	sharedassets1.assets	258	L	28	152	Fond_Skip
+Level 1-1	tex	sharedassets3.assets	2	L	28	156	Chimiste_Idle1
+Level 1-1	tex	sharedassets4.assets	66	L	28	148	Lab_Rat
+Level 1-1	tex	sharedassets4.assets	92	L	28	156	Labo_Ventilo1b
+Level 1-1	tex	sharedassets1.assets	378	L	28	160	Serguei_Injection
+Level 1-1	tex	sharedassets3.assets	16	L	28	156	Chimiste_Marche1
+Level 1-1	tex	resources.assets	186	L	28	152	Avatar_Sergei
+Level 1-1	tex	sharedassets4.assets	140	L	28	156	Chimiste_Attack1
+Level 1-1	tex	sharedassets4.assets	80	L	28	156	Labo_Ventilo3b
+Level 1-1	tex	sharedassets4.assets	220	L	28	152	FioleTaken1
+Level 1-1	tex	sharedassets4.assets	189	L	28	152	Level1_Lab3
+Level 1-1	tex	sharedassets4.assets	38	L	28	148	Fiole1
+Level 1-1	tex	sharedassets4.assets	85	L	28	156	Chimiste_Hurt1
+Level 1-1	tex	resources.assets	407	L	28	148	FX_Blood02
+Level 1-1	tex	sharedassets4.assets	21	L	28	156	Chimiste_Hurt2
+Level 1-1	var	resources.assets	520	L	48	0	vs DIRECTIONAL SHADOWS_OFF LIGHTMAP_OFF DIRLIGHTMAP_OFF DYNAMICLIGHTMAP_OFF VERTEXLIGHT_ON PIXELSNAP_ON
+Level 1-1	tex	sharedassets4.assets	116	L	28	156	Chimiste_Idle2
+Level 1-1	tex	sharedassets4.assets	235	L	28	152	FioleBroken1
+Level 1-1	tex	sharedassets4.assets	11	L	28	156	Default-Particle
+Level 1-1	tex	sharedassets4.assets	259	L	28	156	FioleExploseSol1
+Level 1-1	tex	sharedassets4.assets	111	L	28	156	Chimiste_Hurt3
+Level 1-1	tex	resources.assets	103	L	28	148	Sang_Impact
+Level 1-1	tex	sharedassets4.assets	123	L	28	156	Chimiste_Chute3
 Level 1-1	obj	resources.assets	667	L	213	552	Avatar_SergeiSouffrance_0
 Level 1-1	obj	resources.assets	127	-	28	160	Avatar_SergeiSouffrance
 Level 1-1	tex	sharedassets4.assets	98	LP	28	152	WhiteSmoke
@@ -280,18 +339,9 @@ Level 1-1	tex	sharedassets4.assets	48	LP	28	152	Lueur_Rouge
 Level 1-1	tex	sharedassets4.assets	61	LP	28	152	Lueur_Vert
 Level 1-1	tex	sharedassets4.assets	95	LP	28	144	Neon
 Level 1-1	tex	sharedassets4.assets	162	LP	28	144	Ours
-Level 1-1	tex	sharedassets4.assets	66	LP	28	148	Lab_Rat
 Level 1-1	tex	sharedassets4.assets	255	LP	28	152	DetenuCobaye
-Level 1-1	tex	sharedassets3.assets	19	LP	28	156	Labo_Ventilo3
-Level 1-1	tex	sharedassets3.assets	7	LP	28	156	Labo_Ventilo2b
-Level 1-1	tex	sharedassets3.assets	15	LP	28	156	Labo_Ventilo1
-Level 1-1	tex	sharedassets4.assets	80	LP	28	156	Labo_Ventilo3b
-Level 1-1	tex	sharedassets4.assets	92	LP	28	156	Labo_Ventilo1b
 Level 1-1	tex	sharedassets4.assets	79	LP	28	148	Vitre1
 Level 1-1	tex	sharedassets4.assets	134	LP	28	148	Vitre2
-Level 1-1	tex	sharedassets3.assets	13	LP	28	148	Mouche1
-Level 1-1	tex	sharedassets3.assets	23	LP	28	148	Mouche2
-Level 1-1	tex	sharedassets3.assets	9	LP	28	148	Mouche3
 Level 1-1	tex	sharedassets4.assets	197	LP	28	156	Scientifique1
 Level 1-1	tex	sharedassets4.assets	96	LP	28	156	Scientifique2
 Level 1-1	tex	sharedassets4.assets	16	LP	28	148	Table2
@@ -300,14 +350,8 @@ Level 1-1	tex	sharedassets4.assets	70	LP	28	152	Figurant1
 Level 1-1	tex	sharedassets4.assets	103	LP	28	152	Lueur_Bleue
 Level 1-1	tex	sharedassets4.assets	191	LP	28	148	Table1
 Level 1-1	tex	sharedassets4.assets	130	LP	28	144	Cage
-Level 1-1	tex	sharedassets3.assets	11	LP	28	144	Mur1
-Level 1-1	tex	sharedassets3.assets	18	LP	28	144	Mur2
 Level 1-1	tex	sharedassets3.assets	4	LP	28	156	MurPortesFermees
-Level 1-1	tex	sharedassets4.assets	211	LP	28	164	MurFin_Portes_Reflets
 Level 1-1	tex	sharedassets4.assets	147	LP	28	152	MurFinMasque
-Level 1-1	tex	sharedassets3.assets	5	LP	28	152	Level1_Lab1
-Level 1-1	tex	sharedassets4.assets	206	LP	28	152	Level1_Lab2
-Level 1-1	tex	sharedassets4.assets	189	LP	28	152	Level1_Lab3
 Level 1-1	tex	sharedassets4.assets	164	LP	28	152	Level1_Lab4
 Level 1-1	tex	sharedassets4.assets	176	LP	28	152	Level1_Lab5
 Level 1-1	tex	sharedassets4.assets	212	LP	28	152	Level1_Lab6
@@ -317,7 +361,6 @@ Level 1-1	tex	sharedassets4.assets	113	LP	28	152	Level1_Lab9
 Level 1-1	tex	sharedassets4.assets	227	LP	28	152	Level1_Lab10
 Level 1-1	tex	sharedassets4.assets	208	LP	28	152	Level1_Lab11
 Level 1-1	tex	sharedassets4.assets	244	LP	28	160	MurLabPortesFermees
-Level 1-1	tex	sharedassets3.assets	2	LP	28	156	Chimiste_Idle1
 Level 1-1	tex	resources.assets	52	LP	28	148	Croix_Haut
 Level 1-1	tex	resources.assets	299	LP	28	148	Croix_Bas
 Level 1-1	tex	resources.assets	439	LP	28	148	Croix_Droite
@@ -377,12 +420,8 @@ Level 1-1	tex	sharedassets1.assets	134	LP	28	156	Serguei_chute
 Level 1-1	tex	sharedassets1.assets	32	LP	28	160	Serguei_IdleSouffre
 Level 1-1	tex	sharedassets1.assets	109	LP	28	152	Ivan_Chute
 Level 1-1	tex	sharedassets1.assets	178	LP	28	156	Ivan_IdleSouffre
-Level 1-1	tex	sharedassets1.assets	227	LP	28	156	Natasha_Chute
 Level 1-1	tex	sharedassets1.assets	164	LP	28	160	Natasha_IdleSouffre
-Level 1-1	tex	sharedassets1.assets	215	LP	28	148	J4_chute
 Level 1-1	tex	sharedassets1.assets	348	LP	28	156	J4_idleSouffre
-Level 1-1	tex	sharedassets4.assets	29	LP	28	148	Cartons
-Level 1-1	tex	sharedassets4.assets	101	LP	28	160	CameraSurveillance1
 Level 1-1	tex	sharedassets1.assets	214	LP	28	156	Titre_Chapitre1
 Level 1-1	tex	sharedassets1.assets	33	LP	28	148	Goutte1
 Level 1-1	tex	sharedassets1.assets	153	LP	28	148	Goutte2
@@ -390,7 +429,6 @@ Level 1-1	tex	sharedassets1.assets	180	LP	28	148	Goutte3
 Level 1-1	tex	sharedassets1.assets	346	LP	28	148	Goutte4
 Level 1-1	tex	sharedassets1.assets	168	LP	28	148	Goutte5
 Level 1-1	tex	sharedassets1.assets	18	LP	28	144	3
-Level 1-1	tex	resources.assets	304	L	28	144	Seringue
 Level 1-1	tex	resources.assets	49	LP	28	148	SeringueGOLD
 Level 1-1	tex	resources.assets	305	LP	28	144	Flaque
 Level 1-1	tex	resources.assets	92	LP	28	148	FlaqueBig
@@ -463,19 +501,15 @@ Level 1-1	tex	sharedassets4.assets	219	LP	28	160	HommeDeMain_Souleve2
 Level 1-1	tex	sharedassets4.assets	182	LP	28	160	HommeDeMain_Souleve3
 Level 1-1	tex	sharedassets4.assets	242	LP	28	160	HommeDeMain_Speak
 Level 1-1	tex	sharedassets1.assets	226	LP	28	160	SeringueAnimation
-Level 1-1	tex	sharedassets4.assets	116	LP	28	156	Chimiste_Idle2
 Level 1-1	tex	sharedassets4.assets	199	LP	28	156	Chimiste_Idle3
 Level 1-1	tex	sharedassets3.assets	20	LP	28	156	Chimiste_Chute1
 Level 1-1	tex	sharedassets4.assets	22	LP	28	156	Chimiste_Chute2
-Level 1-1	tex	sharedassets4.assets	123	LP	28	156	Chimiste_Chute3
 Level 1-1	tex	sharedassets4.assets	159	LP	28	156	Chimiste_Chute4
-Level 1-1	tex	sharedassets3.assets	16	LP	28	156	Chimiste_Marche1
 Level 1-1	tex	sharedassets4.assets	73	LP	28	156	Chimiste_Marche2
 Level 1-1	tex	sharedassets4.assets	47	LP	28	156	Chimiste_Marche3
 Level 1-1	tex	sharedassets4.assets	257	LP	28	164	Chimiste_Groundpunched1
 Level 1-1	tex	sharedassets4.assets	74	LP	28	164	Chimiste_Groundpunched2
 Level 1-1	tex	sharedassets4.assets	184	LP	28	164	Chimiste_Groundpunched3
-Level 1-1	tex	sharedassets4.assets	140	LP	28	156	Chimiste_Attack1
 Level 1-1	tex	sharedassets4.assets	59	LP	28	156	Chimiste_Attack2
 Level 1-1	tex	sharedassets4.assets	138	LP	28	156	Chimiste_Attack3
 Level 1-1	tex	sharedassets4.assets	230	LP	28	156	Chimiste_Speak
@@ -491,9 +525,6 @@ Level 1-1	tex	sharedassets4.assets	131	LP	28	168	Chimiste_FatalityNatasha3
 Level 1-1	tex	sharedassets4.assets	115	LP	28	164	Chimiste_FatalityBoris1
 Level 1-1	tex	sharedassets4.assets	24	LP	28	164	Chimiste_FatalityBoris2
 Level 1-1	tex	sharedassets4.assets	102	LP	28	164	Chimiste_FatalityBoris3
-Level 1-1	tex	sharedassets4.assets	85	LP	28	156	Chimiste_Hurt1
-Level 1-1	tex	sharedassets4.assets	21	LP	28	156	Chimiste_Hurt2
-Level 1-1	tex	sharedassets4.assets	111	LP	28	156	Chimiste_Hurt3
 Level 1-1	tex	sharedassets4.assets	156	LP	28	156	Chimiste_Throw1
 Level 1-1	tex	sharedassets4.assets	186	LP	28	156	Chimiste_Throw2
 Level 1-1	tex	sharedassets4.assets	163	LP	28	156	Chimiste_Throw3
@@ -525,9 +556,6 @@ Level 1-1	tex	resources.assets	295	LP	28	148	CheckVert
 Level 1-1	tex	sharedassets4.assets	127	LP	28	156	Chimiste_TETE
 Level 1-1	tex	sharedassets4.assets	108	LP	28	160	Chimiste_TETE_Taken
 Level 1-1	tex	sharedassets4.assets	82	LP	28	160	Chimiste_TETEbroken
-Level 1-1	tex	sharedassets4.assets	38	LP	28	148	Fiole1
-Level 1-1	tex	sharedassets4.assets	220	LP	28	152	FioleTaken1
-Level 1-1	tex	sharedassets4.assets	235	LP	28	152	FioleBroken1
 Level 1-1	tex	sharedassets4.assets	18	LP	28	152	Extincteur
 Level 1-1	tex	sharedassets4.assets	243	LP	28	156	ExtincteurSprite
 Level 1-1	tex	sharedassets4.assets	90	LP	28	164	ExtincteurTakenSprite
@@ -538,11 +566,9 @@ Level 1-1	tex	sharedassets4.assets	192	LP	28	156	CouteauSprite
 Level 1-1	tex	sharedassets4.assets	71	LP	28	160	CouteauTakenSprite
 Level 1-1	tex	resources.assets	374	LP	28	152	FlechePression
 Level 1-1	tex	sharedassets1.assets	268	LP	28	152	BulleCarree
-Level 1-1	tex	sharedassets4.assets	11	LP	28	156	Default-Particle
 Level 1-1	tex	sharedassets4.assets	69	LP	28	148	Clope
 Level 1-1	tex	sharedassets1.assets	242	LP	28	152	Fumee_Sol
 Level 1-1	tex	sharedassets4.assets	104	LP	28	160	FioleExploseCible1
-Level 1-1	tex	sharedassets4.assets	259	LP	28	156	FioleExploseSol1
 Level 1-1	tex	sharedassets1.assets	224	LP	28	156	Serguei_Ramasse
 Level 1-1	tex	sharedassets1.assets	360	LP	28	156	Serguei_Crise
 Level 1-1	tex	sharedassets1.assets	91	LP	28	152	Serguei_Vomi
@@ -583,12 +609,10 @@ Level 1-1	tex	sharedassets1.assets	79	LP	28	164	Serguei_Arme1FocusMarche
 Level 1-1	tex	sharedassets1.assets	298	LP	28	164	Serguei_Arme2FocusMarche
 Level 1-1	tex	sharedassets1.assets	25	LP	28	156	Serguei_CoupStun
 Level 1-1	tex	sharedassets1.assets	147	LP	28	160	Serguei_JetVertical
-Level 1-1	tex	sharedassets1.assets	378	LP	28	160	Serguei_Injection
 Level 1-1	tex	sharedassets1.assets	186	LP	28	164	Serguei_PrelevementCoop
 Level 1-1	tex	sharedassets1.assets	207	LP	28	160	Serguei_Prelevement
 Level 1-1	tex	sharedassets1.assets	148	LP	28	160	Serguei_DashAvant
 Level 1-1	tex	sharedassets1.assets	332	LP	28	156	Serguei_Charge
-Level 1-1	tex	sharedassets1.assets	234	LP	28	156	Serguei_Marche 1
 Level 1-1	tex	sharedassets1.assets	217	LP	28	160	Serguei_DashVertical
 Level 1-1	tex	sharedassets1.assets	137	LP	28	152	Serguei_Jump
 Level 1-1	tex	sharedassets1.assets	398	LP	28	156	Serguei_JumpGrab
@@ -607,7 +631,6 @@ Level 1-1	tex	sharedassets1.assets	294	LP	28	160	Serguei_SpeakJoyeux
 Level 1-1	tex	sharedassets1.assets	27	LP	28	160	Serguei_SpeakInquiet
 Level 1-1	tex	sharedassets1.assets	112	LP	28	164	Serguei_SpeakDiabolique
 Level 1-1	tex	sharedassets1.assets	303	LP	28	160	Serguei_SpeakEnerve
-Level 1-1	tex	sharedassets1.assets	413	LP	28	164	Serguei_SpeakSouffrance
 Level 1-1	tex	sharedassets1.assets	373	LP	28	156	Serguei_Waiting
 Level 1-1	tex	sharedassets1.assets	379	LP	28	160	Serguei_Arme2Idle
 Level 1-1	tex	sharedassets1.assets	359	LP	28	160	Serguei_IdleSpeak
@@ -870,8 +893,6 @@ Level 1-1	tex	sharedassets4.assets	200	LP	28	156	Freak_HurtBalls3
 Level 1-1	tex	sharedassets4.assets	54	LP	28	156	Freak_Souleve1
 Level 1-1	tex	sharedassets4.assets	249	LP	28	156	Freak_Souleve2
 Level 1-1	tex	sharedassets4.assets	99	LP	28	156	Freak_Souleve3
-Level 1-1	tex	resources.assets	263	LP	28	152	TacheSangBlanche
-Level 1-1	tex	resources.assets	186	LP	28	152	Avatar_Sergei
 Level 1-1	tex	resources.assets	251	LP	28	148	Avatar_Ivan
 Level 1-1	tex	resources.assets	121	LP	28	152	Avatar_Natasha
 Level 1-1	tex	resources.assets	387	LP	28	148	Avatar_Boris
@@ -888,21 +909,13 @@ Level 1-1	tex	resources.assets	234	LP	28	156	Avatar_SergeiDEAD
 Level 1-1	tex	resources.assets	146	LP	28	152	Avatar_IvanDEAD
 Level 1-1	tex	resources.assets	45	LP	28	156	Avatar_NatashaDEAD
 Level 1-1	tex	resources.assets	133	LP	28	152	Avatar_BorisDEAD
-Level 1-1	tex	resources.assets	127	L	28	160	Avatar_SergeiSouffrance
 Level 1-1	tex	resources.assets	194	LP	28	160	Avatar_IvanSouffrance
 Level 1-1	tex	resources.assets	314	LP	28	160	Avatar_NatashaSouffrance
 Level 1-1	tex	resources.assets	134	LP	28	160	Avatar_BorisSouffrance
 Level 1-1	var	resources.assets	449	L	48	0	vs DIRECTIONAL SHADOWS_OFF LIGHTMAP_OFF DIRLIGHTMAP_OFF DYNAMICLIGHTMAP_OFF VERTEXLIGHT_ON
 Level 1-1	var	resources.assets	449	L	48	0	vs DIRECTIONAL SHADOWS_OFF LIGHTMAP_OFF DIRLIGHTMAP_OFF DYNAMICLIGHTMAP_OFF VERTEXLIGHT_ON PIXELSNAP_ON
-Level 1-1	tex	resources.assets	441	L	28	152	BulleDialogue
-Level 1-1	tex	sharedassets1.assets	51	L	28	160	BulleDialogue_Fleche
 Level 1-1	tex	sharedassets0.assets	137	LP	28	152	FxColorRamp
 Level 1-1	tex	sharedassets0.assets	67	LP	28	156	Level4_Psyche6
-Level 1-1	tex	resources.assets	253	L	28	160	KREMLINCOLONEL_SlotsOFF
-Level 1-1	tex	resources.assets	435	L	28	160	KREMLINCOLONEL_SlotOFF1
-Level 1-1	tex	resources.assets	139	L	28	156	Seringue_Graduation
-Level 1-1	tex	sharedassets3.assets	22	L	28	164	MurPortesouverteAnime
-Level 1-1	tex	sharedassets1.assets	258	L	28	152	Fond_Skip
 Level 1-1	var	resources.assets	449	L	48	1	vs POINT
 Level 1-1	var	resources.assets	449	L	48	1	ps POINT
 Level 1-1	var	resources.assets	449	L	48	1	vs PIXELSNAP_ON POINT
@@ -2098,50 +2111,83 @@ Level 3-1	tex	sharedassets10.assets	139	L	28	152	Nekro_Forme2
 Level 3-1	tex	sharedassets10.assets	113	L	28	160	Nekro_Forme2coquille
 Level 3-1	var	sharedassets2.assets	217	L	48	1	vs PIXELSNAP_ON SPOT
 Level 3-1	var	sharedassets2.assets	217	L	48	1	ps PIXELSNAP_ON SPOT
-Level 3-2	tex	sharedassets11.assets	18	LP	28	148	Fumee
+Level 3-2	var	resources.assets	449	L	48	0	vs DIRECTIONAL SHADOWS_OFF LIGHTMAP_OFF DIRLIGHTMAP_OFF DYNAMICLIGHTMAP_OFF VERTEXLIGHT_ON PIXELSNAP_ON
+Level 3-2	var	resources.assets	449	L	48	0	vs DIRECTIONAL SHADOWS_OFF LIGHTMAP_OFF DIRLIGHTMAP_OFF DYNAMICLIGHTMAP_OFF VERTEXLIGHT_ON
+Level 3-2	tex	Resources/unity default resources	10001	L	28	21964	Soft
+Level 3-2	tex	sharedassets11.assets	17	L	28	160	Level3_TERRAIN_04
+Level 3-2	var	resources.assets	449	L	48	1	vs SPOT
+Level 3-2	var	resources.assets	449	L	48	1	ps SPOT
+Level 3-2	tex	sharedassets11.assets	6	L	28	160	Level3_TERRAIN_01
+Level 3-2	tex	sharedassets11.assets	9	L	28	148	Mecano
+Level 3-2	tex	sharedassets2.assets	196	L	28	156	Clodo_Jogging2
+Level 3-2	tex	sharedassets2.assets	162	L	28	160	Clodo_WalterWhite
+Level 3-2	tex	sharedassets2.assets	195	L	28	152	Clodo_Veste2
+Level 3-2	tex	sharedassets2.assets	96	L	28	156	Clodo_Enfant1
+Level 3-2	tex	sharedassets2.assets	61	L	28	160	Clodo_JessePinkman
+Level 3-2	tex	sharedassets2.assets	125	L	28	156	Clodo_Enfant3
+Level 3-2	tex	sharedassets2.assets	90	L	28	152	Clodo_Punk1
+Level 3-2	tex	sharedassets2.assets	141	L	28	152	Clodo_Femme2
+Level 3-2	tex	sharedassets2.assets	11	L	28	152	Clodo_Femme1
+Level 3-2	tex	sharedassets2.assets	129	L	28	156	Clodo_Jogging1
+Level 3-2	tex	sharedassets2.assets	81	L	28	156	Clodo_Enfant2
+Level 3-2	tex	sharedassets2.assets	150	L	28	156	Clodo_Jogging3
+Level 3-2	tex	sharedassets2.assets	30	L	28	152	Clodo_Femme3
+Level 3-2	tex	sharedassets2.assets	101	L	28	152	Clodo_Punk2
+Level 3-2	tex	sharedassets2.assets	205	L	28	152	Clodo_Veste3
+Level 3-2	tex	sharedassets2.assets	79	L	28	152	Clodo_Veste1
+Level 3-2	tex	sharedassets2.assets	40	L	28	152	Clodo_Punk3
+Level 3-2	tex	sharedassets11.assets	24	L	28	156	CoinBasGauche
+Level 3-2	var	resources.assets	449	L	48	1	vs PIXELSNAP_ON SPOT
+Level 3-2	var	resources.assets	449	L	48	1	ps PIXELSNAP_ON SPOT
+Level 3-2	tex	sharedassets10.assets	78	L	28	152	FloconSmall
+Level 3-2	tex	sharedassets10.assets	9	L	28	152	FloconBig
+Level 3-2	tex	sharedassets10.assets	24	L	28	148	Paralax1
+Level 3-2	tex	sharedassets10.assets	79	L	28	148	Paralax2
+Level 3-2	obj	resources.assets	705	L	213	572	Avatar_Sergei
+Level 3-2	obj	resources.assets	186	-	28	152	Avatar_Sergei
+Level 3-2	obj	resources.assets	749	L	213	7024	TacheSangBlanche
+Level 3-2	obj	resources.assets	263	-	28	152	TacheSangBlanche
+Level 3-2	obj	resources.assets	17	L	21	148	Font Material
+Level 3-2	obj	resources.assets	203	-	28	124	Font Texture
+Level 3-2	obj	resources.assets	19	L	21	148	Font Material
+Level 3-2	obj	resources.assets	377	-	28	124	Font Texture
+Level 3-2	tex	resources.assets	263	L	28	152	TacheSangBlanche
+Level 3-2	tex	resources.assets	186	L	28	152	Avatar_Sergei
+Level 3-2	tex	resources.assets	35	L	28	148	lifebar_vide
+Level 3-2	tex	resources.assets	266	L	28	152	lifebar_pleine
+Level 3-2	tex	resources.assets	304	L	28	144	Seringue
+Level 3-2	tex	resources.assets	253	L	28	160	KREMLINCOLONEL_SlotsOFF
+Level 3-2	tex	resources.assets	435	L	28	160	KREMLINCOLONEL_SlotOFF1
+Level 3-2	tex	resources.assets	260	L	28	160	KREMLINCOLONEL_SlotOFF2
+Level 3-2	tex	resources.assets	82	L	28	160	KREMLINCOLONEL_SlotOFF3
+Level 3-2	tex	resources.assets	139	L	28	156	Seringue_Graduation
+Level 3-2	tex	sharedassets1.assets	234	L	28	156	Serguei_Marche 1
+Level 3-2	tex	sharedassets11.assets	8	L	28	160	Level3_TERRAIN_05
+Level 3-2	tex	sharedassets11.assets	23	L	28	160	Level3_TERRAIN_02
+Level 3-2	tex	sharedassets3.assets	23	L	28	148	Mouche2
+Level 3-2	tex	sharedassets3.assets	9	L	28	148	Mouche3
+Level 3-2	tex	sharedassets3.assets	13	L	28	148	Mouche1
+Level 3-2	tex	sharedassets11.assets	22	L	28	152	GrillesHaut
+Level 3-2	tex	resources.assets	441	L	28	152	BulleDialogue
+Level 3-2	var	sharedassets2.assets	217	L	48	0	vs DIRECTIONAL SHADOWS_OFF LIGHTMAP_OFF DIRLIGHTMAP_OFF DYNAMICLIGHTMAP_OFF VERTEXLIGHT_ON PIXELSNAP_ON
+Level 3-2	tex	sharedassets2.assets	70	L	28	160	FouFurieux_Chute1
+Level 3-2	tex	sharedassets11.assets	7	L	28	148	Portail2
+Level 3-2	tex	sharedassets11.assets	5	L	28	156	VoitureReflets
+Level 3-2	tex	sharedassets11.assets	15	L	28	160	Level3_TERRAIN_06
+Level 3-2	tex	sharedassets11.assets	13	L	28	160	Level3_TERRAIN_03
+Level 3-2	tex	sharedassets11.assets	10	L	28	148	Portail1
+Level 3-2	tex	sharedassets11.assets	4	L	28	160	GroupeElectrogene
+Level 3-2	tex	sharedassets11.assets	21	L	28	152	GrillesBas
+Level 3-2	tex	sharedassets11.assets	18	L	28	148	Fumee
+Level 3-2	tex	sharedassets1.assets	359	L	28	160	Serguei_IdleSpeak
+Level 3-2	tex	sharedassets1.assets	258	L	28	152	Fond_Skip
+Level 3-2	tex	sharedassets7.assets	168	L	28	156	Dealeuse_Idle1
+Level 3-2	tex	sharedassets7.assets	229	L	28	156	Dealeuse_Speak
+Level 3-2	tex	sharedassets11.assets	20	L	28	152	MurGymnase
 Level 3-2	tex	sharedassets11.assets	11	LP	28	156	Djunkie_Chute1
-Level 3-2	tex	sharedassets3.assets	13	LP	28	148	Mouche1
-Level 3-2	tex	sharedassets3.assets	23	LP	28	148	Mouche2
-Level 3-2	tex	sharedassets3.assets	9	LP	28	148	Mouche3
-Level 3-2	tex	sharedassets11.assets	20	LP	28	152	MurGymnase
-Level 3-2	tex	sharedassets11.assets	10	LP	28	148	Portail1
-Level 3-2	tex	sharedassets11.assets	7	LP	28	148	Portail2
-Level 3-2	tex	sharedassets11.assets	21	LP	28	152	GrillesBas
-Level 3-2	tex	sharedassets11.assets	22	LP	28	152	GrillesHaut
 Level 3-2	tex	sharedassets3.assets	21	LP	28	156	SeringueSprite
-Level 3-2	tex	sharedassets2.assets	96	LP	28	156	Clodo_Enfant1
-Level 3-2	tex	sharedassets2.assets	81	LP	28	156	Clodo_Enfant2
-Level 3-2	tex	sharedassets2.assets	125	LP	28	156	Clodo_Enfant3
-Level 3-2	tex	sharedassets2.assets	11	LP	28	152	Clodo_Femme1
-Level 3-2	tex	sharedassets2.assets	141	LP	28	152	Clodo_Femme2
-Level 3-2	tex	sharedassets2.assets	30	LP	28	152	Clodo_Femme3
-Level 3-2	tex	sharedassets2.assets	129	LP	28	156	Clodo_Jogging1
-Level 3-2	tex	sharedassets2.assets	196	LP	28	156	Clodo_Jogging2
-Level 3-2	tex	sharedassets2.assets	90	LP	28	152	Clodo_Punk1
-Level 3-2	tex	sharedassets2.assets	101	LP	28	152	Clodo_Punk2
-Level 3-2	tex	sharedassets2.assets	40	LP	28	152	Clodo_Punk3
-Level 3-2	tex	sharedassets2.assets	79	LP	28	152	Clodo_Veste1
-Level 3-2	tex	sharedassets2.assets	195	LP	28	152	Clodo_Veste2
-Level 3-2	tex	sharedassets2.assets	61	LP	28	160	Clodo_JessePinkman
-Level 3-2	tex	sharedassets2.assets	150	LP	28	156	Clodo_Jogging3
-Level 3-2	tex	sharedassets2.assets	162	LP	28	160	Clodo_WalterWhite
-Level 3-2	tex	sharedassets2.assets	205	LP	28	152	Clodo_Veste3
-Level 3-2	tex	sharedassets11.assets	4	LP	28	160	GroupeElectrogene
-Level 3-2	tex	sharedassets11.assets	9	LP	28	148	Mecano
 Level 3-2	tex	sharedassets11.assets	25	LP	28	168	MurGymnaseVoletMetallique
-Level 3-2	tex	sharedassets11.assets	24	LP	28	156	CoinBasGauche
-Level 3-2	tex	sharedassets11.assets	5	LP	28	156	VoitureReflets
 Level 3-2	tex	sharedassets11.assets	14	LP	28	156	VoitureDamaged
-Level 3-2	tex	sharedassets10.assets	9	LP	28	152	FloconBig
-Level 3-2	tex	sharedassets10.assets	78	LP	28	152	FloconSmall
-Level 3-2	tex	sharedassets10.assets	79	LP	28	148	Paralax2
-Level 3-2	tex	sharedassets10.assets	24	LP	28	148	Paralax1
-Level 3-2	tex	sharedassets11.assets	6	LP	28	160	Level3_TERRAIN_01
-Level 3-2	tex	sharedassets11.assets	17	LP	28	160	Level3_TERRAIN_04
-Level 3-2	tex	sharedassets11.assets	8	LP	28	160	Level3_TERRAIN_05
-Level 3-2	tex	sharedassets11.assets	23	LP	28	160	Level3_TERRAIN_02
-Level 3-2	tex	sharedassets11.assets	15	LP	28	160	Level3_TERRAIN_06
-Level 3-2	tex	sharedassets11.assets	13	LP	28	160	Level3_TERRAIN_03
 Level 3-2	tex	sharedassets0.assets	67	LP	28	156	Level4_Psyche6
 Level 3-2	tex	sharedassets1.assets	214	LP	28	156	Titre_Chapitre1
 Level 3-2	tex	sharedassets1.assets	410	LP	28	156	Titre_Chapitre2
@@ -2152,8 +2198,6 @@ Level 3-2	tex	sharedassets1.assets	56	LP	28	156	Titre_Chapitre7
 Level 3-2	tex	sharedassets1.assets	327	LP	28	156	Titre_Chapitre8
 Level 3-2	tex	sharedassets1.assets	86	LP	28	144	2
 Level 3-2	tex	sharedassets1.assets	139	LP	28	144	1
-Level 3-2	tex	Resources/unity default resources	10001	L	28	21964	Soft
-Level 3-2	tex	sharedassets1.assets	258	L	28	152	Fond_Skip
 Level 3-3	tex	sharedassets10.assets	76	LP	28	152	Gitan_Idle1
 Level 3-3	tex	sharedassets12.assets	81	LP	28	156	Djunkie_Idle1
 Level 3-3	tex	sharedassets12.assets	5	LP	28	152	MurMasque2
@@ -5806,18 +5850,87 @@ Level 8-2	tex	sharedassets23.assets	25	LP	28	152	GouttePluie
 Level 8-2	tex	sharedassets23.assets	36	LP	28	152	GouttePluie2
 Level 8-2	tex	sharedassets31.assets	43	LP	28	148	Helico
 Level 8-2	tex	sharedassets31.assets	26	L	28	152	Helico_FX
-Level 8-3	tex	sharedassets32.assets	17	LP	28	156	Level8_COFFRE_02
-Level 8-3	tex	sharedassets32.assets	16	LP	28	156	Level8_COFFRE_01
+Level 8-3	var	resources.assets	449	L	48	0	vs DIRECTIONAL SHADOWS_OFF LIGHTMAP_OFF DIRLIGHTMAP_OFF DYNAMICLIGHTMAP_OFF VERTEXLIGHT_ON
+Level 8-3	tex	sharedassets32.assets	16	L	28	156	Level8_COFFRE_01
+Level 8-3	tex	sharedassets32.assets	5	L	28	156	Level8_COFFRE_05
+Level 8-3	tex	sharedassets32.assets	6	L	28	156	Level8_COFFRE_04
+Level 8-3	tex	sharedassets32.assets	17	L	28	156	Level8_COFFRE_02
+Level 8-3	tex	sharedassets32.assets	11	L	28	156	Masque_Coffre
+Level 8-3	var	resources.assets	449	L	48	0	vs DIRECTIONAL SHADOWS_OFF LIGHTMAP_OFF DIRLIGHTMAP_OFF DYNAMICLIGHTMAP_OFF VERTEXLIGHT_ON PIXELSNAP_ON
+Level 8-3	tex	sharedassets32.assets	13	L	28	152	Presentoire
+Level 8-3	tex	sharedassets32.assets	2	L	28	156	Masque_MurGauche
+Level 8-3	obj	resources.assets	705	L	213	572	Avatar_Sergei
+Level 8-3	obj	resources.assets	186	-	28	152	Avatar_Sergei
+Level 8-3	obj	resources.assets	749	L	213	7024	TacheSangBlanche
+Level 8-3	obj	resources.assets	263	-	28	152	TacheSangBlanche
+Level 8-3	obj	resources.assets	17	L	21	148	Font Material
+Level 8-3	obj	resources.assets	203	-	28	124	Font Texture
+Level 8-3	obj	resources.assets	19	L	21	148	Font Material
+Level 8-3	obj	resources.assets	377	-	28	124	Font Texture
+Level 8-3	tex	resources.assets	263	L	28	152	TacheSangBlanche
+Level 8-3	tex	resources.assets	186	L	28	152	Avatar_Sergei
+Level 8-3	tex	resources.assets	35	L	28	148	lifebar_vide
+Level 8-3	tex	resources.assets	266	L	28	152	lifebar_pleine
+Level 8-3	tex	resources.assets	304	L	28	144	Seringue
+Level 8-3	tex	resources.assets	253	L	28	160	KREMLINCOLONEL_SlotsOFF
+Level 8-3	tex	resources.assets	435	L	28	160	KREMLINCOLONEL_SlotOFF1
+Level 8-3	tex	resources.assets	260	L	28	160	KREMLINCOLONEL_SlotOFF2
+Level 8-3	tex	resources.assets	82	L	28	160	KREMLINCOLONEL_SlotOFF3
+Level 8-3	tex	resources.assets	139	L	28	156	Seringue_Graduation
+Level 8-3	tex	sharedassets32.assets	7	L	28	160	Presentoire_Reflets
+Level 8-3	tex	sharedassets1.assets	234	L	28	156	Serguei_Marche 1
+Level 8-3	tex	sharedassets16.assets	60	L	28	156	Swatgirl_Marche1
+Level 8-3	tex	sharedassets2.assets	72	L	28	156	Bratva_Marche1
+Level 8-3	tex	sharedassets2.assets	187	L	28	148	Lunettes
+Level 8-3	tex	sharedassets2.assets	34	L	28	152	Bratva_Idle1
+Level 8-3	tex	sharedassets16.assets	69	L	28	156	Swatgirl_Idle1
+Level 8-3	tex	sharedassets8.assets	174	L	28	152	Swat_Marche1
+Level 8-3	tex	sharedassets32.assets	4	L	28	152	KatanaSprite
+Level 8-3	tex	sharedassets8.assets	113	L	28	152	Swat_Idle1
+Level 8-3	tex	sharedassets16.assets	17	L	28	156	Swatgirl_Shoot1
+Level 8-3	tex	sharedassets1.assets	379	L	28	160	Serguei_Arme2Idle
+Level 8-3	tex	sharedassets1.assets	224	L	28	156	Serguei_Ramasse
+Level 8-3	tex	sharedassets32.assets	3	L	28	160	KatanaSpriteTaken
+Level 8-3	tex	sharedassets16.assets	33	L	28	156	Swatgirl_Hurt1
+Level 8-3	tex	sharedassets2.assets	132	L	28	156	Bratva_Marche3
+Level 8-3	tex	sharedassets2.assets	189	L	28	152	Bratva_Idle3
+Level 8-3	tex	sharedassets16.assets	79	L	28	156	Swatgirl_Hurt3
+Level 8-3	var	resources.assets	520	L	48	0	vs DIRECTIONAL SHADOWS_OFF LIGHTMAP_OFF DIRLIGHTMAP_OFF DYNAMICLIGHTMAP_OFF VERTEXLIGHT_ON PIXELSNAP_ON
+Level 8-3	tex	resources.assets	103	L	28	148	Sang_Impact
+Level 8-3	tex	resources.assets	407	L	28	148	FX_Blood02
+Level 8-3	tex	resources.assets	356	L	28	148	FX_Blood03
+Level 8-3	tex	sharedassets2.assets	6	L	28	156	Bratva_Chute3
+Level 8-3	tex	sharedassets16.assets	107	L	28	156	Swatgirl_Chute3
+Level 8-3	var	sharedassets2.assets	217	L	48	0	vs DIRECTIONAL SHADOWS_OFF LIGHTMAP_OFF DIRLIGHTMAP_OFF DYNAMICLIGHTMAP_OFF VERTEXLIGHT_ON PIXELSNAP_ON
+Level 8-3	var	resources.assets	449	L	48	1	vs POINT
+Level 8-3	var	resources.assets	449	L	48	1	ps POINT
+Level 8-3	tex	sharedassets16.assets	88	L	28	160	FX_Bullets_Fusils
+Level 8-3	tex	sharedassets1.assets	276	L	28	152	Serguei_Hurt
+Level 8-3	var	resources.assets	520	L	48	1	vs PIXELSNAP_ON POINT
+Level 8-3	var	resources.assets	520	L	48	1	ps PIXELSNAP_ON POINT
+Level 8-3	tex	sharedassets13.assets	46	L	28	156	Animation_Corde
+Level 8-3	tex	sharedassets8.assets	164	L	28	152	Swat_Corde
+Level 8-3	tex	sharedassets30.assets	112	L	28	152	Gras_Marche1
+Level 8-3	tex	sharedassets30.assets	125	L	28	152	Gras_Idle1
+Level 8-3	tex	sharedassets32.assets	14	L	28	148	Katana
+Level 8-3	tex	sharedassets23.assets	41	L	28	160	SpecialForce_Marche1
+Level 8-3	tex	sharedassets23.assets	51	L	28	160	SpecialForce_Idle1
+Level 8-3	tex	sharedassets8.assets	35	L	28	152	Swat_Fight1
+Level 8-3	tex	sharedassets23.assets	24	L	28	160	SpecialForce_Chute1
+Level 8-3	tex	sharedassets2.assets	131	L	28	156	Bratva_Chute1
+Level 8-3	tex	sharedassets8.assets	172	L	28	160	Swat_Groundpunch1
+Level 8-3	tex	sharedassets1.assets	387	L	28	164	Serguei_groundpunched
+Level 8-3	tex	sharedassets1.assets	248	L	28	160	Serguei_DefenseSol
+Level 8-3	tex	resources.assets	390	L	28	148	FX_Blood01
+Level 8-3	tex	sharedassets8.assets	51	L	28	152	Swat_Hurt1
+Level 8-3	tex	sharedassets8.assets	167	L	28	152	Swat_Chute1
+Level 8-3	tex	sharedassets30.assets	133	L	28	156	Gras_VomiPunch1
+Level 8-3	tex	sharedassets16.assets	82	L	28	160	Swatgirl_CoupCross1
+Level 8-3	tex	sharedassets30.assets	142	L	28	156	Gras_Provoque1
 Level 8-3	tex	sharedassets32.assets	12	LP	28	156	Level8_COFFRE_03
-Level 8-3	tex	sharedassets32.assets	5	LP	28	156	Level8_COFFRE_05
 Level 8-3	tex	sharedassets32.assets	15	LP	28	156	Level8_COFFRE_06
-Level 8-3	tex	sharedassets32.assets	6	LP	28	156	Level8_COFFRE_04
 Level 8-3	tex	sharedassets0.assets	67	LP	28	156	Level4_Psyche6
 Level 8-3	tex	sharedassets32.assets	8	LP	28	156	Masque_MurDroite
-Level 8-3	tex	sharedassets32.assets	13	LP	28	152	Presentoire
-Level 8-3	tex	sharedassets32.assets	7	LP	28	160	Presentoire_Reflets
-Level 8-3	tex	sharedassets32.assets	11	LP	28	156	Masque_Coffre
-Level 8-3	tex	sharedassets32.assets	2	LP	28	156	Masque_MurGauche
 Level 8-3	tex	sharedassets1.assets	410	LP	28	156	Titre_Chapitre2
 Level 8-3	tex	sharedassets1.assets	128	LP	28	156	Titre_Chapitre3
 Level 8-3	tex	sharedassets1.assets	43	LP	28	156	Titre_Chapitre4
@@ -5827,11 +5940,7 @@ Level 8-3	tex	sharedassets1.assets	56	LP	28	156	Titre_Chapitre7
 Level 8-3	tex	sharedassets1.assets	327	LP	28	156	Titre_Chapitre8
 Level 8-3	tex	sharedassets1.assets	86	LP	28	144	2
 Level 8-3	tex	sharedassets1.assets	139	LP	28	144	1
-Level 8-3	tex	sharedassets32.assets	4	LP	28	152	KatanaSprite
-Level 8-3	tex	sharedassets32.assets	3	LP	28	160	KatanaSpriteTaken
 Level 8-3	tex	sharedassets32.assets	9	LP	28	152	KatanaBroken
-Level 8-3	tex	sharedassets32.assets	14	LP	28	148	Katana
-Level 8-3	tex	sharedassets13.assets	46	L	28	156	Animation_Corde
 Level 8-4	tex	sharedassets33.assets	6	LP	28	160	Parrain_IdleStresse
 Level 8-4	tex	sharedassets30.assets	94	LP	28	148	Vitre1
 Level 8-4	tex	sharedassets29.assets	9	LP	28	152	Anime_Pluie
@@ -8326,20 +8435,20 @@ Survival 5	tex	sharedassets21.assets	23	LP	28	156	SM_TETEbroken
 Survival 5	tex	sharedassets5.assets	76	LP	28	152	Vigile_TETE
 Survival 5	tex	sharedassets5.assets	77	LP	28	160	Vigile_TETE_Taken
 Survival 5	tex	sharedassets5.assets	55	LP	28	160	Vigile_TETEbroken
-Survival 6	tex	sharedassets25.assets	10	LP	28	148	Target
-Survival 6	tex	sharedassets12.assets	9	LP	28	156	Kalash_Sprite
-Survival 6	tex	sharedassets12.assets	53	LP	28	148	Kalash
-Survival 6	tex	sharedassets12.assets	61	LP	28	160	Kalash_Sprite_Taken
-Survival 6	tex	sharedassets23.assets	36	LP	28	152	GouttePluie2
+Survival 6	tex	sharedassets25.assets	10	L	28	148	Target
+Survival 6	tex	sharedassets12.assets	9	L	28	156	Kalash_Sprite
+Survival 6	tex	sharedassets12.assets	53	L	28	148	Kalash
+Survival 6	tex	sharedassets12.assets	61	L	28	160	Kalash_Sprite_Taken
+Survival 6	tex	sharedassets23.assets	36	L	28	152	GouttePluie2
 Survival 6	tex	sharedassets0.assets	67	LP	28	156	Level4_Psyche6
-Survival 6	tex	sharedassets23.assets	25	LP	28	152	GouttePluie
-Survival 6	tex	sharedassets16.assets	104	LP	28	164	Foreground_FeuilleMorte
-Survival 6	tex	sharedassets42.assets	5	LP	28	160	Arene7_BOULEVARD_02
-Survival 6	tex	sharedassets42.assets	6	LP	28	160	Arene7_BOULEVARD_03
-Survival 6	tex	sharedassets42.assets	4	LP	28	160	Arene7_BOULEVARD_01
-Survival 6	tex	sharedassets42.assets	3	LP	28	160	Arene7_BOULEVARD_04
-Survival 6	tex	sharedassets42.assets	8	LP	28	144	Pont
-Survival 6	tex	sharedassets42.assets	7	LP	28	148	Horizon
+Survival 6	tex	sharedassets23.assets	25	L	28	152	GouttePluie
+Survival 6	tex	sharedassets16.assets	104	L	28	164	Foreground_FeuilleMorte
+Survival 6	tex	sharedassets42.assets	5	L	28	160	Arene7_BOULEVARD_02
+Survival 6	tex	sharedassets42.assets	6	L	28	160	Arene7_BOULEVARD_03
+Survival 6	tex	sharedassets42.assets	4	L	28	160	Arene7_BOULEVARD_01
+Survival 6	tex	sharedassets42.assets	3	L	28	160	Arene7_BOULEVARD_04
+Survival 6	tex	sharedassets42.assets	8	L	28	144	Pont
+Survival 6	tex	sharedassets42.assets	7	L	28	148	Horizon
 Survival 6	tex	sharedassets40.assets	2	LP	28	148	Helico
 Survival 6	tex	sharedassets1.assets	214	LP	28	156	Titre_Chapitre1
 Survival 6	tex	sharedassets1.assets	33	LP	28	148	Goutte1
@@ -8348,12 +8457,12 @@ Survival 6	tex	sharedassets1.assets	180	LP	28	148	Goutte3
 Survival 6	tex	sharedassets1.assets	346	LP	28	148	Goutte4
 Survival 6	tex	sharedassets1.assets	168	LP	28	148	Goutte5
 Survival 6	tex	sharedassets1.assets	18	LP	28	144	3
-Survival 6	tex	sharedassets42.assets	9	LP	28	148	Paralax
-Survival 6	tex	sharedassets23.assets	47	LP	28	152	Explosion
-Survival 6	tex	sharedassets4.assets	11	LP	28	156	Default-Particle
-Survival 6	tex	sharedassets16.assets	12	LP	28	156	TraceExplosion
-Survival 6	tex	sharedassets9.assets	24	LP	28	148	Bullet
-Survival 6	tex	sharedassets40.assets	5	LP	28	152	Dirigeable
+Survival 6	tex	sharedassets42.assets	9	L	28	148	Paralax
+Survival 6	tex	sharedassets23.assets	47	L	28	152	Explosion
+Survival 6	tex	sharedassets4.assets	11	L	28	156	Default-Particle
+Survival 6	tex	sharedassets16.assets	12	L	28	156	TraceExplosion
+Survival 6	tex	sharedassets9.assets	24	L	28	148	Bullet
+Survival 6	tex	sharedassets40.assets	5	L	28	152	Dirigeable
 Survival 6	tex	sharedassets1.assets	410	LP	28	156	Titre_Chapitre2
 Survival 6	tex	sharedassets1.assets	128	LP	28	156	Titre_Chapitre3
 Survival 6	tex	sharedassets1.assets	43	LP	28	156	Titre_Chapitre4
@@ -8370,15 +8479,15 @@ Survival 6	tex	sharedassets1.assets	139	LP	28	144	1
 Survival 6	tex	sharedassets0.assets	119	LP	28	152	Ivan_Idle
 Survival 6	tex	sharedassets0.assets	90	LP	28	152	Natasha_Idle
 Survival 6	tex	sharedassets0.assets	103	LP	28	148	J4_idle
-Survival 6	tex	sharedassets8.assets	169	LP	28	152	Flic_idle1
+Survival 6	tex	sharedassets8.assets	169	L	28	152	Flic_idle1
 Survival 6	tex	sharedassets2.assets	192	LP	28	152	CRS_Idle1
-Survival 6	tex	sharedassets15.assets	146	LP	28	152	Voyou_Idle1
+Survival 6	tex	sharedassets15.assets	146	L	28	152	Voyou_Idle1
 Survival 6	tex	sharedassets23.assets	51	LP	28	160	SpecialForce_Idle1
 Survival 6	tex	sharedassets16.assets	69	LP	28	156	Swatgirl_Idle1
 Survival 6	tex	sharedassets1.assets	226	LP	28	160	SeringueAnimation
 Survival 6	tex	sharedassets1.assets	242	LP	28	152	Fumee_Sol
 Survival 6	tex	sharedassets1.assets	268	LP	28	152	BulleCarree
-Survival 6	tex	sharedassets1.assets	224	LP	28	156	Serguei_Ramasse
+Survival 6	tex	sharedassets1.assets	224	L	28	156	Serguei_Ramasse
 Survival 6	tex	sharedassets1.assets	360	LP	28	156	Serguei_Crise
 Survival 6	tex	sharedassets1.assets	91	LP	28	152	Serguei_Vomi
 Survival 6	tex	sharedassets1.assets	31	LP	28	156	Serguei_Death
@@ -8424,14 +8533,14 @@ Survival 6	tex	sharedassets1.assets	207	LP	28	160	Serguei_Prelevement
 Survival 6	tex	sharedassets1.assets	134	LP	28	156	Serguei_chute
 Survival 6	tex	sharedassets1.assets	148	LP	28	160	Serguei_DashAvant
 Survival 6	tex	sharedassets1.assets	332	LP	28	156	Serguei_Charge
-Survival 6	tex	sharedassets1.assets	234	LP	28	156	Serguei_Marche 1
+Survival 6	tex	sharedassets1.assets	234	L	28	156	Serguei_Marche 1
 Survival 6	tex	sharedassets1.assets	217	LP	28	160	Serguei_DashVertical
 Survival 6	tex	sharedassets1.assets	137	LP	28	152	Serguei_Jump
 Survival 6	tex	sharedassets1.assets	398	LP	28	156	Serguei_JumpGrab
 Survival 6	tex	sharedassets1.assets	387	LP	28	164	Serguei_groundpunched
 Survival 6	tex	sharedassets1.assets	248	LP	28	160	Serguei_DefenseSol
 Survival 6	tex	sharedassets1.assets	257	LP	28	160	Serguei_HurtBalls
-Survival 6	tex	sharedassets1.assets	276	LP	28	152	Serguei_Hurt
+Survival 6	tex	sharedassets1.assets	276	L	28	152	Serguei_Hurt
 Survival 6	tex	sharedassets1.assets	69	LP	28	160	Serguei_HitCatched
 Survival 6	tex	sharedassets1.assets	415	LP	28	168	Serguei_EscapeHitCatchedIvan
 Survival 6	tex	sharedassets1.assets	253	LP	28	160	Serguei_Kidnapped
@@ -8445,7 +8554,7 @@ Survival 6	tex	sharedassets1.assets	112	LP	28	164	Serguei_SpeakDiabolique
 Survival 6	tex	sharedassets1.assets	303	LP	28	160	Serguei_SpeakEnerve
 Survival 6	tex	sharedassets1.assets	413	LP	28	164	Serguei_SpeakSouffrance
 Survival 6	tex	sharedassets1.assets	373	LP	28	156	Serguei_Waiting
-Survival 6	tex	sharedassets1.assets	379	LP	28	160	Serguei_Arme2Idle
+Survival 6	tex	sharedassets1.assets	379	L	28	160	Serguei_Arme2Idle
 Survival 6	tex	sharedassets1.assets	359	LP	28	160	Serguei_IdleSpeak
 Survival 6	tex	sharedassets1.assets	363	LP	28	156	Serguei_Taunt
 Survival 6	tex	sharedassets1.assets	32	LP	28	160	Serguei_IdleSouffre
@@ -8650,12 +8759,12 @@ Survival 6	tex	sharedassets1.assets	348	LP	28	156	J4_idleSouffre
 Survival 6	tex	sharedassets8.assets	189	LP	28	152	Flic_idle2
 Survival 6	tex	sharedassets8.assets	188	LP	28	152	Flic_idle3
 Survival 6	tex	sharedassets8.assets	33	LP	28	152	Flic_Chute1
-Survival 6	tex	sharedassets8.assets	19	LP	28	152	Flic_Chute2
-Survival 6	tex	sharedassets8.assets	25	LP	28	152	Flic_Chute3
+Survival 6	tex	sharedassets8.assets	19	L	28	152	Flic_Chute2
+Survival 6	tex	sharedassets8.assets	25	L	28	152	Flic_Chute3
 Survival 6	tex	sharedassets8.assets	68	LP	28	152	Flic_Chute4
-Survival 6	tex	sharedassets8.assets	82	LP	28	152	Flic_Marche1
-Survival 6	tex	sharedassets8.assets	132	LP	28	152	Flic_Marche2
-Survival 6	tex	sharedassets8.assets	158	LP	28	152	Flic_Marche3
+Survival 6	tex	sharedassets8.assets	82	L	28	152	Flic_Marche1
+Survival 6	tex	sharedassets8.assets	132	L	28	152	Flic_Marche2
+Survival 6	tex	sharedassets8.assets	158	L	28	152	Flic_Marche3
 Survival 6	tex	sharedassets8.assets	184	LP	28	160	Flic_Groundpunched1
 Survival 6	tex	sharedassets8.assets	84	LP	28	160	Flic_Groundpunched2
 Survival 6	tex	sharedassets8.assets	8	LP	28	160	Flic_Groundpunched3
@@ -8663,7 +8772,7 @@ Survival 6	tex	sharedassets8.assets	15	LP	28	152	Flic_Talkie1
 Survival 6	tex	sharedassets8.assets	47	LP	28	152	Flic_Talkie2
 Survival 6	tex	sharedassets8.assets	43	LP	28	152	Flic_Talkie3
 Survival 6	tex	sharedassets8.assets	6	LP	28	152	Flic_Speak
-Survival 6	tex	sharedassets8.assets	55	LP	28	152	Flic_fight1
+Survival 6	tex	sharedassets8.assets	55	L	28	152	Flic_fight1
 Survival 6	tex	sharedassets8.assets	97	LP	28	152	Flic_fight2
 Survival 6	tex	sharedassets8.assets	102	LP	28	152	Flic_fight3
 Survival 6	tex	sharedassets8.assets	157	LP	28	156	Flic_ArmeCoup1
@@ -8672,13 +8781,13 @@ Survival 6	tex	sharedassets8.assets	120	LP	28	156	Flic_ArmeCoup3
 Survival 6	tex	sharedassets8.assets	142	LP	28	152	Flic_Stab1
 Survival 6	tex	sharedassets8.assets	118	LP	28	152	Flic_Stab2
 Survival 6	tex	sharedassets8.assets	162	LP	28	152	Flic_Stab3
-Survival 6	tex	sharedassets8.assets	40	LP	28	152	Flic_Chope1
+Survival 6	tex	sharedassets8.assets	40	L	28	152	Flic_Chope1
 Survival 6	tex	sharedassets8.assets	119	LP	28	152	Flic_Chope2
 Survival 6	tex	sharedassets8.assets	32	LP	28	152	Flic_Chope3
 Survival 6	tex	sharedassets8.assets	45	LP	28	160	Flic_ChuteGenoux1
 Survival 6	tex	sharedassets8.assets	138	LP	28	160	Flic_ChuteGenoux2
 Survival 6	tex	sharedassets8.assets	190	LP	28	160	Flic_ChuteGenoux3
-Survival 6	tex	sharedassets8.assets	175	LP	28	164	Flic_fatalityIvanSergei1
+Survival 6	tex	sharedassets8.assets	175	L	28	164	Flic_fatalityIvanSergei1
 Survival 6	tex	sharedassets8.assets	27	LP	28	164	Flic_fatalityIvanSergei2
 Survival 6	tex	sharedassets8.assets	173	LP	28	164	Flic_fatalityIvanSergei3
 Survival 6	tex	sharedassets8.assets	136	LP	28	164	Flic_fatalityNatasha1
@@ -8686,7 +8795,7 @@ Survival 6	tex	sharedassets8.assets	193	LP	28	164	Flic_fatalityNatasha2
 Survival 6	tex	sharedassets8.assets	90	LP	28	164	Flic_fatalityNatasha3
 Survival 6	tex	sharedassets8.assets	49	LP	28	152	Flic_Hurt1
 Survival 6	tex	sharedassets8.assets	110	LP	28	160	Flic_fatalityBoris1
-Survival 6	tex	sharedassets8.assets	139	LP	28	152	Flic_Hurt2
+Survival 6	tex	sharedassets8.assets	139	L	28	152	Flic_Hurt2
 Survival 6	tex	sharedassets8.assets	38	LP	28	160	Flic_fatalityBoris2
 Survival 6	tex	sharedassets8.assets	16	LP	28	152	Flic_Hurt3
 Survival 6	tex	sharedassets8.assets	181	LP	28	160	Flic_fatalityBoris3
@@ -8703,7 +8812,7 @@ Survival 6	tex	sharedassets8.assets	37	LP	28	156	Flic_Souleve1
 Survival 6	tex	sharedassets8.assets	99	LP	28	156	Flic_Souleve2
 Survival 6	tex	sharedassets8.assets	166	LP	28	156	Flic_Souleve3
 Survival 6	tex	sharedassets1.assets	166	LP	28	152	TeteExplose
-Survival 6	tex	sharedassets1.assets	235	LP	28	152	TeteExplose2
+Survival 6	tex	sharedassets1.assets	235	L	28	152	TeteExplose2
 Survival 6	tex	sharedassets2.assets	175	LP	28	152	CRS_Idle2
 Survival 6	tex	sharedassets2.assets	84	LP	28	152	CRS_Idle3
 Survival 6	tex	sharedassets2.assets	127	LP	28	152	CRS_Marche1
@@ -8723,14 +8832,14 @@ Survival 6	tex	sharedassets2.assets	215	LP	28	152	CRS_Charge1
 Survival 6	tex	sharedassets2.assets	140	LP	28	152	CRS_Charge2
 Survival 6	tex	sharedassets2.assets	27	LP	28	152	CRS_Charge3
 Survival 6	tex	sharedassets2.assets	137	LP	28	152	CRS_Grenade1
-Survival 6	tex	sharedassets15.assets	124	LP	28	152	Voyou_Idle2
+Survival 6	tex	sharedassets15.assets	124	L	28	152	Voyou_Idle2
 Survival 6	tex	sharedassets15.assets	157	LP	28	152	Voyou_Idle3
 Survival 6	tex	sharedassets15.assets	33	LP	28	152	Voyou_Chute1
-Survival 6	tex	sharedassets15.assets	201	LP	28	152	Voyou_Chute2
+Survival 6	tex	sharedassets15.assets	201	L	28	152	Voyou_Chute2
 Survival 6	tex	sharedassets15.assets	208	LP	28	152	Voyou_Chute3
 Survival 6	tex	sharedassets15.assets	202	LP	28	152	Voyou_Chute4
-Survival 6	tex	sharedassets15.assets	41	LP	28	156	Voyou_Marche1
-Survival 6	tex	sharedassets15.assets	191	LP	28	156	Voyou_Marche2
+Survival 6	tex	sharedassets15.assets	41	L	28	156	Voyou_Marche1
+Survival 6	tex	sharedassets15.assets	191	L	28	156	Voyou_Marche2
 Survival 6	tex	sharedassets15.assets	22	LP	28	156	Voyou_Marche3
 Survival 6	tex	sharedassets15.assets	163	LP	28	160	Voyou_Groundpunched1
 Survival 6	tex	sharedassets15.assets	93	LP	28	160	Voyou_Groundpunched2
@@ -8747,7 +8856,7 @@ Survival 6	tex	sharedassets15.assets	193	LP	28	156	Voyou_Tazzer3
 Survival 6	tex	sharedassets15.assets	69	LP	28	156	Voyou_Flingue1
 Survival 6	tex	sharedassets15.assets	153	LP	28	156	Voyou_Flingue2
 Survival 6	tex	sharedassets15.assets	94	LP	28	156	Voyou_Flingue3
-Survival 6	tex	sharedassets15.assets	10	LP	28	152	Voyou_Slash1
+Survival 6	tex	sharedassets15.assets	10	L	28	152	Voyou_Slash1
 Survival 6	tex	sharedassets15.assets	108	LP	28	152	Voyou_Slash2
 Survival 6	tex	sharedassets15.assets	30	LP	28	152	Voyou_Slash3
 Survival 6	tex	sharedassets15.assets	154	LP	28	152	Voyou_Fight1
@@ -8757,7 +8866,7 @@ Survival 6	tex	sharedassets15.assets	49	LP	28	160	Voyou_ChuteGenoux1
 Survival 6	tex	sharedassets15.assets	207	LP	28	160	Voyou_ChuteGenoux2
 Survival 6	tex	sharedassets15.assets	171	LP	28	160	Voyou_ChuteGenoux3
 Survival 6	tex	sharedassets15.assets	210	LP	28	168	Voyou_FatalityIvanSergei1
-Survival 6	tex	sharedassets15.assets	75	LP	28	168	Voyou_FatalityIvanSergei2
+Survival 6	tex	sharedassets15.assets	75	L	28	168	Voyou_FatalityIvanSergei2
 Survival 6	tex	sharedassets15.assets	36	LP	28	168	Voyou_FatalityIvanSergei3
 Survival 6	tex	sharedassets15.assets	133	LP	28	164	Voyou_FatalityNatasha1
 Survival 6	tex	sharedassets15.assets	73	LP	28	164	Voyou_FatalityNatasha2
@@ -8766,7 +8875,7 @@ Survival 6	tex	sharedassets15.assets	144	LP	28	160	Voyou_FatalityBoris1
 Survival 6	tex	sharedassets15.assets	160	LP	28	160	Voyou_FatalityBoris2
 Survival 6	tex	sharedassets15.assets	96	LP	28	160	Voyou_FatalityBoris3
 Survival 6	tex	sharedassets15.assets	181	LP	28	152	Voyou_Hurt1
-Survival 6	tex	sharedassets15.assets	172	LP	28	152	Voyou_Hurt2
+Survival 6	tex	sharedassets15.assets	172	L	28	152	Voyou_Hurt2
 Survival 6	tex	sharedassets15.assets	180	LP	28	152	Voyou_Hurt3
 Survival 6	tex	sharedassets15.assets	11	LP	28	152	Voyou_Throw1
 Survival 6	tex	sharedassets15.assets	84	LP	28	152	Voyou_Throw2
@@ -8876,7 +8985,7 @@ Survival 6	tex	sharedassets1.assets	150	LP	28	148	Crachat
 Survival 6	tex	sharedassets1.assets	49	LP	28	152	Ivan_Dent
 Survival 6	tex	sharedassets1.assets	289	LP	28	156	Natasha_Canette
 Survival 6	tex	sharedassets1.assets	414	LP	28	152	Boris_Caca
-Survival 6	tex	sharedassets8.assets	106	LP	28	152	Flic_TETE
+Survival 6	tex	sharedassets8.assets	106	L	28	152	Flic_TETE
 Survival 6	tex	sharedassets8.assets	137	LP	28	156	Flic_TETE_Taken
 Survival 6	tex	sharedassets8.assets	29	LP	28	156	Flic_TETEbroken
 Survival 6	tex	sharedassets8.assets	100	LP	28	152	TalkieWalkie
