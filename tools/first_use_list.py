@@ -9,7 +9,8 @@ Adapted from xob0t/rubinite-radical (MIT, (c) 2026 xob0t) tools/first_use_list.p
 
 The stager (scripts/vita/stage_data.py) ships the list with the data as Data/radical-first-use.txt so Radical's
 Vita host preloads/prefetches each scene's first-use objects, textures, and shader variants during that scene's
-load instead of hitching on visible frames.
+load instead of hitching on visible frames. To reproduce the shipped list, write the base with --out work/base.txt
+and apply tools/supplement_first_use.py as described in docs/vita-perf.md section 12.
 """
 
 import argparse
