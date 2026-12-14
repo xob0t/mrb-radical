@@ -508,3 +508,24 @@ The original captures after Level 2-2 used a test build of Radical at `c0d9d49a`
 Preserve the two trace headers and only the rows with phase `run` and the exact scene name. Keep every column, the original row order and the directory names shown above. Leave raw data under `work/`. The merge clears the load-only flag only for textures used after loading.
 
 Measure load time, free memory and gameplay stalls without tracing or taking screenshots. Texture reads can overlap the upload timer. The trace's `ms` already includes `io_ms`. For these gameplay uploads the trace frame number is one ahead of the timing log. For example, frame 531 in the trace corresponds to row 530 of `frames.tsv`.
+
+## 10. Vita sprite spotlight clipping
+
+The MRB Vita pack sets `RADICAL_SPRITE_SPOT_SCISSOR=1`. On eligible sprites the renderer limits the expensive spotlight color pass to a conservative rectangle around the cone. It still adds texture alpha across the original light footprint, even where the spotlight contributes no color. This costs extra draws. Leave the normal light scissor enabled. Use `--env RADICAL_SPRITE_SPOT_SCISSOR=0` on a console run to restore the previous path. The PC player is unchanged.
+
+The table compares off / on in one stock VPK built from Radical `894bb8af` and MRB `c854244`, before adding the pack setting. The first arm omitted the switch and the second set it in the run configuration. Both used the same 9,703-entry first-use list and 300-entry precompiled shader cache. The list was supplied separately for the test.
+
+| Level and inclusive frames | GPU ms | Frame ms | CPU ms excluding GPU wait | GPU wait ms | Missed refreshes per run |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| 7-3, 400-980 | 52.79 / 38.36 | 51.53 / 37.04 | 10.09 / 10.29 | 41.22 / 26.54 | 1213.5 / 709 |
+| 5-2, 500-1180 | 23.94 / 18.97 | 23.16 / 18.19 | 9.23 / 9.20 | 13.71 / 8.78 | 264.5 / 61.5 |
+| 6-2, 304-1199 | 32.28 / 23.00 | 31.52 / 22.40 | 11.68 / 11.62 | 19.62 / 10.55 | 797 / 307 |
+| 5-5, 1600-2180 | 21.53 / 21.53 | 23.62 / 23.60 | 16.75 / 16.75 | 6.66 / 6.64 | 241.5 / 241 |
+
+On one Vita at 444 MHz CPU and 222 MHz GPU, use separate processes with the screen off, sandboxed saves, `RADICAL_FIXED_DT=60` and `-mrb-play -mrb-bot -mrb-god -mrb-skip -mrb-seed 1986 -mrb-story "Level 7-3"`. Substitute the level and run 1,000, 1,200, 1,200 and 2,200 frames respectively. Collect `RADICAL_GPU_PROFILE=gpu` with `RADICAL_GPU_PROFILE_WINDOW` set to the range in the table. For the other columns use unprofiled off/on/on/off runs without captures. Average the two runs per mode, using `work_ms - gpu_wait_ms` for CPU work.
+
+At frame 520 in 7-3 the draw count rose from 101 to 114, including 16 alpha replays and 13 clipped RGB draws. The scene remains GPU-limited. In 5-5 no replay was active and draw counts matched throughout. The last off run included a 74.82 ms frame at 2019 with a 54.9 ms first texture upload. Minimum free user memory was unchanged in each pair (175, 173, 177 and 169 MiB). There were no mixer underruns. One on run in 6-2 logged a 0.52 ms audio output gap at frame 574 and one off run in 5-5 logged 0.24 ms at frame 1085.
+
+For parity, repeat each level with `RADICAL_PHYSICS2D_EVENT_HASH=1` and `RADICAL_RENDER_SHOT` set to a comma-separated list of frames. Compare backbuffer RGB, `physics2d-hash` and `physics2d-delivered` in order. Check the replay log and draw counts as well. A switch that never activates can still pass the image comparison.
+
+Separate checks matched all 29 RGB captures and 6,556 physics hash and delivery records across the four routes. Both modes logged the same existing `Enemy.Update` exception at frame 254 in 6-2. Stock backbuffer PNGs force opaque alpha. These measurements cover sampled gameplay on one device.
