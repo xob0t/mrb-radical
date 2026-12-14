@@ -474,15 +474,27 @@ python -I <radical>/tools/vita-console/run.py --host <host> game \
 # 6. Summarize frames.tsv
 python -I <radical>/tools/frames.py work/vita/perf/<run>/frames.tsv <lo>-<hi>
 
-# 7. Capture the Vita supplement described below before regenerating the list.
+# 7. Capture the Vita supplements below before regenerating the list.
 # Add --reuse if the eight PC traces already match this player and these routes.
-RADICAL_ROOT=<radical> MRB_PLAYER=<u2 player> python -I tools/first_use_list.py --device-traces work/vita-level-2-2/first-use-trace.tsv
+RADICAL_ROOT=<radical> MRB_PLAYER=<u2 player> python -I tools/first_use_list.py --device-traces work/vita-level-2-2/first-use-trace.tsv \
+    work/vita-level-7-3/first-use-trace.tsv \
+    work/vita-level-5-2/first-use-trace.tsv \
+    work/vita-level-5-5/first-use-trace.tsv
 ```
 
-### Vita first-use supplement for Level 2-2
+### Vita first-use supplements
 
 The PC routes alone miss the first Berserk blit and mark some textures as already uploaded during scene load. The Vita defers those uploads under its memory budget. Merging a device trace lets the loader retain the bytes that gameplay will need.
 
-To reproduce the supplement, use the original eight-route list from `05b18d5` and capture a separate Vita `RADICAL_FIRST_USE_TRACE` for 1,200 frames with `RADICAL_FIXED_DT=60` and `-mrb-play -mrb-bot -mrb-god -mrb-skip -mrb-seed 1986 -mrb-story "Level 2-2"`. A capture with the updated list already active only records remaining misses.
+For each capture start with the original eight-route list from `05b18d5` (9,403 entries). An updated list can mask first uses. Capture a separate Vita `RADICAL_FIRST_USE_TRACE` for each scene with `RADICAL_FIXED_DT=60` and `-mrb-play -mrb-bot -mrb-god -mrb-skip -mrb-seed 1986 -mrb-story "<scene>"`.
 
-Keep the trace headers and the rows with phase `run` and scene `Level 2-2` in the file passed to `--device-traces` above. Preserve the row order and all columns. Leave the trace under `work/`. The merge promotes a load-only texture to a gameplay entry only if the device used it after loading. Measure load time, free memory and gameplay stalls in separate runs without tracing.
+| Scene | Frames | What the route exercises |
+|---|---:|---|
+| Level 2-2 | 1200 | First Berserk blit |
+| Level 7-3 | 1000 | Arena attacks and blood effects |
+| Level 5-2 | 1200 | Ground punches and reflections |
+| Level 5-5 | 2200 | Crowd and boss attacks |
+
+The three arena and fight captures used `RADICAL_SPRITE_SPOT_SCISSOR=1`. Preserve the two trace headers and only the rows with phase `run` and the exact scene name. Keep every column, the original row order and the directory names shown above. Leave raw data under `work/`. The merge clears the load-only flag only for textures used after loading.
+
+Measure load time, free memory and gameplay stalls without tracing or taking screenshots. Texture reads can overlap the upload timer. The trace's `ms` already includes `io_ms`. For these gameplay uploads the trace frame number is one ahead of the timing log. For example, frame 531 in the trace corresponds to row 530 of `frames.tsv`.
