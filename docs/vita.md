@@ -1,6 +1,6 @@
 # Mother Russia Bleeds on the PS Vita (Radical)
 
-Mother Russia Bleeds (`MRBR00001`, dn2cpp ARMv7, from U2's Unity 6000.3.23f1 player) builds, stages, boots, and runs all 49 scenes (34 story levels, `Level 8-6`, all 10 Survival arenas, `Menu`, `Loading`, `EndScore`, and `Credits`) plus persistent Vita saves on Vita3K. The original all-scene run used 190 precompiled Cg shaders (`app0:shader-cache.bin`, `0` compile failures, `0` runtime misses), whole-texture substitution, and native Vita pad mapping through Rewired. The [latest hardware comparison](vita-perf.md#10-vita-sprite-spotlight-clipping) used 300 precompiled shader entries.
+Mother Russia Bleeds (`MRBR00001`, dn2cpp ARMv7, from U2's Unity 6000.3.23f1 player) builds, stages, boots, and runs all 49 scenes (34 story levels, `Level 8-6`, all 10 Survival arenas, `Menu`, `Loading`, `EndScore`, and `Credits`) plus persistent Vita saves on Vita3K. The original all-scene run used 190 precompiled Cg shaders (`app0:shader-cache.bin`, `0` compile failures, `0` runtime misses), whole-texture substitution, and native Vita pad mapping through Rewired. The current Vita pack uses [approximate lighting on large sprites](vita-perf.md#11-vita-sprite-light-grid-and-texture-uploads). Use Radical `3386b3ee` or a later revision with the same features. Re-export the shader cache with that revision. The verified MRB export contains 301 entries, including the grid fragment shader.
 
 ## Repeat it
 
@@ -45,10 +45,14 @@ The `vita` block configures:
 - `platform`: `WindowsPlayer` (matches U2's player data and Rewired's Windows fallback hardware definitions)
 - `cg_programs`: `cg/cg-programs.txt`
 - `gc_time_slice_ms`: `3`
-- The pack sets four Vita environment variables in `env`.
+- The pack sets these Vita defaults in `env`. A later `--env NAME=value` in the run configuration overrides each setting independently.
   - `RADICAL_AUDIO_PRELOAD=0` and `RADICAL_AUDIO_KEEP_COMPRESSED=1` defer decoding to first play and keep clip data compressed to fit the 128 MiB C heap.
   - `RADICAL_MRB_WALL_CAST=1` enables the port's wall cast optimization.
-  - `RADICAL_SPRITE_SPOT_SCISSOR=1` enables [spotlight clipping](vita-perf.md#10-vita-sprite-spotlight-clipping).
+  - `RADICAL_LIGHT_SCISSOR=1` and `RADICAL_SPRITE_SPOT_SCISSOR=1` enable [spotlight clipping](vita-perf.md#10-vita-sprite-spotlight-clipping). `RADICAL_SPRITE_SPOT_OPAQUE=1` skips the extra alpha pass when the destination is already opaque.
+  - `RADICAL_SPRITE_LIGHT_GRID=24` samples eligible sprite lighting every 24 screen pixels. `RADICAL_GRID_NEON=1` uses the Vita vector unit to compute those samples. Narrow highlights can change brightness. Use `--env RADICAL_SPRITE_LIGHT_GRID=0` for per-light rendering, or `16` for a finer grid at higher CPU cost.
+  - `RADICAL_TEXTURE_SUBST_REUSE_HEADER=1` reuses validated headers for eligible non-readable textures when the data requires the bound texture pack.
+
+To reproduce the previous pack settings on the same engine, pass `--env RADICAL_SPRITE_SPOT_OPAQUE=0 --env RADICAL_SPRITE_LIGHT_GRID=0 --env RADICAL_GRID_NEON=0 --env RADICAL_TEXTURE_SUBST_REUSE_HEADER=0`. Both scissor switches remain enabled.
 
 ## Textures
 

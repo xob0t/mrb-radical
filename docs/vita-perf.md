@@ -511,7 +511,7 @@ Measure load time, free memory and gameplay stalls without tracing or taking scr
 
 ## 10. Vita sprite spotlight clipping
 
-The MRB Vita pack sets `RADICAL_SPRITE_SPOT_SCISSOR=1`. On eligible sprites the renderer limits the expensive spotlight color pass to a conservative rectangle around the cone. It still adds texture alpha across the original light footprint, even where the spotlight contributes no color. This costs extra draws. Leave the normal light scissor enabled. Use `--env RADICAL_SPRITE_SPOT_SCISSOR=0` on a console or Vita3K run to restore the previous path. The PC player is unchanged.
+The MRB Vita pack sets `RADICAL_SPRITE_SPOT_SCISSOR=1`. On eligible sprites the renderer limits the expensive spotlight color pass to a conservative rectangle around the cone. The implementation measured here still adds texture alpha across the original light footprint, even where the spotlight contributes no color. This costs extra draws. Section 11 covers the current defaults. Leave the normal light scissor enabled. Use `--env RADICAL_SPRITE_SPOT_SCISSOR=0` on a console or Vita3K run to restore the previous path. The PC player is unchanged.
 
 The table compares off / on in one stock VPK built from Radical `894bb8af` and MRB `c854244`, before adding the pack setting. The first arm omitted the switch and the second set it in the run configuration. Both used the same 9,703-entry first-use list and 300-entry precompiled shader cache. The list supplied separately for the test matched `radical/vita/radical-first-use.txt` at `c854244` byte for byte.
 
@@ -543,3 +543,35 @@ Per-step event and callback counts matched, but 660 of 20,777 raw physics and de
 - In 2-2, 138 of 1,791 records differed on the first pair. The first differing step was 389, before the first draw-count change at frame 543. The repeated off run matched both on runs. In a PC control, shifting two mixer blocks across Walk at frame 311 reproduced the source choices for that request and for PunchWiff at frame 365. The extra allocation shifted subsequent IDs until the other run caught up at frame 523. After that adjustment all 24,758 PC records matched, including three shifted IDs in the hashes and one in the unhashed queue data. A shared piecewise ID mapping reproduced all 2,685 logged hashes and three final hashes per Vita run.
 
 For the transition and Survival 6, paired PC controls held rendering and gameplay fixed and advanced the PC null audio mixer using the faster Vita run's recorded frame durations in the relevant window. Moving one 1,024-sample mixer block across the play request changed whether a source was allocated. Accounting for that one allocation matched all 5,585 transition and 8,037 Survival 6 PC pair, queued event and delivery records, including contact data. Constant offsets for persistent and runtime IDs reproduced every logged step hash and all three final hashes per Vita run. The transition control reused PunchWiff's source. A separate test using frame durations from both runs predicted the observed Walk reuse. The clock changes test sensitivity to allocation timing. They do not measure mixer latency, capture Vita contact data directly or establish identical mixing.
+
+## 11. Vita sprite light grid and texture uploads
+
+The Vita defaults use Radical [#649](https://github.com/xob0t/radical/pull/649) to skip redundant spotlight alpha passes on opaque targets, [#650](https://github.com/xob0t/radical/pull/650) to sample lighting on a 24-pixel grid for eligible large sprites, [#652](https://github.com/xob0t/radical/pull/652) to compute samples with NEON and [#648](https://github.com/xob0t/radical/pull/648) to reuse validated texture headers. The grid trades CPU time and some highlight detail for fewer GPU passes. [Vita settings and overrides](vita.md#repeat-it) describe how to disable each part. PC defaults, game code, textures and the first-use list are unchanged.
+
+### Grid alone on physical hardware
+
+Both arms had the two scissors and opaque optimization enabled. The table compares per-light rendering with the 24-pixel grid in a single test build before NEON and header reuse. Use the fixed-step setup and bot arguments in section 10, with 1,000 frames for 7-3, 2,200 for 5-5 and 1,200 for each other level. Set `RADICAL_GRID_NEON=0`, `RADICAL_TEXTURE_SUBST_REUSE_HEADER=0` and vary `RADICAL_SPRITE_LIGHT_GRID` between `0` and `24`. The test build's wide eligibility is part of the merged grid. Use fresh unprofiled processes without screenshots, traces or GPU profiling. CPU is work minus GPU wait. Each column shows the two-run mean off / on, with misses counted over the entire inclusive window.
+
+| Level and frames | Frame ms | CPU ms | Wait ms | Missed refreshes |
+| --- | ---: | ---: | ---: | ---: |
+| 7-3, 400-980 | 33.77 / 16.74 | 10.12 / 12.49 | 23.44 / 4.04 | 595 / 2 |
+| 7-2, 570-1180 | 33.11 / 16.96 | 9.08 / 11.16 | 23.80 / 5.57 | 601.5 / 10 |
+| 5-2, 500-1180 | 17.60 / 16.70 | 9.25 / 11.06 | 8.14 / 5.42 | 37.5 / 0.5 |
+| 5-5, 1600-2180 | 23.21 / 19.04 | 16.81 / 18.16 | 6.18 / 0.67 | 227 / 80.5 |
+| 6-2, 304-1199 | 20.20 / 17.07 | 11.53 / 12.25 | 8.45 / 4.60 | 189 / 21 |
+
+Four levels used off/on/on/off. On 7-3 the off controls came from off/16/16/off, followed by 24/16/24. In that last sequence CPU time was 12.50 / 15.44 / 12.48 ms. The coarser spacing leaves more CPU time for gameplay. The grid still leaves 5-5 CPU-limited. The 6-2 exception at frame 254 persisted in both modes. No mixer underruns occurred in these runs. Some voices still started over 500 ms late. The second 7-3 run at 24 had a 2.42 ms output gap.
+
+### Image and gameplay checks
+
+Separate captures matched all 6,800 path-keyed state rows, per-step counts and 71 full 960x544 alpha planes. Mean absolute RGB error in the five starts was below 0.70 on a 0-255 scale for every sampled frame. Two additional checks show why the mean alone is insufficient. In 2-3 frame 845 a red lamp brightened from 107 to 255 in the red channel at (284, 33). In 6-3 frame 612 a bright edge dimmed from 245 to 165 at (955, 213). Both starts matched all 2,400 state rows combined and both alpha planes. Use `--env RADICAL_SPRITE_LIGHT_GRID=0` to preserve per-light highlights.
+
+Raw physics and delivery logs differed on 631 of 1,126 lines in 7-3 and 147 of 1,378 in 6-3. The other five starts matched directly. For each affected level a single PC contact and event stream with piecewise instance-ID offsets reproduced every logged Vita step and cumulative hash in both modes. The offsets are consistent with timing-dependent audio source allocation. These checks do not directly capture Vita contact payloads or establish identical audio.
+
+### Separate component checks
+
+- On 7-3, skipping redundant alpha passes reduced draws at frame 520 from 114 to 98 and mean frame time at 400-980 from 37.04 to 33.78 ms. Four starts matched 39 full RGBA pairs, 5,600 states and 6,556 physical physics records.
+- On 5-5 at 1740-2150, enabling NEON alone with the grid at 24 reduced CPU from 19.87 to 18.86 ms, frame time from 20.13 to 19.12 ms and misses from 85 to 60. All ten sampled frames matched exactly. Rounding of lighting samples can still vary by a channel unit.
+- On the bound texture pack, header reuse cut reads taking at least 5 ms from 62 to 2 across four traced starts. Separate unprofiled trials reduced Survival 6 frame 444 from 113.47 to 36.04 ms and 3-2 frame 206 from 93.84 to 40.62 ms. All 44 RGBA pairs matched. The first Survival 6 pair differed on 423 of 1,124 physics lines with 55 versus 57 audio sources. A PC replay with two additional allocations reproduced the logged hashes. Both repeat arms matched the original off hashes.
+
+The measurements used per-run overrides in separate test packages. They do not measure the combined defaults in a newly built VPK. Offline packaging on Radical `3386b3ee` verified 301 precompiled shaders, including the existing 300 and the grid fragment. The generated ARM code and shader cache match the corresponding test inputs. No extra CDRAM reservation or audio priming is enabled by this change.
