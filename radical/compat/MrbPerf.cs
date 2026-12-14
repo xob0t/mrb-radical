@@ -44,7 +44,7 @@ namespace MrbRadical
         static readonly Dictionary<int, Renderer> s_RendererCache = new Dictionary<int, Renderer>(128);
 
         // The pass supplies one bit per parameter, shared by the validity mask and
-        // the packed bool values. Publish only after the original setter succeeds.
+        // the packed bool and binary float values. Set validity after the setter returns.
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public static void SetBoolIfChanged(Animator animator, int id, bool value,
                                             ref int known, ref int flags, int bit)
@@ -62,6 +62,24 @@ namespace MrbRadical
             if ((known & bit) != 0 && previous == value) return;
             animator.SetInteger(id, value);
             previous = value;
+            known |= bit;
+        }
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public static void SetFloatIfChanged(Animator animator, int id, float value,
+                                             ref int known, ref int flags, int bit)
+        {
+            // Only the two exact weights emitted by Character.Animate are cacheable.
+            if (value != 0f && value != 1f)
+            {
+                known &= ~bit;
+                animator.SetFloat(id, value);
+                return;
+            }
+            bool one = value == 1f;
+            if ((known & bit) != 0 && ((flags & bit) != 0) == one) return;
+            animator.SetFloat(id, value);
+            flags = one ? flags | bit : flags & ~bit;
             known |= bit;
         }
 
