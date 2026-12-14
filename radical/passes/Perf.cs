@@ -63,11 +63,58 @@ static class Perf
         n += HookBoot(module, perfType, changed, log, errors);
         n += HookBcg(module, perfType, changed, log, errors);
         n += RewriteStringHashes(module, perfType, changed, log, errors);
+        n += HookWallQueries(module, perfType, changed, log, errors);
         n += HookParticleCheck(module, perfType, changed, log, errors);
         n += HookSpriteManager(module, perfType, changed, log, errors);
 
         PlatformStubs.CheckStacks(changed, "perf", errors);
         return n;
+    }
+
+    // Restrict the hook to the two wall recovery probes in each fixed step.
+    // In particular, never filter combat or movement queries against dynamic objects.
+    static int HookWallQueries(ModuleDefinition module, TypeReference perfType, HashSet<MethodDefinition> changed,
+                               List<string> log, List<string> errors)
+    {
+        int count = 0;
+        MethodReference wrapper = null;
+        foreach (string name in new[] { "Character", "Weapon" })
+        {
+            TypeDefinition type = module.GetType(name);
+            MethodDefinition m = type == null ? null : type.Methods.SingleOrDefault(x => x.Name == "FixedUpdate" && !x.HasParameters);
+            int found = 0;
+            if (m != null && m.HasBody)
+            {
+                foreach (Instruction ins in m.Body.Instructions)
+                {
+                    var call = ins.Operand as MethodReference;
+                    if (ins.OpCode != OpCodes.Call || call == null || call.FullName !=
+                        "System.Int32 UnityEngine.Physics2D::LinecastNonAlloc(UnityEngine.Vector2,UnityEngine.Vector2,UnityEngine.RaycastHit2D[],System.Int32)")
+                        continue;
+                    // The bottom probe can reuse the sync from the top probe.
+                    // Fail the repair if the expected masks or their order change.
+                    var layer = ins.Previous;
+                    while (layer != null && layer.OpCode != OpCodes.Ldstr && layer.OpCode != OpCodes.Ldfld)
+                        layer = layer.Previous;
+                    if (layer == null || layer.OpCode != OpCodes.Ldstr ||
+                        (string)layer.Operand != (found == 0 ? "WallTop" : "WallBottom"))
+                        errors.Add("perf wall queries: unexpected recovery mask in " + name + ".FixedUpdate");
+                    if (wrapper == null)
+                    {
+                        wrapper = new MethodReference("WallLinecast", call.ReturnType, perfType) { HasThis = false };
+                        foreach (var p in call.Parameters)
+                            wrapper.Parameters.Add(new ParameterDefinition(p.ParameterType));
+                    }
+                    ins.Operand = wrapper;
+                    changed.Add(m);
+                    found++;
+                }
+            }
+            if (found != 2) errors.Add("perf wall queries: expected 2 in " + name + ".FixedUpdate, found " + found);
+            count += found;
+        }
+        log.Add("perf wall queries: " + count + " wall recovery checks");
+        return count;
     }
 
     static int HookBoot(ModuleDefinition module, TypeReference perfType, HashSet<MethodDefinition> changed,
