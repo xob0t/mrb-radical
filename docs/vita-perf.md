@@ -503,6 +503,8 @@ For each capture start with the original eight-route list from `05b18d5` (9,403 
 | Level 3-2 | 1200 | HUD, scrolling scenery and reflections |
 | Level 8-3 | 1200 | HUD and enemy sprites |
 
-All captures except Level 2-2 used `RADICAL_SPRITE_SPOT_SCISSOR=1` on the experimental Radical build at `c0d9d49a` with raw readback support. The list contains no shader variants specific to this switch. Preserve the two trace headers and only the rows with phase `run` and the exact scene name. Keep every column, the original row order and the directory names shown above. Leave raw data under `work/`. The merge clears the load-only flag only for textures used after loading.
+The original captures after Level 2-2 used a test build of Radical at `c0d9d49a` with a local raw readback patch and `RADICAL_SPRITE_SPOT_SCISSOR=1`. Regeneration needs neither the patch nor the switch. The list contains no switch-specific shader variants.
+
+Preserve the two trace headers and only the rows with phase `run` and the exact scene name. Keep every column, the original row order and the directory names shown above. Leave raw data under `work/`. The merge clears the load-only flag only for textures used after loading.
 
 Measure load time, free memory and gameplay stalls without tracing or taking screenshots. Texture reads can overlap the upload timer. The trace's `ms` already includes `io_ms`. For these gameplay uploads the trace frame number is one ahead of the timing log. For example, frame 531 in the trace corresponds to row 530 of `frames.tsv`.
