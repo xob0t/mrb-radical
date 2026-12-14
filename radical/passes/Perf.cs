@@ -18,6 +18,14 @@
 //     - Enemy viewport: Enemy.UpdateAI computes Camera.main.WorldToViewportPoint lazily only on branches that read it.
 //     - Quaternion & ShadowMaker fast paths: ShadowMaker.Animate Euler + unchanged-write skipping,
 //       Character.LateUpdate eulerAngles.z == 180f -> MrbPerf.IsEulerZ180, Quaternion.Euler(Vector3.zero) -> MrbPerf.EulerZero.
+//   - Wave 2 lossless CPU cuts (independently toggleable at runtime via MRB_PERF_* env vars):
+//     - MRB_PERF_ANIM_WRITES: remaining Character.Animate Animator setters (Jump, Land, Throw, Speed,
+//       Velocity vertical, SetLayerWeight), Character.anim.speed cache + CameraZoom invalidation,
+//       Renderer.sortingOrder write-on-change, AnimatedSprite.Update sprite guard + lazy color read.
+//     - MRB_PERF_UI_GUARDS: PlayerGUI.Refresh, Syringue.Update, Toolbox.UpdateGame timer text,
+//       PlayerScore.Update score/combo text & Hurry, FadeInOut.Update alpha, Canvas.sortingOrder,
+//       and UnityEngine.UI.CanvasScaler screen-unchanged guard.
+//     - MRB_PERF_AUDIO_IDLE: AudioSource pitch/volume guards and GameManager.Update idle ambiances loop skip.
 using System;
 using System.Collections.Generic;
 using System.Linq;
@@ -54,7 +62,8 @@ static class Perf
 
     public static int Run(ModuleDefinition module, List<string> log, List<string> errors)
     {
-        if (module.Assembly.Name.Name != "MRB.Game") return 0;
+        string asmName = module.Assembly.Name.Name;
+        if (asmName != "MRB.Game" && asmName != "UnityEngine.UI") return 0;
 
         var changed = new HashSet<MethodDefinition>();
         AssemblyNameReference scope = module.AssemblyReferences.FirstOrDefault(a => a.Name == Compat);
@@ -65,17 +74,28 @@ static class Perf
         }
         var perfType = new TypeReference(Compat, "MrbPerf", module, scope);
 
+        if (asmName == "UnityEngine.UI")
+        {
+            int u = HookCanvasScaler(module, perfType, changed, log, errors);
+            PlatformStubs.CheckStacks(changed, "perf-ui", errors);
+            return u;
+        }
+
         int n = 0;
+        var characterWrites = new Dictionary<string, List<Instruction>>();
         n += HookBoot(module, perfType, changed, log, errors);
         n += HookBcg(module, perfType, changed, log, errors);
         n += HookEnemyViewport(module, perfType, changed, log, errors);
-        n += RewriteStringHashes(module, perfType, changed, log, errors);
+        n += RewriteStringHashes(module, perfType, characterWrites, changed, log, errors);
         n += HookWallQueries(module, perfType, changed, log, errors);
         n += HookPixelRounding(module, perfType, changed, log, errors);
         n += HookShadowMaterials(module, perfType, changed, log, errors);
         n += HookQuaternionFast(module, perfType, scope, changed, log, errors);
         n += HookParticleCheck(module, perfType, changed, log, errors);
         n += HookSpriteManager(module, perfType, changed, log, errors);
+        n += HookAnimWrites(module, perfType, scope, characterWrites, changed, log, errors);
+        n += HookUiGuards(module, perfType, scope, changed, log, errors);
+        n += HookAudioIdle(module, perfType, changed, log, errors);
 
         PlatformStubs.CheckStacks(changed, "perf", errors);
         return n;
@@ -1094,12 +1114,13 @@ static class Perf
     static readonly HashSet<string> AnimOneArg = new HashSet<string> { "GetBool", "GetFloat", "GetInteger", "SetTrigger", "ResetTrigger" };
 
     static readonly string[] DamageFlags = { "StateArmor", "StateDefault", "StateDamaged1", "StateDamaged2", "StateDamaged3" };
+    static readonly string[] Wave2CharParams = { "Jump", "Land", "Throw", "Speed", "Velocity vertical" };
 
-    static int RewriteStringHashes(ModuleDefinition module, TypeReference perfType, HashSet<MethodDefinition> changed,
+    static int RewriteStringHashes(ModuleDefinition module, TypeReference perfType,
+                                   Dictionary<string, List<Instruction>> characterWrites, HashSet<MethodDefinition> changed,
                                    List<string> log, List<string> errors)
     {
         int animSetCount = 0, animGetCount = 0, stateIsNameCount = 0, layerCount = 0;
-        var characterWrites = new Dictionary<string, List<Instruction>>();
         var layerSlots = new Dictionary<string, int>(StringComparer.Ordinal);
         MethodReference cachedNameToLayer = null;
         MethodReference stateIsHash = null;
@@ -1212,8 +1233,9 @@ static class Perf
                             strIns.Operand = AnimatorStringToHash(s);
                             ins.Operand = intMr;
                             bool damage = DamageFlags.Contains(s);
+                            bool wave2 = Wave2CharParams.Contains(s);
                             if (t.FullName == "Character" && m.Name == "Animate" && !m.HasParameters &&
-                                (mr.Name == "SetBool" || mr.Name == "SetInteger" || damage))
+                                (mr.Name == "SetBool" || mr.Name == "SetInteger" || damage || wave2))
                             {
                                 List<Instruction> sites;
                                 if (!characterWrites.TryGetValue(s, out sites))
@@ -1222,6 +1244,8 @@ static class Perf
                             }
                             else if (damage && !(t.FullName == "Character" && m.Name == "EjectArmor" && !m.HasParameters))
                                 errors.Add("perf character: unexpected writer of " + s + " in " + m.FullName);
+                            else if (wave2)
+                                errors.Add("perf anim-writes: unexpected writer of " + s + " in " + m.FullName);
                             animSetCount++;
                             mod = true;
                         }
@@ -1645,6 +1669,1345 @@ static class Perf
         if (sites == 0) errors.Add("perf sprite-manager: NO MATCH (GetComponent<Renderer> in SpriteManager)");
         log.Add("perf sprite-manager: routed " + sites + " GetComponent<Renderer>() calls through MrbPerf.GetCachedRenderer");
         return sites > 0 ? 1 : 0;
+    }
+
+    // ---- Wave 2: MRB_PERF_ANIM_WRITES ----
+
+    static bool DerivesFrom(TypeDefinition t, string baseFullName)
+    {
+        for (TypeDefinition cur = t; cur != null; )
+        {
+            if (cur.FullName == baseFullName) return true;
+            if (cur.BaseType == null || cur.BaseType.Scope != cur.Module) break;
+            cur = cur.BaseType.Resolve();
+        }
+        return false;
+    }
+
+    static void PrependVoidRefCall(MethodDefinition method, FieldDefinition field, MethodReference helper,
+                                   HashSet<MethodDefinition> changed)
+    {
+        ILProcessor il = method.Body.GetILProcessor();
+        Instruction first = method.Body.Instructions[0];
+        Instruction ldThis = il.Create(OpCodes.Ldarg_0);
+        il.InsertBefore(first, ldThis);
+        Retarget(method.Body, first, ldThis);
+        il.InsertBefore(first, il.Create(OpCodes.Ldflda, field));
+        il.InsertBefore(first, il.Create(OpCodes.Call, helper));
+        changed.Add(method);
+    }
+
+    static void EnsureResetLifecycle(TypeDefinition type, string methodName, FieldDefinition field,
+                                     MethodReference resetRef, HashSet<MethodDefinition> changed)
+    {
+        MethodDefinition m = type.Methods.SingleOrDefault(x => x.Name == methodName && !x.HasParameters);
+        if (m == null)
+        {
+            m = new MethodDefinition(methodName, MethodAttributes.Private | MethodAttributes.HideBySig, type.Module.TypeSystem.Void);
+            var il = m.Body.GetILProcessor();
+            il.Append(il.Create(OpCodes.Ldarg_0));
+            il.Append(il.Create(OpCodes.Ldflda, field));
+            il.Append(il.Create(OpCodes.Call, resetRef));
+            il.Append(il.Create(OpCodes.Ret));
+            type.Methods.Add(m);
+            changed.Add(m);
+        }
+        else if (m.HasBody)
+        {
+            PrependVoidRefCall(m, field, resetRef, changed);
+        }
+    }
+
+    static int HookAnimWrites(ModuleDefinition module, TypeReference perfType, AssemblyNameReference compatScope,
+                              Dictionary<string, List<Instruction>> characterWrites, HashSet<MethodDefinition> changed,
+                              List<string> log, List<string> errors)
+    {
+        int total = 0;
+        total += HookCharacterAnimCache(module, perfType, compatScope, characterWrites, changed, log, errors);
+        total += HookRendererSortingOrder(module, perfType, changed, log, errors);
+        total += HookAnimatedSprite(module, perfType, changed, log, errors);
+        return total;
+    }
+
+    static int HookCharacterAnimCache(ModuleDefinition module, TypeReference perfType, AssemblyNameReference compatScope,
+                                      Dictionary<string, List<Instruction>> characterWrites, HashSet<MethodDefinition> changed,
+                                      List<string> log, List<string> errors)
+    {
+        TypeDefinition character = module.GetType("Character");
+        Func<string, MethodDefinition> find = name => character == null ? null :
+            character.Methods.SingleOrDefault(m => m.Name == name && !m.HasParameters && m.HasBody);
+        MethodDefinition awake = find("Awake");
+        MethodDefinition start = find("Start");
+        MethodDefinition disable = find("OnDisable");
+        MethodDefinition animate = find("Animate");
+        FieldDefinition animField = character == null ? null : character.Fields.SingleOrDefault(f => f.Name == "anim");
+        if (character == null || awake == null || start == null || disable == null || animate == null || animField == null)
+        {
+            errors.Add("perf anim-writes: NO MATCH (Character Awake/Start/OnDisable/Animate/anim)");
+            return 0;
+        }
+
+        // Inject internal [NotSerialized] MrbAnimCache mrbAnimCache on Character (internal so subclasses & CameraZoom can access).
+        var cacheType = new TypeReference(Compat, "MrbAnimCache", module, compatScope, true);
+        var cacheField = new FieldDefinition("mrbAnimCache", FieldAttributes.Assembly | FieldAttributes.NotSerialized, cacheType);
+        character.Fields.Add(cacheField);
+        var cacheByRef = new ByReferenceType(cacheType);
+
+        var resetCache = new MethodReference("ResetAnimCache", module.TypeSystem.Void, perfType) { HasThis = false };
+        resetCache.Parameters.Add(new ParameterDefinition(cacheByRef));
+
+        // Reset cache on Character Awake/Start/OnDisable and every subclass OnEnable.
+        int resetSites = 0;
+        foreach (MethodDefinition m in new[] { awake, start, disable })
+        {
+            PrependVoidRefCall(m, cacheField, resetCache, changed);
+            resetSites++;
+        }
+        foreach (TypeDefinition t in AssemblyRefs.AllTypes(module.Types))
+        {
+            if (t == character || !DerivesFrom(t, "Character")) continue;
+            MethodDefinition onEn = t.Methods.SingleOrDefault(x => x.Name == "OnEnable" && !x.HasParameters && x.HasBody);
+            if (onEn != null)
+            {
+                PrependVoidRefCall(onEn, cacheField, resetCache, changed);
+                resetSites++;
+            }
+        }
+
+        // 1) Guard Jump, Land, Throw, Speed, Velocity vertical in Character.Animate.
+        Repairs.Cleanup.LongBranches(animate.Body);
+        ILProcessor ail = animate.Body.GetILProcessor();
+        TypeReference animType = animField.FieldType;
+
+        var setBoolRef = new MethodReference("SetCharBool", module.TypeSystem.Void, perfType) { HasThis = false };
+        setBoolRef.Parameters.Add(new ParameterDefinition(animType));
+        setBoolRef.Parameters.Add(new ParameterDefinition(module.TypeSystem.Int32));
+        setBoolRef.Parameters.Add(new ParameterDefinition(module.TypeSystem.Boolean));
+        setBoolRef.Parameters.Add(new ParameterDefinition(cacheByRef));
+        setBoolRef.Parameters.Add(new ParameterDefinition(module.TypeSystem.Int32));
+
+        var setThrowRef = new MethodReference("SetCharThrow", module.TypeSystem.Void, perfType) { HasThis = false };
+        setThrowRef.Parameters.Add(new ParameterDefinition(animType));
+        setThrowRef.Parameters.Add(new ParameterDefinition(module.TypeSystem.Int32));
+        setThrowRef.Parameters.Add(new ParameterDefinition(module.TypeSystem.Int32));
+        setThrowRef.Parameters.Add(new ParameterDefinition(cacheByRef));
+
+        var setSpeedRef = new MethodReference("SetCharSpeed", module.TypeSystem.Void, perfType) { HasThis = false };
+        setSpeedRef.Parameters.Add(new ParameterDefinition(animType));
+        setSpeedRef.Parameters.Add(new ParameterDefinition(module.TypeSystem.Int32));
+        setSpeedRef.Parameters.Add(new ParameterDefinition(module.TypeSystem.Single));
+        setSpeedRef.Parameters.Add(new ParameterDefinition(cacheByRef));
+
+        var setVelYRef = new MethodReference("SetCharVelY", module.TypeSystem.Void, perfType) { HasThis = false };
+        setVelYRef.Parameters.Add(new ParameterDefinition(animType));
+        setVelYRef.Parameters.Add(new ParameterDefinition(module.TypeSystem.Int32));
+        setVelYRef.Parameters.Add(new ParameterDefinition(module.TypeSystem.Single));
+        setVelYRef.Parameters.Add(new ParameterDefinition(cacheByRef));
+
+        int paramHits = 0;
+        foreach (string pName in Wave2CharParams)
+        {
+            List<Instruction> sites;
+            if (!characterWrites.TryGetValue(pName, out sites) || sites.Count != 1)
+            {
+                errors.Add("perf anim-writes: expected 1 Animate setter for " + pName + ", found " + (sites == null ? 0 : sites.Count));
+                return 0;
+            }
+            Instruction call = sites[0];
+            Instruction ldThis = ail.Create(OpCodes.Ldarg_0);
+            ail.InsertBefore(call, ldThis);
+            Retarget(animate.Body, call, ldThis);
+            ail.InsertBefore(call, ail.Create(OpCodes.Ldflda, cacheField));
+            if (pName == "Jump" || pName == "Land")
+            {
+                ail.InsertBefore(call, ail.Create(OpCodes.Ldc_I4, pName == "Jump" ? 1 : 2));
+                call.OpCode = OpCodes.Call;
+                call.Operand = setBoolRef;
+            }
+            else if (pName == "Throw")
+            {
+                call.OpCode = OpCodes.Call;
+                call.Operand = setThrowRef;
+            }
+            else if (pName == "Speed")
+            {
+                call.OpCode = OpCodes.Call;
+                call.Operand = setSpeedRef;
+            }
+            else
+            {
+                call.OpCode = OpCodes.Call;
+                call.Operand = setVelYRef;
+            }
+            paramHits++;
+        }
+
+        // 2) Guard SetLayerWeight(int, float) in Character.Animate (4 sites).
+        var setLayerRef = new MethodReference("SetCharLayerWeight", module.TypeSystem.Void, perfType) { HasThis = false };
+        setLayerRef.Parameters.Add(new ParameterDefinition(animType));
+        setLayerRef.Parameters.Add(new ParameterDefinition(module.TypeSystem.Int32));
+        setLayerRef.Parameters.Add(new ParameterDefinition(module.TypeSystem.Single));
+        setLayerRef.Parameters.Add(new ParameterDefinition(cacheByRef));
+
+        int layerHits = 0;
+        var layerCalls = animate.Body.Instructions.Where(i => IsCall(i, "System.Void UnityEngine.Animator::SetLayerWeight(System.Int32,System.Single)")).ToList();
+        foreach (Instruction call in layerCalls)
+        {
+            Instruction ldThis = ail.Create(OpCodes.Ldarg_0);
+            ail.InsertBefore(call, ldThis);
+            Retarget(animate.Body, call, ldThis);
+            ail.InsertBefore(call, ail.Create(OpCodes.Ldflda, cacheField));
+            call.OpCode = OpCodes.Call;
+            call.Operand = setLayerRef;
+            layerHits++;
+        }
+        changed.Add(animate);
+
+        // 3) Cache Character.anim.speed across Character hierarchy + invalidate in CameraZoom.Update.
+        var getAnimSpeedRef = new MethodReference("GetCharAnimSpeed", module.TypeSystem.Single, perfType) { HasThis = false };
+        getAnimSpeedRef.Parameters.Add(new ParameterDefinition(animType));
+        getAnimSpeedRef.Parameters.Add(new ParameterDefinition(cacheByRef));
+
+        var setAnimSpeedRef = new MethodReference("SetCharAnimSpeed", module.TypeSystem.Void, perfType) { HasThis = false };
+        setAnimSpeedRef.Parameters.Add(new ParameterDefinition(animType));
+        setAnimSpeedRef.Parameters.Add(new ParameterDefinition(module.TypeSystem.Single));
+        setAnimSpeedRef.Parameters.Add(new ParameterDefinition(cacheByRef));
+
+        var invSpeedRef = new MethodReference("InvalidateAnimSpeed", module.TypeSystem.Void, perfType) { HasThis = false };
+        invSpeedRef.Parameters.Add(new ParameterDefinition(cacheByRef));
+
+        int speedGetHits = 0, speedSetHits = 0, camZoomHits = 0;
+        foreach (TypeDefinition t in AssemblyRefs.AllTypes(module.Types))
+        {
+            bool isChar = DerivesFrom(t, "Character");
+            FieldDefinition outerCharField = null;
+            if (!isChar && t.IsNested && DerivesFrom(t.DeclaringType, "Character"))
+            {
+                outerCharField = t.Fields.FirstOrDefault(f =>
+                    f.FieldType != null && f.FieldType.Scope == module && DerivesFrom(f.FieldType.Resolve(), "Character"));
+            }
+            foreach (MethodDefinition m in t.Methods)
+            {
+                if (!m.HasBody || m.IsStatic) continue;
+                var body = m.Body;
+                var speedGets = new List<Instruction>();
+                var speedSets = new List<Instruction>();
+                foreach (Instruction ins in body.Instructions)
+                {
+                    if (IsCall(ins, "System.Single UnityEngine.Animator::get_speed()")) speedGets.Add(ins);
+                    else if (IsCall(ins, "System.Void UnityEngine.Animator::set_speed(System.Single)")) speedSets.Add(ins);
+                }
+                if (speedGets.Count == 0 && speedSets.Count == 0) continue;
+
+                if (isChar || outerCharField != null)
+                {
+                    Repairs.Cleanup.LongBranches(body);
+                    ILProcessor il = body.GetILProcessor();
+                    foreach (Instruction ins in speedGets)
+                    {
+                        Instruction ldThis = il.Create(OpCodes.Ldarg_0);
+                        il.InsertBefore(ins, ldThis);
+                        Retarget(body, ins, ldThis);
+                        if (outerCharField != null) il.InsertBefore(ins, il.Create(OpCodes.Ldfld, outerCharField));
+                        il.InsertBefore(ins, il.Create(OpCodes.Ldflda, cacheField));
+                        ins.OpCode = OpCodes.Call;
+                        ins.Operand = getAnimSpeedRef;
+                        speedGetHits++;
+                    }
+                    foreach (Instruction ins in speedSets)
+                    {
+                        Instruction ldThis = il.Create(OpCodes.Ldarg_0);
+                        il.InsertBefore(ins, ldThis);
+                        Retarget(body, ins, ldThis);
+                        if (outerCharField != null) il.InsertBefore(ins, il.Create(OpCodes.Ldfld, outerCharField));
+                        il.InsertBefore(ins, il.Create(OpCodes.Ldflda, cacheField));
+                        ins.OpCode = OpCodes.Call;
+                        ins.Operand = setAnimSpeedRef;
+                        speedSetHits++;
+                    }
+                    changed.Add(m);
+                }
+                else if (t.FullName == "CameraZoom" && m.Name == "Update")
+                {
+                    FieldDefinition czField = t.Fields.SingleOrDefault(f => f.Name == "char_zoomed");
+                    if (czField == null || speedSets.Count != 1)
+                    {
+                        errors.Add("perf anim-writes: unexpected CameraZoom.Update Animator.set_speed");
+                        continue;
+                    }
+                    Repairs.Cleanup.LongBranches(body);
+                    ILProcessor il = body.GetILProcessor();
+                    Instruction after = speedSets[0];
+                    Instruction i1 = il.Create(OpCodes.Ldarg_0);
+                    Instruction i2 = il.Create(OpCodes.Ldfld, czField);
+                    Instruction i3 = il.Create(OpCodes.Ldflda, cacheField);
+                    Instruction i4 = il.Create(OpCodes.Call, invSpeedRef);
+                    il.InsertAfter(after, i1);
+                    il.InsertAfter(i1, i2);
+                    il.InsertAfter(i2, i3);
+                    il.InsertAfter(i3, i4);
+                    changed.Add(m);
+                    camZoomHits++;
+                }
+                else if (t.FullName != "Level1Intro" && !(t.IsNested && t.DeclaringType.FullName == "Level1Intro"))
+                {
+                    errors.Add("perf anim-writes: unaudited Animator.speed access in " + m.FullName);
+                }
+            }
+        }
+
+        if (paramHits != 5 || layerHits != 4 || speedGetHits != 6 || speedSetHits != 25 || camZoomHits != 1)
+            errors.Add("perf anim-writes: Character count mismatch (params=" + paramHits + ", layer=" + layerHits +
+                       ", speedGet=" + speedGetHits + ", speedSet=" + speedSetHits + ", camZoom=" + camZoomHits + ")");
+        log.Add("perf anim-writes char: " + paramHits + " Animate params + " + layerHits + " SetLayerWeight + " +
+                speedGetHits + " get_speed + " + speedSetHits + " set_speed (+1 CameraZoom inv, " + resetSites + " lifecycle resets)");
+        return paramHits + layerHits + speedGetHits + speedSetHits + camZoomHits;
+    }
+
+    static int HookRendererSortingOrder(ModuleDefinition module, TypeReference perfType, HashSet<MethodDefinition> changed,
+                                        List<string> log, List<string> errors)
+    {
+        int count = 0;
+        MethodReference wrapper = null;
+        foreach (TypeDefinition t in AssemblyRefs.AllTypes(module.Types))
+        {
+            foreach (MethodDefinition m in t.Methods)
+            {
+                if (!m.HasBody) continue;
+                bool mod = false;
+                foreach (Instruction ins in m.Body.Instructions)
+                {
+                    if (!IsCall(ins, "System.Void UnityEngine.Renderer::set_sortingOrder(System.Int32)")) continue;
+                    if (wrapper == null)
+                    {
+                        var mr = (MethodReference)ins.Operand;
+                        wrapper = new MethodReference("SetRendererSortingOrder", module.TypeSystem.Void, perfType) { HasThis = false };
+                        wrapper.Parameters.Add(new ParameterDefinition(mr.DeclaringType));
+                        wrapper.Parameters.Add(new ParameterDefinition(module.TypeSystem.Int32));
+                    }
+                    ins.OpCode = OpCodes.Call;
+                    ins.Operand = wrapper;
+                    count++;
+                    mod = true;
+                }
+                if (mod) changed.Add(m);
+            }
+        }
+        if (count == 0) errors.Add("perf anim-writes: NO MATCH (Renderer.set_sortingOrder)");
+        log.Add("perf anim-writes sortingOrder: guarded " + count + " Renderer.set_sortingOrder sites");
+        return count;
+    }
+
+    static int HookAnimatedSprite(ModuleDefinition module, TypeReference perfType, HashSet<MethodDefinition> changed,
+                                  List<string> log, List<string> errors)
+    {
+        TypeDefinition t = module.GetType("AnimatedSprite");
+        FieldDefinition srField = t == null ? null : t.Fields.SingleOrDefault(f => f.Name == "sprite_renderer");
+        FieldDefinition fadeField = t == null ? null : t.Fields.SingleOrDefault(f => f.Name == "do_fade");
+        MethodDefinition awake = t == null ? null : t.Methods.SingleOrDefault(m => m.Name == "Awake" && !m.HasParameters && m.HasBody);
+        MethodDefinition update = t == null ? null : t.Methods.SingleOrDefault(m => m.Name == "Update" && !m.HasParameters && m.HasBody);
+        MethodDefinition reset = t == null ? null : t.Methods.SingleOrDefault(m => m.Name == "Reset" && m.HasBody);
+        if (t == null || srField == null || fadeField == null || awake == null || update == null || reset == null)
+        {
+            errors.Add("perf anim-writes: NO MATCH (AnimatedSprite fields/methods)");
+            return 0;
+        }
+
+        MethodBody body = update.Body;
+        Repairs.Cleanup.LongBranches(body);
+        var ins = body.Instructions;
+        ILProcessor il = body.GetILProcessor();
+
+        // 1) Guard unconditional sprite_renderer.color read when !do_fade.
+        int colorIdx = -1;
+        for (int i = 0; i + 6 < ins.Count; i++)
+        {
+            if (ins[i].OpCode == OpCodes.Ldarg_0 &&
+                ins[i + 1].OpCode == OpCodes.Ldfld && ReferenceEquals(ins[i + 1].Operand, srField) &&
+                IsCall(ins[i + 2], "UnityEngine.Color UnityEngine.SpriteRenderer::get_color()") &&
+                GetLocVar(body, ins[i + 3]) != null &&
+                ins[i + 4].OpCode == OpCodes.Ldarg_0 &&
+                ins[i + 5].OpCode == OpCodes.Ldfld && ReferenceEquals(ins[i + 5].Operand, fadeField) &&
+                ins[i + 6].OpCode == OpCodes.Brfalse)
+            {
+                colorIdx = i;
+                break;
+            }
+        }
+        if (colorIdx < 0)
+        {
+            errors.Add("perf anim-writes: NO MATCH (AnimatedSprite.Update get_color/do_fade anchor)");
+            return 0;
+        }
+
+        var animEnabledRef = new MethodReference("AnimWritesEnabled", module.TypeSystem.Boolean, perfType) { HasThis = false };
+        Instruction colorAnchor = ins[colorIdx];
+        Instruction skipTarget = (Instruction)ins[colorIdx + 6].Operand;
+        var colorGuard = new[]
+        {
+            il.Create(OpCodes.Ldarg_0),
+            il.Create(OpCodes.Ldfld, fadeField),
+            il.Create(OpCodes.Brtrue, colorAnchor),
+            il.Create(OpCodes.Call, animEnabledRef),
+            il.Create(OpCodes.Brtrue, skipTarget),
+        };
+        foreach (Instruction x in colorGuard) il.InsertBefore(colorAnchor, x);
+        Retarget(body, colorAnchor, colorGuard[0], colorGuard[2]);
+
+        // 2) Guard sprite_renderer.sprite writes in AnimatedSprite.Update.
+        var setSpriteCalls = ins.Where(x => IsCall(x, "System.Void UnityEngine.SpriteRenderer::set_sprite(UnityEngine.Sprite)")).ToList();
+        if (setSpriteCalls.Count != 3)
+        {
+            errors.Add("perf anim-writes: expected 3 SpriteRenderer.set_sprite in AnimatedSprite.Update, found " + setSpriteCalls.Count);
+            return 0;
+        }
+        TypeReference spriteType = ((MethodReference)setSpriteCalls[0].Operand).Parameters[0].ParameterType;
+        var lastSpriteField = new FieldDefinition("mrbLastSprite", FieldAttributes.Private | FieldAttributes.NotSerialized, spriteType);
+        var hasSpriteField = new FieldDefinition("mrbLastSpriteState", FieldAttributes.Private | FieldAttributes.NotSerialized, module.TypeSystem.Int32);
+        t.Fields.Add(lastSpriteField);
+        t.Fields.Add(hasSpriteField);
+
+        var setAnimSpriteRef = new MethodReference("SetAnimSprite", module.TypeSystem.Void, perfType) { HasThis = false };
+        setAnimSpriteRef.Parameters.Add(new ParameterDefinition(srField.FieldType));
+        setAnimSpriteRef.Parameters.Add(new ParameterDefinition(spriteType));
+        setAnimSpriteRef.Parameters.Add(new ParameterDefinition(new ByReferenceType(spriteType)));
+        setAnimSpriteRef.Parameters.Add(new ParameterDefinition(new ByReferenceType(module.TypeSystem.Int32)));
+
+        foreach (Instruction call in setSpriteCalls)
+        {
+            Instruction ldThis = il.Create(OpCodes.Ldarg_0);
+            il.InsertBefore(call, ldThis);
+            Retarget(body, call, ldThis);
+            il.InsertBefore(call, il.Create(OpCodes.Ldflda, lastSpriteField));
+            il.InsertBefore(call, il.Create(OpCodes.Ldarg_0));
+            il.InsertBefore(call, il.Create(OpCodes.Ldflda, hasSpriteField));
+            call.OpCode = OpCodes.Call;
+            call.Operand = setAnimSpriteRef;
+        }
+        changed.Add(update);
+
+        // Route all other SpriteRenderer.set_sprite calls in MRB.Game (excluding AnimatedSprite.Update and
+        // ShadowMaker.Animate, whose Shadow objects have no AnimatedSprite) through SetOtherSprite so any
+        // external writer (e.g. Weapon.TakeFullDamage on shared renderers) immediately invalidates AnimatedSprite.
+        var setOtherSpriteRef = new MethodReference("SetOtherSprite", module.TypeSystem.Void, perfType) { HasThis = false };
+        setOtherSpriteRef.Parameters.Add(new ParameterDefinition(srField.FieldType));
+        setOtherSpriteRef.Parameters.Add(new ParameterDefinition(spriteType));
+        int externalSpriteSites = 0;
+        foreach (TypeDefinition td in AssemblyRefs.AllTypes(module.Types))
+        {
+            foreach (MethodDefinition m in td.Methods)
+            {
+                if (!m.HasBody || m == update) continue;
+                if (td.FullName == "ShadowMaker" && m.Name == "Animate") continue;
+                bool mod = false;
+                foreach (Instruction ci in m.Body.Instructions)
+                {
+                    if (IsCall(ci, "System.Void UnityEngine.SpriteRenderer::set_sprite(UnityEngine.Sprite)"))
+                    {
+                        ci.OpCode = OpCodes.Call;
+                        ci.Operand = setOtherSpriteRef;
+                        externalSpriteSites++;
+                        mod = true;
+                    }
+                }
+                if (mod) changed.Add(m);
+            }
+        }
+        if (externalSpriteSites == 0)
+        {
+            errors.Add("perf anim-writes AnimatedSprite: expected >=1 external SpriteRenderer.set_sprite invalidator");
+            return 0;
+        }
+
+        // Reset mrbHasLastSprite = 0 on Awake, Reset, OnEnable, OnDisable.
+        Action<MethodDefinition> prependReset = m =>
+        {
+            var mil = m.Body.GetILProcessor();
+            Instruction first = m.Body.Instructions[0];
+            Instruction ld = mil.Create(OpCodes.Ldarg_0);
+            mil.InsertBefore(first, ld);
+            Retarget(m.Body, first, ld);
+            mil.InsertBefore(first, mil.Create(OpCodes.Ldc_I4_0));
+            mil.InsertBefore(first, mil.Create(OpCodes.Stfld, hasSpriteField));
+            changed.Add(m);
+        };
+        prependReset(awake);
+        prependReset(reset);
+        foreach (string lc in new[] { "OnEnable", "OnDisable" })
+        {
+            MethodDefinition m = t.Methods.SingleOrDefault(x => x.Name == lc && !x.HasParameters);
+            if (m == null)
+            {
+                m = new MethodDefinition(lc, MethodAttributes.Private | MethodAttributes.HideBySig, module.TypeSystem.Void);
+                var mil = m.Body.GetILProcessor();
+                mil.Append(mil.Create(OpCodes.Ldarg_0));
+                mil.Append(mil.Create(OpCodes.Ldc_I4_0));
+                mil.Append(mil.Create(OpCodes.Stfld, hasSpriteField));
+                mil.Append(mil.Create(OpCodes.Ret));
+                t.Methods.Add(m);
+                changed.Add(m);
+            }
+            else if (m.HasBody) prependReset(m);
+        }
+
+        log.Add("perf anim-writes AnimatedSprite: lazy get_color (!do_fade) + " + setSpriteCalls.Count + " sprite write-on-change guards + " + externalSpriteSites + " external invalidators");
+        return 1 + setSpriteCalls.Count + externalSpriteSites;
+    }
+
+    // ---- Wave 2: MRB_PERF_UI_GUARDS ----
+
+    static int HookUiGuards(ModuleDefinition module, TypeReference perfType, AssemblyNameReference compatScope,
+                            HashSet<MethodDefinition> changed, List<string> log, List<string> errors)
+    {
+        int total = 0;
+        total += HookPlayerGui(module, perfType, compatScope, changed, log, errors);
+        total += HookSyringue(module, perfType, compatScope, changed, log, errors);
+        total += HookToolboxTimer(module, perfType, changed, log, errors);
+        total += HookPlayerScore(module, perfType, compatScope, changed, log, errors);
+        total += HookFadeInOut(module, perfType, compatScope, changed, log, errors);
+        total += HookCanvasSortingOrder(module, perfType, changed, log, errors);
+        total += HookCanvasScalerInvalidators(module, perfType, changed, log, errors);
+        return total;
+    }
+
+    static int HookPlayerGui(ModuleDefinition module, TypeReference perfType, AssemblyNameReference compatScope,
+                             HashSet<MethodDefinition> changed, List<string> log, List<string> errors)
+    {
+        TypeDefinition t = module.GetType("PlayerGUI");
+        MethodDefinition awake = t == null ? null : t.Methods.SingleOrDefault(m => m.Name == "Awake" && !m.HasParameters && m.HasBody);
+        MethodDefinition start = t == null ? null : t.Methods.SingleOrDefault(m => m.Name == "Start" && !m.HasParameters && m.HasBody);
+        MethodDefinition disable = t == null ? null : t.Methods.SingleOrDefault(m => m.Name == "OnDisable" && !m.HasParameters && m.HasBody);
+        MethodDefinition init = t == null ? null : t.Methods.SingleOrDefault(m => m.Name == "Init" && m.HasBody);
+        MethodDefinition setPoison = t == null ? null : t.Methods.SingleOrDefault(m => m.Name == "SetPoison" && m.HasBody);
+        MethodDefinition refresh = t == null ? null : t.Methods.SingleOrDefault(m => m.Name == "Refresh" && m.Parameters.Count == 2 && m.HasBody);
+        FieldDefinition initWidth = t == null ? null : t.Fields.SingleOrDefault(f => f.Name == "init_life_width");
+        FieldDefinition avatarAnim = t == null ? null : t.Fields.SingleOrDefault(f => f.Name == "avatar_animator");
+        FieldDefinition lifeGauge = t == null ? null : t.Fields.SingleOrDefault(f => f.Name == "life_gauge");
+        if (t == null || awake == null || start == null || disable == null || init == null || setPoison == null ||
+            refresh == null || initWidth == null || avatarAnim == null || lifeGauge == null)
+        {
+            errors.Add("perf ui PlayerGUI: NO MATCH");
+            return 0;
+        }
+
+        var cacheType = new TypeReference(Compat, "MrbPlayerGuiCache", module, compatScope, true);
+        var cacheField = new FieldDefinition("mrbGuiCache", FieldAttributes.Private | FieldAttributes.NotSerialized, cacheType);
+        t.Fields.Add(cacheField);
+        var cacheByRef = new ByReferenceType(cacheType);
+
+        var resetRef = new MethodReference("ResetPlayerGuiCache", module.TypeSystem.Void, perfType) { HasThis = false };
+        resetRef.Parameters.Add(new ParameterDefinition(cacheByRef));
+
+        foreach (MethodDefinition m in new[] { awake, start, disable, init, setPoison })
+            PrependVoidRefCall(m, cacheField, resetRef, changed);
+        EnsureResetLifecycle(t, "OnEnable", cacheField, resetRef, changed);
+
+        MethodBody body = refresh.Body;
+        Repairs.Cleanup.LongBranches(body);
+        var ins = body.Instructions;
+        int activeIdx = -1;
+        for (int i = 0; i + 4 < ins.Count; i++)
+        {
+            if (IsCall(ins[i], "System.Boolean UnityEngine.Behaviour::get_isActiveAndEnabled()") &&
+                ins[i + 1].OpCode == OpCodes.Brtrue &&
+                ins[i + 2].OpCode == OpCodes.Ret &&
+                ins[i + 3].OpCode == OpCodes.Ldarg_0 &&
+                ins[i + 4].OpCode == OpCodes.Ldfld && ReferenceEquals(ins[i + 4].Operand, lifeGauge))
+            {
+                activeIdx = i;
+                break;
+            }
+        }
+        if (activeIdx < 0)
+        {
+            errors.Add("perf ui PlayerGUI: NO MATCH (Refresh anchor)");
+            return 0;
+        }
+
+        var shouldSkip = new MethodReference("ShouldSkipPlayerGuiRefresh", module.TypeSystem.Boolean, perfType) { HasThis = false };
+        shouldSkip.Parameters.Add(new ParameterDefinition(module.TypeSystem.Single));
+        shouldSkip.Parameters.Add(new ParameterDefinition(module.TypeSystem.Single));
+        shouldSkip.Parameters.Add(new ParameterDefinition(module.TypeSystem.Single));
+        shouldSkip.Parameters.Add(new ParameterDefinition(avatarAnim.FieldType));
+        shouldSkip.Parameters.Add(new ParameterDefinition(cacheByRef));
+
+        ILProcessor il = body.GetILProcessor();
+        Instruction earlyRet = ins[activeIdx + 2];
+        Instruction bodyStart = ins[activeIdx + 3];
+
+        // Invalidate cache before early ret (when life_gauge/animator null or inactive).
+        var invIns = new[]
+        {
+            il.Create(OpCodes.Ldarg_0),
+            il.Create(OpCodes.Ldflda, cacheField),
+            il.Create(OpCodes.Call, resetRef),
+        };
+        foreach (Instruction x in invIns) il.InsertBefore(earlyRet, x);
+        Retarget(body, earlyRet, invIns[0]);
+
+        // Skip body when inputs unchanged.
+        var guardIns = new[]
+        {
+            il.Create(OpCodes.Ldarg_1),
+            il.Create(OpCodes.Ldarg_2),
+            il.Create(OpCodes.Ldarg_0),
+            il.Create(OpCodes.Ldfld, initWidth),
+            il.Create(OpCodes.Ldarg_0),
+            il.Create(OpCodes.Ldfld, avatarAnim),
+            il.Create(OpCodes.Ldarg_0),
+            il.Create(OpCodes.Ldflda, cacheField),
+            il.Create(OpCodes.Call, shouldSkip),
+            il.Create(OpCodes.Brfalse, bodyStart),
+            il.Create(OpCodes.Ret),
+        };
+        foreach (Instruction x in guardIns) il.InsertBefore(bodyStart, x);
+        Retarget(body, bodyStart, guardIns[0], guardIns[9]);
+
+        changed.Add(refresh);
+        log.Add("perf ui PlayerGUI: guarded PlayerGUI.Refresh on unchanged life/max_life/init_width/avatar state");
+        return 1;
+    }
+
+    static int HookSyringue(ModuleDefinition module, TypeReference perfType, AssemblyNameReference compatScope,
+                            HashSet<MethodDefinition> changed, List<string> log, List<string> errors)
+    {
+        TypeDefinition t = module.GetType("Syringue");
+        MethodDefinition awake = t == null ? null : t.Methods.SingleOrDefault(m => m.Name == "Awake" && !m.HasParameters && m.HasBody);
+        MethodDefinition init = t == null ? null : t.Methods.SingleOrDefault(m => m.Name == "InitSyringue" && m.HasBody);
+        MethodDefinition update = t == null ? null : t.Methods.SingleOrDefault(m => m.Name == "Update" && !m.HasParameters && m.HasBody);
+        FieldDefinition playerField = t == null ? null : t.Fields.SingleOrDefault(f => f.Name == "player");
+        FieldDefinition drugQty = t == null ? null : t.Fields.SingleOrDefault(f => f.Name == "drug_quantity");
+        FieldDefinition drugMax = t == null ? null : t.Fields.SingleOrDefault(f => f.Name == "drug_max_quantity");
+        FieldDefinition nbSlots = t == null ? null : t.Fields.SingleOrDefault(f => f.Name == "nb_slots");
+        FieldDefinition initH = t == null ? null : t.Fields.SingleOrDefault(f => f.Name == "init_height");
+        FieldDefinition initMaskY = t == null ? null : t.Fields.SingleOrDefault(f => f.Name == "init_mask_pos_y");
+        FieldDefinition initPosY = t == null ? null : t.Fields.SingleOrDefault(f => f.Name == "init_pos_y");
+        FieldDefinition gaugeField = t == null ? null : t.Fields.SingleOrDefault(f => f.Name == "syringue_gauge");
+        if (t == null || awake == null || init == null || update == null || playerField == null || drugQty == null ||
+            drugMax == null || nbSlots == null || initH == null || initMaskY == null || initPosY == null || gaugeField == null)
+        {
+            errors.Add("perf ui Syringue: NO MATCH");
+            return 0;
+        }
+
+        var cacheType = new TypeReference(Compat, "MrbSyringueCache", module, compatScope, true);
+        var cacheField = new FieldDefinition("mrbSyrCache", FieldAttributes.Private | FieldAttributes.NotSerialized, cacheType);
+        t.Fields.Add(cacheField);
+        var cacheByRef = new ByReferenceType(cacheType);
+
+        var resetRef = new MethodReference("ResetSyringueCache", module.TypeSystem.Void, perfType) { HasThis = false };
+        resetRef.Parameters.Add(new ParameterDefinition(cacheByRef));
+
+        PrependVoidRefCall(awake, cacheField, resetRef, changed);
+        PrependVoidRefCall(init, cacheField, resetRef, changed);
+        EnsureResetLifecycle(t, "OnEnable", cacheField, resetRef, changed);
+        EnsureResetLifecycle(t, "OnDisable", cacheField, resetRef, changed);
+
+        MethodBody body = update.Body;
+        Repairs.Cleanup.LongBranches(body);
+        var ins = body.Instructions;
+        if (ins.Count < 6 ||
+            ins[0].OpCode != OpCodes.Ldarg_0 ||
+            ins[1].OpCode != OpCodes.Ldfld || !ReferenceEquals(ins[1].Operand, playerField) ||
+            ins[2].OpCode != OpCodes.Brtrue ||
+            ins[3].OpCode != OpCodes.Ret ||
+            ins[4].OpCode != OpCodes.Ldarg_0 ||
+            ins[5].OpCode != OpCodes.Ldfld || !ReferenceEquals(ins[5].Operand, gaugeField))
+        {
+            errors.Add("perf ui Syringue: NO MATCH (Update anchor)");
+            return 0;
+        }
+
+        var shouldSkip = new MethodReference("ShouldSkipSyringueUpdate", module.TypeSystem.Boolean, perfType) { HasThis = false };
+        shouldSkip.Parameters.Add(new ParameterDefinition(module.TypeSystem.Single));
+        shouldSkip.Parameters.Add(new ParameterDefinition(module.TypeSystem.Single));
+        shouldSkip.Parameters.Add(new ParameterDefinition(module.TypeSystem.Int32));
+        shouldSkip.Parameters.Add(new ParameterDefinition(module.TypeSystem.Single));
+        shouldSkip.Parameters.Add(new ParameterDefinition(module.TypeSystem.Single));
+        shouldSkip.Parameters.Add(new ParameterDefinition(module.TypeSystem.Single));
+        shouldSkip.Parameters.Add(new ParameterDefinition(cacheByRef));
+
+        ILProcessor il = body.GetILProcessor();
+        Instruction bodyStart = ins[4];
+        var guard = new[]
+        {
+            il.Create(OpCodes.Ldarg_0), il.Create(OpCodes.Ldfld, drugQty),
+            il.Create(OpCodes.Ldarg_0), il.Create(OpCodes.Ldfld, drugMax),
+            il.Create(OpCodes.Ldarg_0), il.Create(OpCodes.Ldfld, nbSlots),
+            il.Create(OpCodes.Ldarg_0), il.Create(OpCodes.Ldfld, initH),
+            il.Create(OpCodes.Ldarg_0), il.Create(OpCodes.Ldfld, initMaskY),
+            il.Create(OpCodes.Ldarg_0), il.Create(OpCodes.Ldfld, initPosY),
+            il.Create(OpCodes.Ldarg_0), il.Create(OpCodes.Ldflda, cacheField),
+            il.Create(OpCodes.Call, shouldSkip),
+            il.Create(OpCodes.Brfalse, bodyStart),
+            il.Create(OpCodes.Ret),
+        };
+        foreach (Instruction x in guard) il.InsertBefore(bodyStart, x);
+        Retarget(body, bodyStart, guard[0], guard[15]);
+        changed.Add(update);
+        log.Add("perf ui Syringue: guarded Syringue.Update on unchanged drug_quantity/layout");
+        return 1;
+    }
+
+    static int HookToolboxTimer(ModuleDefinition module, TypeReference perfType, HashSet<MethodDefinition> changed,
+                                List<string> log, List<string> errors)
+    {
+        TypeDefinition tb = module.GetType("Toolbox");
+        MethodDefinition updateGame = tb == null ? null : tb.Methods.SingleOrDefault(m => m.Name == "UpdateGame" && m.Parameters.Count == 1 && m.HasBody);
+        MethodDefinition launch = tb == null ? null : tb.Methods.SingleOrDefault(m => m.Name == "Launch" && m.HasBody);
+        FieldDefinition minField = tb == null ? null : tb.Fields.SingleOrDefault(f => f.Name == "timer_minute_text");
+        FieldDefinition secField = tb == null ? null : tb.Fields.SingleOrDefault(f => f.Name == "timer_seconde_text");
+        if (tb == null || updateGame == null || launch == null || minField == null || secField == null)
+        {
+            errors.Add("perf ui timer: NO MATCH (Toolbox.UpdateGame/Launch/timer fields)");
+            return 0;
+        }
+
+        MethodBody body = updateGame.Body;
+        Repairs.Cleanup.LongBranches(body);
+        var ins = body.Instructions;
+
+        int startIdx = -1, endIdx = -1;
+        for (int i = 0; i < ins.Count; i++)
+        {
+            if (ins[i].OpCode == OpCodes.Ldarg_0 && i + 1 < ins.Count &&
+                ins[i + 1].OpCode == OpCodes.Ldfld && ReferenceEquals(ins[i + 1].Operand, minField))
+            {
+                // Verify we find set_text for min then ldfld secField then set_text for sec.
+                int minSet = -1, secStart = -1, secSet = -1;
+                for (int j = i + 2; j < Math.Min(ins.Count, i + 20); j++)
+                {
+                    if (IsCall(ins[j], "System.Void UnityEngine.UI.Text::set_text(System.String)")) { minSet = j; break; }
+                }
+                if (minSet > 0 && minSet + 2 < ins.Count &&
+                    ins[minSet + 1].OpCode == OpCodes.Ldarg_0 &&
+                    ins[minSet + 2].OpCode == OpCodes.Ldfld && ReferenceEquals(ins[minSet + 2].Operand, secField))
+                {
+                    secStart = minSet + 1;
+                    for (int j = secStart + 2; j < Math.Min(ins.Count, secStart + 20); j++)
+                    {
+                        if (IsCall(ins[j], "System.Void UnityEngine.UI.Text::set_text(System.String)")) { secSet = j; break; }
+                    }
+                }
+                if (secSet > 0)
+                {
+                    startIdx = i;
+                    endIdx = secSet;
+                    break;
+                }
+            }
+        }
+        if (startIdx < 0 || startIdx < 2)
+        {
+            errors.Add("perf ui timer: NO MATCH (timer_minute_text/timer_seconde_text writes in Toolbox.UpdateGame)");
+            return 0;
+        }
+        VariableDefinition secVar = GetLocVar(body, ins[startIdx - 1]);
+        VariableDefinition minVar = GetLocVar(body, ins[startIdx + 2]);
+        if (minVar == null || secVar == null || minVar.VariableType.FullName != "System.Int32" || secVar.VariableType.FullName != "System.Int32")
+        {
+            errors.Add("perf ui timer: unexpected min/sec locals in Toolbox.UpdateGame");
+            return 0;
+        }
+
+        var updateTimerRef = new MethodReference("UpdateTimerTexts", module.TypeSystem.Void, perfType) { HasThis = false };
+        updateTimerRef.Parameters.Add(new ParameterDefinition(minField.FieldType));
+        updateTimerRef.Parameters.Add(new ParameterDefinition(secField.FieldType));
+        updateTimerRef.Parameters.Add(new ParameterDefinition(module.TypeSystem.Int32));
+        updateTimerRef.Parameters.Add(new ParameterDefinition(module.TypeSystem.Int32));
+
+        ILProcessor il = body.GetILProcessor();
+        Instruction anchor = ins[startIdx];
+        var old = new List<Instruction>();
+        for (int k = startIdx; k <= endIdx; k++) old.Add(ins[k]);
+        var added = new[]
+        {
+            il.Create(OpCodes.Ldarg_0),
+            il.Create(OpCodes.Ldfld, minField),
+            il.Create(OpCodes.Ldarg_0),
+            il.Create(OpCodes.Ldfld, secField),
+            il.Create(OpCodes.Ldloc, minVar),
+            il.Create(OpCodes.Ldloc, secVar),
+            il.Create(OpCodes.Call, updateTimerRef),
+        };
+        foreach (Instruction x in added) il.InsertBefore(anchor, x);
+        Retarget(body, anchor, added[0]);
+        foreach (Instruction x in old) il.Remove(x);
+        changed.Add(updateGame);
+
+        // Reset cache on Toolbox.Launch.
+        var resetTimerRef = new MethodReference("ResetTimerTextCache", module.TypeSystem.Void, perfType) { HasThis = false };
+        ILProcessor lil = launch.Body.GetILProcessor();
+        Instruction lFirst = launch.Body.Instructions[0];
+        Instruction lCall = lil.Create(OpCodes.Call, resetTimerRef);
+        lil.InsertBefore(lFirst, lCall);
+        Retarget(launch.Body, lFirst, lCall);
+        changed.Add(launch);
+
+        log.Add("perf ui timer: guarded Toolbox.UpdateGame timer_minute_text & timer_seconde_text (zero-alloc)");
+        return 1;
+    }
+
+    static int HookPlayerScore(ModuleDefinition module, TypeReference perfType, AssemblyNameReference compatScope,
+                               HashSet<MethodDefinition> changed, List<string> log, List<string> errors)
+    {
+        TypeDefinition t = module.GetType("PlayerScore");
+        MethodDefinition awake = t == null ? null : t.Methods.SingleOrDefault(m => m.Name == "Awake" && !m.HasParameters && m.HasBody);
+        MethodDefinition update = t == null ? null : t.Methods.SingleOrDefault(m => m.Name == "Update" && !m.HasParameters && m.HasBody);
+        MethodDefinition resetScore = t == null ? null : t.Methods.SingleOrDefault(m => m.Name == "ResetScore" && !m.HasParameters && m.HasBody);
+        FieldDefinition scoreText = t == null ? null : t.Fields.SingleOrDefault(f => f.Name == "score_text");
+        FieldDefinition grayText = t == null ? null : t.Fields.SingleOrDefault(f => f.Name == "score_gray_text");
+        FieldDefinition nbHits = t == null ? null : t.Fields.SingleOrDefault(f => f.Name == "nb_hits");
+        FieldDefinition animField = t == null ? null : t.Fields.SingleOrDefault(f => f.Name == "anim");
+        FieldDefinition comboHurry = t == null ? null : t.Fields.SingleOrDefault(f => f.Name == "combo_hurry");
+        MethodDefinition getScore = t == null ? null : t.Methods.SingleOrDefault(m => m.Name == "GetScore" && !m.HasParameters);
+        if (t == null || awake == null || update == null || resetScore == null || scoreText == null ||
+            grayText == null || nbHits == null || animField == null || comboHurry == null || getScore == null)
+        {
+            errors.Add("perf ui PlayerScore: NO MATCH");
+            return 0;
+        }
+
+        var cacheType = new TypeReference(Compat, "MrbScoreCache", module, compatScope, true);
+        var cacheField = new FieldDefinition("mrbScoreCache", FieldAttributes.Private | FieldAttributes.NotSerialized, cacheType);
+        t.Fields.Add(cacheField);
+        var cacheByRef = new ByReferenceType(cacheType);
+
+        var resetRef = new MethodReference("ResetScoreCache", module.TypeSystem.Void, perfType) { HasThis = false };
+        resetRef.Parameters.Add(new ParameterDefinition(cacheByRef));
+
+        PrependVoidRefCall(awake, cacheField, resetRef, changed);
+        PrependVoidRefCall(resetScore, cacheField, resetRef, changed);
+        EnsureResetLifecycle(t, "OnEnable", cacheField, resetRef, changed);
+        EnsureResetLifecycle(t, "OnDisable", cacheField, resetRef, changed);
+
+        MethodBody body = update.Body;
+        Repairs.Cleanup.LongBranches(body);
+        var ins = body.Instructions;
+        ILProcessor il = body.GetILProcessor();
+
+        // 1) Find both combo active text blocks: score_gray_text.text = ""; score_text.text = nb_hits + " HIT" + ...;
+        var comboRanges = new List<Tuple<int, int>>();
+        for (int i = 0; i + 18 < ins.Count; i++)
+        {
+            if (ins[i].OpCode == OpCodes.Ldarg_0 &&
+                ins[i + 1].OpCode == OpCodes.Ldfld && ReferenceEquals(ins[i + 1].Operand, grayText) &&
+                ins[i + 2].OpCode == OpCodes.Ldsfld &&
+                IsCall(ins[i + 3], "System.Void UnityEngine.UI.Text::set_text(System.String)") &&
+                ins[i + 4].OpCode == OpCodes.Ldarg_0 &&
+                ins[i + 5].OpCode == OpCodes.Ldfld && ReferenceEquals(ins[i + 5].Operand, scoreText) &&
+                ins[i + 6].OpCode == OpCodes.Ldarg_0 &&
+                ins[i + 7].OpCode == OpCodes.Ldfld && ReferenceEquals(ins[i + 7].Operand, nbHits))
+            {
+                for (int j = i + 8; j < Math.Min(ins.Count, i + 25); j++)
+                {
+                    if (IsCall(ins[j], "System.Void UnityEngine.UI.Text::set_text(System.String)"))
+                    {
+                        comboRanges.Add(Tuple.Create(i, j));
+                        i = j;
+                        break;
+                    }
+                }
+            }
+        }
+
+        // 2) Find idle score compare: score_text.text != GetScore() + string.Empty
+        int cmpStart = -1, cmpEnd = -1;
+        for (int i = 0; i + 9 < ins.Count; i++)
+        {
+            if (ins[i].OpCode == OpCodes.Ldarg_0 &&
+                ins[i + 1].OpCode == OpCodes.Ldfld && ReferenceEquals(ins[i + 1].Operand, scoreText) &&
+                IsCall(ins[i + 2], "System.String UnityEngine.UI.Text::get_text()") &&
+                ins[i + 3].OpCode == OpCodes.Ldarg_0 &&
+                IsCall(ins[i + 4], "System.Int32 PlayerScore::GetScore()") &&
+                ins[i + 5].OpCode == OpCodes.Box &&
+                ins[i + 6].OpCode == OpCodes.Ldsfld &&
+                IsCall(ins[i + 7], "System.String System.String::Concat(System.Object,System.Object)") &&
+                IsCall(ins[i + 8], "System.Boolean System.String::op_Inequality(System.String,System.String)"))
+            {
+                cmpStart = i;
+                cmpEnd = i + 8;
+                break;
+            }
+        }
+
+        // 3) Find Hurry block: if (anim.isInitialized) anim.SetBool(hash, combo_hurry);
+        int hurryStart = -1, hurryEnd = -1;
+        int hurryHash = 0;
+        for (int i = 0; i + 8 < ins.Count; i++)
+        {
+            if (ins[i].OpCode == OpCodes.Ldarg_0 &&
+                ins[i + 1].OpCode == OpCodes.Ldfld && ReferenceEquals(ins[i + 1].Operand, animField) &&
+                IsCall(ins[i + 2], "System.Boolean UnityEngine.Animator::get_isInitialized()") &&
+                ins[i + 3].OpCode == OpCodes.Brfalse &&
+                ins[i + 4].OpCode == OpCodes.Ldarg_0 &&
+                ins[i + 5].OpCode == OpCodes.Ldfld && ReferenceEquals(ins[i + 5].Operand, animField) &&
+                ins[i + 6].OpCode == OpCodes.Ldc_I4 && ins[i + 6].Operand is int &&
+                ins[i + 7].OpCode == OpCodes.Ldarg_0 &&
+                ins[i + 8].OpCode == OpCodes.Ldfld && ReferenceEquals(ins[i + 8].Operand, comboHurry) &&
+                i + 9 < ins.Count &&
+                IsCall(ins[i + 9], "System.Void UnityEngine.Animator::SetBool(System.Int32,System.Boolean)"))
+            {
+                hurryStart = i;
+                hurryEnd = i + 9;
+                hurryHash = (int)ins[i + 6].Operand;
+                break;
+            }
+        }
+
+        if (comboRanges.Count != 2 || cmpStart < 0 || hurryStart < 0)
+        {
+            errors.Add("perf ui PlayerScore: NO MATCH (combos=" + comboRanges.Count + ", cmp=" + cmpStart + ", hurry=" + hurryStart + ")");
+            return 0;
+        }
+
+        // Capture old instruction slices before mutating.
+        var comboSlices = new List<List<Instruction>>();
+        foreach (var r in comboRanges)
+        {
+            var slice = new List<Instruction>();
+            for (int k = r.Item1; k <= r.Item2; k++) slice.Add(ins[k]);
+            comboSlices.Add(slice);
+        }
+        var cmpOld = new List<Instruction>();
+        for (int k = cmpStart; k <= cmpEnd; k++) cmpOld.Add(ins[k]);
+        var hurryOld = new List<Instruction>();
+        for (int k = hurryStart; k <= hurryEnd; k++) hurryOld.Add(ins[k]);
+
+        // Build helper refs.
+        var setHitsRef = new MethodReference("SetComboHitsText", module.TypeSystem.Void, perfType) { HasThis = false };
+        setHitsRef.Parameters.Add(new ParameterDefinition(scoreText.FieldType));
+        setHitsRef.Parameters.Add(new ParameterDefinition(grayText.FieldType));
+        setHitsRef.Parameters.Add(new ParameterDefinition(module.TypeSystem.Int32));
+        setHitsRef.Parameters.Add(new ParameterDefinition(cacheByRef));
+
+        var isDiffRef = new MethodReference("IsScoreTextDifferent", module.TypeSystem.Boolean, perfType) { HasThis = false };
+        isDiffRef.Parameters.Add(new ParameterDefinition(scoreText.FieldType));
+        isDiffRef.Parameters.Add(new ParameterDefinition(module.TypeSystem.Int32));
+        isDiffRef.Parameters.Add(new ParameterDefinition(cacheByRef));
+
+        var setHurryRef = new MethodReference("SetScoreHurry", module.TypeSystem.Void, perfType) { HasThis = false };
+        setHurryRef.Parameters.Add(new ParameterDefinition(animField.FieldType));
+        setHurryRef.Parameters.Add(new ParameterDefinition(module.TypeSystem.Int32));
+        setHurryRef.Parameters.Add(new ParameterDefinition(module.TypeSystem.Boolean));
+        setHurryRef.Parameters.Add(new ParameterDefinition(cacheByRef));
+
+        // Replace Hurry block.
+        var hurryAdded = new[]
+        {
+            il.Create(OpCodes.Ldarg_0),
+            il.Create(OpCodes.Ldfld, animField),
+            il.Create(OpCodes.Ldc_I4, hurryHash),
+            il.Create(OpCodes.Ldarg_0),
+            il.Create(OpCodes.Ldfld, comboHurry),
+            il.Create(OpCodes.Ldarg_0),
+            il.Create(OpCodes.Ldflda, cacheField),
+            il.Create(OpCodes.Call, setHurryRef),
+        };
+        foreach (Instruction x in hurryAdded) il.InsertBefore(hurryOld[0], x);
+        Retarget(body, hurryOld[0], hurryAdded[0]);
+        foreach (Instruction x in hurryOld) il.Remove(x);
+
+        // Replace idle score compare.
+        var cmpAdded = new[]
+        {
+            il.Create(OpCodes.Ldarg_0),
+            il.Create(OpCodes.Ldfld, scoreText),
+            il.Create(OpCodes.Ldarg_0),
+            il.Create(OpCodes.Call, getScore),
+            il.Create(OpCodes.Ldarg_0),
+            il.Create(OpCodes.Ldflda, cacheField),
+            il.Create(OpCodes.Call, isDiffRef),
+        };
+        foreach (Instruction x in cmpAdded) il.InsertBefore(cmpOld[0], x);
+        Retarget(body, cmpOld[0], cmpAdded[0]);
+        foreach (Instruction x in cmpOld) il.Remove(x);
+
+        // Replace both combo hits text blocks.
+        foreach (var comboOld in comboSlices)
+        {
+            var comboAdded = new[]
+            {
+                il.Create(OpCodes.Ldarg_0),
+                il.Create(OpCodes.Ldfld, scoreText),
+                il.Create(OpCodes.Ldarg_0),
+                il.Create(OpCodes.Ldfld, grayText),
+                il.Create(OpCodes.Ldarg_0),
+                il.Create(OpCodes.Ldfld, nbHits),
+                il.Create(OpCodes.Ldarg_0),
+                il.Create(OpCodes.Ldflda, cacheField),
+                il.Create(OpCodes.Call, setHitsRef),
+            };
+            foreach (Instruction x in comboAdded) il.InsertBefore(comboOld[0], x);
+            Retarget(body, comboOld[0], comboAdded[0]);
+            foreach (Instruction x in comboOld) il.Remove(x);
+        }
+
+        changed.Add(update);
+        log.Add("perf ui PlayerScore: guarded idle score compare, 2x combo hits text, and Hurry SetBool (4 sites)");
+        return 4;
+    }
+
+    static int HookFadeInOut(ModuleDefinition module, TypeReference perfType, AssemblyNameReference compatScope,
+                             HashSet<MethodDefinition> changed, List<string> log, List<string> errors)
+    {
+        TypeDefinition t = module.GetType("FadeInOut");
+        MethodDefinition awake = t == null ? null : t.Methods.SingleOrDefault(m => m.Name == "Awake" && !m.HasParameters && m.HasBody);
+        MethodDefinition start = t == null ? null : t.Methods.SingleOrDefault(m => m.Name == "Start" && !m.HasParameters && m.HasBody);
+        MethodDefinition update = t == null ? null : t.Methods.SingleOrDefault(m => m.Name == "Update" && !m.HasParameters && m.HasBody);
+        FieldDefinition fadeCg = t == null ? null : t.Fields.SingleOrDefault(f => f.Name == "fade_canvas_group");
+        FieldDefinition curAlpha = t == null ? null : t.Fields.SingleOrDefault(f => f.Name == "current_alpha");
+        if (t == null || awake == null || start == null || update == null || fadeCg == null || curAlpha == null)
+        {
+            errors.Add("perf ui FadeInOut: NO MATCH");
+            return 0;
+        }
+
+        MethodBody body = update.Body;
+        Repairs.Cleanup.LongBranches(body);
+        var ins = body.Instructions;
+        int idx = -1;
+        for (int i = 0; i + 4 < ins.Count; i++)
+        {
+            if (ins[i].OpCode == OpCodes.Ldarg_0 &&
+                ins[i + 1].OpCode == OpCodes.Ldfld && ReferenceEquals(ins[i + 1].Operand, fadeCg) &&
+                ins[i + 2].OpCode == OpCodes.Ldarg_0 &&
+                ins[i + 3].OpCode == OpCodes.Ldfld && ReferenceEquals(ins[i + 3].Operand, curAlpha) &&
+                IsCall(ins[i + 4], "System.Void UnityEngine.CanvasGroup::set_alpha(System.Single)"))
+            {
+                idx = i + 4;
+                break;
+            }
+        }
+        if (idx < 0)
+        {
+            errors.Add("perf ui FadeInOut: NO MATCH (fade_canvas_group.alpha anchor)");
+            return 0;
+        }
+
+        var cacheType = new TypeReference(Compat, "MrbAlphaCache", module, compatScope, true);
+        var cacheField = new FieldDefinition("mrbAlphaCache", FieldAttributes.Private | FieldAttributes.NotSerialized, cacheType);
+        t.Fields.Add(cacheField);
+        var cacheByRef = new ByReferenceType(cacheType);
+
+        var resetRef = new MethodReference("ResetAlphaCache", module.TypeSystem.Void, perfType) { HasThis = false };
+        resetRef.Parameters.Add(new ParameterDefinition(cacheByRef));
+
+        PrependVoidRefCall(awake, cacheField, resetRef, changed);
+        PrependVoidRefCall(start, cacheField, resetRef, changed);
+        EnsureResetLifecycle(t, "OnEnable", cacheField, resetRef, changed);
+        EnsureResetLifecycle(t, "OnDisable", cacheField, resetRef, changed);
+
+        var setAlphaRef = new MethodReference("SetCanvasGroupAlpha", module.TypeSystem.Void, perfType) { HasThis = false };
+        setAlphaRef.Parameters.Add(new ParameterDefinition(fadeCg.FieldType));
+        setAlphaRef.Parameters.Add(new ParameterDefinition(module.TypeSystem.Single));
+        setAlphaRef.Parameters.Add(new ParameterDefinition(cacheByRef));
+
+        ILProcessor il = body.GetILProcessor();
+        Instruction call = ins[idx];
+        Instruction ldThis = il.Create(OpCodes.Ldarg_0);
+        il.InsertBefore(call, ldThis);
+        Retarget(body, call, ldThis);
+        il.InsertBefore(call, il.Create(OpCodes.Ldflda, cacheField));
+        call.OpCode = OpCodes.Call;
+        call.Operand = setAlphaRef;
+        changed.Add(update);
+
+        log.Add("perf ui FadeInOut: guarded FadeInOut.Update fade_canvas_group.alpha write");
+        return 1;
+    }
+
+    static int HookCanvasSortingOrder(ModuleDefinition module, TypeReference perfType, HashSet<MethodDefinition> changed,
+                                      List<string> log, List<string> errors)
+    {
+        int count = 0;
+        MethodReference wrapper = null;
+        foreach (TypeDefinition t in AssemblyRefs.AllTypes(module.Types))
+        {
+            foreach (MethodDefinition m in t.Methods)
+            {
+                if (!m.HasBody) continue;
+                bool mod = false;
+                foreach (Instruction ins in m.Body.Instructions)
+                {
+                    if (!IsCall(ins, "System.Void UnityEngine.Canvas::set_sortingOrder(System.Int32)")) continue;
+                    if (wrapper == null)
+                    {
+                        var mr = (MethodReference)ins.Operand;
+                        wrapper = new MethodReference("SetCanvasSortingOrder", module.TypeSystem.Void, perfType) { HasThis = false };
+                        wrapper.Parameters.Add(new ParameterDefinition(mr.DeclaringType));
+                        wrapper.Parameters.Add(new ParameterDefinition(module.TypeSystem.Int32));
+                    }
+                    ins.OpCode = OpCodes.Call;
+                    ins.Operand = wrapper;
+                    count++;
+                    mod = true;
+                }
+                if (mod) changed.Add(m);
+            }
+        }
+        if (count == 0) errors.Add("perf ui Canvas.sortingOrder: NO MATCH");
+        log.Add("perf ui Canvas.sortingOrder: guarded " + count + " Canvas.set_sortingOrder sites");
+        return count;
+    }
+
+    static int HookCanvasScalerInvalidators(ModuleDefinition module, TypeReference perfType, HashSet<MethodDefinition> changed,
+                                            List<string> log, List<string> errors)
+    {
+        TypeDefinition tb = module.GetType("Toolbox");
+        MethodDefinition tbUpdate = tb == null ? null : tb.Methods.SingleOrDefault(m => m.Name == "Update" && !m.HasParameters && m.HasBody);
+        TypeDefinition cz = module.GetType("CameraZoom");
+        MethodDefinition czStart = cz == null ? null : cz.Methods.SingleOrDefault(m => m.Name == "Start" && !m.HasParameters && m.HasBody);
+        if (tbUpdate == null || czStart == null)
+        {
+            errors.Add("perf ui CanvasScaler inv: NO MATCH (Toolbox.Update or CameraZoom.Start)");
+            return 0;
+        }
+
+        var checkScreen = new MethodReference("CheckScreenSize", module.TypeSystem.Void, perfType) { HasThis = false };
+        var invScalers = new MethodReference("InvalidateCanvasScalers", module.TypeSystem.Void, perfType) { HasThis = false };
+
+        // CheckScreenSize once per frame at entry of Toolbox.Update.
+        ILProcessor til = tbUpdate.Body.GetILProcessor();
+        Instruction first = tbUpdate.Body.Instructions[0];
+        Instruction callCheck = til.Create(OpCodes.Call, checkScreen);
+        til.InsertBefore(first, callCheck);
+        Retarget(tbUpdate.Body, first, callCheck);
+        changed.Add(tbUpdate);
+
+        // Invalidate after CameraZoom.Start (sets main_camera.rect).
+        InsertBeforeReturns(czStart, il => new[] { il.Create(OpCodes.Call, invScalers) });
+        changed.Add(czStart);
+
+        // Invalidate after Screen.SetResolution, Canvas.set_renderMode, Canvas.set_worldCamera.
+        int extraSites = 0;
+        foreach (TypeDefinition t in AssemblyRefs.AllTypes(module.Types))
+        {
+            foreach (MethodDefinition m in t.Methods)
+            {
+                if (!m.HasBody) continue;
+                var hits = new List<Instruction>();
+                foreach (Instruction ins in m.Body.Instructions)
+                {
+                    if (ins.OpCode != OpCodes.Call && ins.OpCode != OpCodes.Callvirt) continue;
+                    var mr = ins.Operand as MethodReference;
+                    if (mr == null) continue;
+                    string dt = mr.DeclaringType.FullName;
+                    if ((dt == "UnityEngine.Screen" && mr.Name == "SetResolution") ||
+                        (dt == "UnityEngine.Canvas" && (mr.Name == "set_renderMode" || mr.Name == "set_worldCamera")))
+                        hits.Add(ins);
+                }
+                if (hits.Count == 0) continue;
+                Repairs.Cleanup.LongBranches(m.Body);
+                ILProcessor il = m.Body.GetILProcessor();
+                foreach (Instruction h in hits)
+                {
+                    il.InsertAfter(h, il.Create(OpCodes.Call, invScalers));
+                    extraSites++;
+                }
+                changed.Add(m);
+            }
+        }
+        log.Add("perf ui CanvasScaler inv: Toolbox.Update CheckScreenSize + CameraZoom.Start + " + extraSites + " Screen/Canvas sites");
+        return 2 + extraSites;
+    }
+
+    static int HookCanvasScaler(ModuleDefinition module, TypeReference perfType, HashSet<MethodDefinition> changed,
+                                List<string> log, List<string> errors)
+    {
+        TypeDefinition cs = module.GetType("UnityEngine.UI.CanvasScaler");
+        MethodDefinition preWill = cs == null ? null : cs.Methods.SingleOrDefault(
+            m => (m.Name == "Canvas_preWillRenderCanvases" || m.Name == "Update") && !m.HasParameters && m.HasBody);
+        MethodDefinition onEnable = cs == null ? null : cs.Methods.SingleOrDefault(m => m.Name == "OnEnable" && !m.HasParameters && m.HasBody);
+        MethodDefinition onDisable = cs == null ? null : cs.Methods.SingleOrDefault(m => m.Name == "OnDisable" && !m.HasParameters && m.HasBody);
+        if (cs == null || preWill == null || onEnable == null || onDisable == null)
+        {
+            errors.Add("perf ui CanvasScaler: NO MATCH (CanvasScaler lifecycle methods)");
+            return 0;
+        }
+
+        var genField = new FieldDefinition("mrbScalerGen", FieldAttributes.Private | FieldAttributes.NotSerialized, module.TypeSystem.Int32);
+        cs.Fields.Add(genField);
+
+        var shouldRun = new MethodReference("ShouldRunCanvasScaler", module.TypeSystem.Boolean, perfType) { HasThis = false };
+        shouldRun.Parameters.Add(new ParameterDefinition(new ByReferenceType(module.TypeSystem.Int32)));
+
+        // Guard Canvas_preWillRenderCanvases().
+        Repairs.Cleanup.LongBranches(preWill.Body);
+        ILProcessor pil = preWill.Body.GetILProcessor();
+        Instruction first = preWill.Body.Instructions[0];
+        var guard = new[]
+        {
+            pil.Create(OpCodes.Ldarg_0),
+            pil.Create(OpCodes.Ldflda, genField),
+            pil.Create(OpCodes.Call, shouldRun),
+            pil.Create(OpCodes.Brtrue, first),
+            pil.Create(OpCodes.Ret),
+        };
+        foreach (Instruction x in guard) pil.InsertBefore(first, x);
+        Retarget(preWill.Body, first, guard[0], guard[3]);
+        changed.Add(preWill);
+
+        // Reset mrbScalerGen = 0 on OnEnable, OnDisable, and all property setters.
+        int resetMethods = 0;
+        foreach (MethodDefinition m in cs.Methods)
+        {
+            if (!m.HasBody || m.IsStatic) continue;
+            if (m != onEnable && m != onDisable && !m.Name.StartsWith("set_", StringComparison.Ordinal)) continue;
+            Repairs.Cleanup.LongBranches(m.Body);
+            ILProcessor il = m.Body.GetILProcessor();
+            Instruction f = m.Body.Instructions[0];
+            Instruction ld = il.Create(OpCodes.Ldarg_0);
+            il.InsertBefore(f, ld);
+            Retarget(m.Body, f, ld);
+            il.InsertBefore(f, il.Create(OpCodes.Ldc_I4_0));
+            il.InsertBefore(f, il.Create(OpCodes.Stfld, genField));
+            changed.Add(m);
+            resetMethods++;
+        }
+
+        log.Add("perf ui CanvasScaler: guarded " + preWill.Name + " + " + resetMethods + " reset hooks");
+        return 1 + resetMethods;
+    }
+
+    // ---- Wave 2: MRB_PERF_AUDIO_IDLE ----
+
+    static int HookAudioIdle(ModuleDefinition module, TypeReference perfType, HashSet<MethodDefinition> changed,
+                             List<string> log, List<string> errors)
+    {
+        int total = 0;
+        total += HookAudioSourceGuards(module, perfType, changed, log, errors);
+        total += HookGameManagerAmbiances(module, perfType, changed, log, errors);
+        return total;
+    }
+
+    static int HookAudioSourceGuards(ModuleDefinition module, TypeReference perfType, HashSet<MethodDefinition> changed,
+                                     List<string> log, List<string> errors)
+    {
+        int getPitch = 0, setPitch = 0, setVol = 0;
+        MethodReference getPitchRef = null, setPitchRef = null, setVolRef = null;
+        foreach (TypeDefinition t in AssemblyRefs.AllTypes(module.Types))
+        {
+            foreach (MethodDefinition m in t.Methods)
+            {
+                if (!m.HasBody) continue;
+                bool mod = false;
+                foreach (Instruction ins in m.Body.Instructions)
+                {
+                    if (IsCall(ins, "System.Single UnityEngine.AudioSource::get_pitch()"))
+                    {
+                        if (getPitchRef == null)
+                        {
+                            var mr = (MethodReference)ins.Operand;
+                            getPitchRef = new MethodReference("GetAudioPitch", module.TypeSystem.Single, perfType) { HasThis = false };
+                            getPitchRef.Parameters.Add(new ParameterDefinition(mr.DeclaringType));
+                        }
+                        ins.OpCode = OpCodes.Call;
+                        ins.Operand = getPitchRef;
+                        getPitch++;
+                        mod = true;
+                    }
+                    else if (IsCall(ins, "System.Void UnityEngine.AudioSource::set_pitch(System.Single)"))
+                    {
+                        if (setPitchRef == null)
+                        {
+                            var mr = (MethodReference)ins.Operand;
+                            setPitchRef = new MethodReference("SetAudioPitch", module.TypeSystem.Void, perfType) { HasThis = false };
+                            setPitchRef.Parameters.Add(new ParameterDefinition(mr.DeclaringType));
+                            setPitchRef.Parameters.Add(new ParameterDefinition(module.TypeSystem.Single));
+                        }
+                        ins.OpCode = OpCodes.Call;
+                        ins.Operand = setPitchRef;
+                        setPitch++;
+                        mod = true;
+                    }
+                    else if (IsCall(ins, "System.Void UnityEngine.AudioSource::set_volume(System.Single)"))
+                    {
+                        if (setVolRef == null)
+                        {
+                            var mr = (MethodReference)ins.Operand;
+                            setVolRef = new MethodReference("SetAudioVolume", module.TypeSystem.Void, perfType) { HasThis = false };
+                            setVolRef.Parameters.Add(new ParameterDefinition(mr.DeclaringType));
+                            setVolRef.Parameters.Add(new ParameterDefinition(module.TypeSystem.Single));
+                        }
+                        ins.OpCode = OpCodes.Call;
+                        ins.Operand = setVolRef;
+                        setVol++;
+                        mod = true;
+                    }
+                }
+                if (mod) changed.Add(m);
+            }
+        }
+        if (getPitch == 0 || setPitch == 0 || setVol == 0)
+            errors.Add("perf audio AudioSource: unexpected zero count (getPitch=" + getPitch + ", setPitch=" + setPitch + ", setVol=" + setVol + ")");
+        log.Add("perf audio AudioSource: guarded " + getPitch + " get_pitch + " + setPitch + " set_pitch + " + setVol + " set_volume sites");
+        return getPitch + setPitch + setVol;
+    }
+
+    static int HookGameManagerAmbiances(ModuleDefinition module, TypeReference perfType, HashSet<MethodDefinition> changed,
+                                        List<string> log, List<string> errors)
+    {
+        TypeDefinition gm = module.GetType("GameManager");
+        MethodDefinition update = gm == null ? null : gm.Methods.SingleOrDefault(m => m.Name == "Update" && !m.HasParameters && m.HasBody);
+        FieldDefinition ambiances = gm == null ? null : gm.Fields.SingleOrDefault(f => f.Name == "ambiances");
+        FieldDefinition fat = gm == null ? null : gm.Fields.SingleOrDefault(f => f.Name == "fatality_playing");
+        FieldDefinition boss = gm == null ? null : gm.Fields.SingleOrDefault(f => f.Name == "boss_death");
+        FieldDefinition bers = gm == null ? null : gm.Fields.SingleOrDefault(f => f.Name == "berserk_playing");
+        if (gm == null || update == null || ambiances == null || fat == null || boss == null || bers == null)
+        {
+            errors.Add("perf audio GameManager: NO MATCH");
+            return 0;
+        }
+
+        MethodBody body = update.Body;
+        Repairs.Cleanup.LongBranches(body);
+        var ins = body.Instructions;
+        int ambIdx = -1;
+        for (int i = 1; i < ins.Count; i++)
+        {
+            if (ins[i - 1].OpCode == OpCodes.Ldarg_0 &&
+                ins[i].OpCode == OpCodes.Ldfld && ReferenceEquals(ins[i].Operand, ambiances))
+            {
+                ambIdx = i - 1;
+                break;
+            }
+        }
+        if (ambIdx < 0 || ins[ins.Count - 1].OpCode != OpCodes.Ret)
+        {
+            errors.Add("perf audio GameManager: NO MATCH (ambiances loop anchor in GameManager.Update)");
+            return 0;
+        }
+
+        var enabledRef = new MethodReference("AudioIdleEnabled", module.TypeSystem.Boolean, perfType) { HasThis = false };
+        ILProcessor il = body.GetILProcessor();
+        Instruction anchor = ins[ambIdx];
+        Instruction tailRet = ins[ins.Count - 1];
+        var guard = new[]
+        {
+            il.Create(OpCodes.Ldsfld, fat),
+            il.Create(OpCodes.Brtrue, anchor),
+            il.Create(OpCodes.Ldsfld, boss),
+            il.Create(OpCodes.Brtrue, anchor),
+            il.Create(OpCodes.Ldsfld, bers),
+            il.Create(OpCodes.Brtrue, anchor),
+            il.Create(OpCodes.Call, enabledRef),
+            il.Create(OpCodes.Brtrue, tailRet),
+        };
+        foreach (Instruction x in guard) il.InsertBefore(anchor, x);
+        // Retarget branches that targeted anchor -> guard[0], EXCEPT our own 3 Brtrue instructions!
+        foreach (Instruction cur in body.Instructions)
+        {
+            if (ReferenceEquals(cur, guard[1]) || ReferenceEquals(cur, guard[3]) || ReferenceEquals(cur, guard[5])) continue;
+            if (ReferenceEquals(cur.Operand, anchor)) cur.Operand = guard[0];
+            var targets = cur.Operand as Instruction[];
+            if (targets != null)
+                for (int k = 0; k < targets.Length; k++)
+                    if (ReferenceEquals(targets[k], anchor)) targets[k] = guard[0];
+        }
+        changed.Add(update);
+        log.Add("perf audio GameManager: skip idle ambiances loop in GameManager.Update");
+        return 1;
     }
 
     static void Retarget(MethodBody body, Instruction oldTarget, Instruction newTarget, Instruction except = null)

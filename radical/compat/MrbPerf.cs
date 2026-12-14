@@ -20,12 +20,21 @@
 //       that actually read it.
 //     - MRB_PERF_QUAT_FAST: identity fast paths for Quaternion Euler conversions in ShadowMaker.Animate,
 //       Character.LateUpdate, and Quaternion.Euler(Vector3.zero), plus unchanged-write skipping in ShadowMaker.Animate.
+//   - Wave 2 lossless CPU cuts (all lossless, default ON, independently toggleable via env):
+//     - MRB_PERF_ANIM_WRITES: remaining Character.Animate Animator setters (Jump, Land, Throw, Speed,
+//       Velocity vertical, SetLayerWeight), Character.anim.speed cache, Renderer.sortingOrder write-on-change,
+//       and AnimatedSprite.Update sprite write-on-change + lazy color read.
+//     - MRB_PERF_UI_GUARDS: PlayerGUI.Refresh, Syringue.Update, Toolbox.UpdateGame timer text,
+//       PlayerScore.Update score/combo text & Hurry, FadeInOut.Update alpha, Canvas.sortingOrder,
+//       and UnityEngine.UI.CanvasScaler screen-unchanged guard.
+//     - MRB_PERF_AUDIO_IDLE: AudioSource pitch/volume write/read guards and GameManager.Update idle ambiances loop skip.
 using System;
 using System.Collections.Generic;
 using System.Globalization;
 using System.Runtime.CompilerServices;
 using UnityEngine;
 using UnityEngine.SceneManagement;
+using UnityEngine.UI;
 
 namespace Radical
 {
@@ -53,6 +62,53 @@ namespace MrbRadical
         public Transform transform;
     }
 
+    public struct MrbAnimCache
+    {
+        public int mask;
+        public int flags;
+        public int throwVal;
+        public float speedVal;
+        public float velYVal;
+        public float layer0Val;
+        public float layer1Val;
+        public float animSpeedVal;
+    }
+
+    public struct MrbPlayerGuiCache
+    {
+        public byte valid;
+        public byte avatarActive;
+        public float life;
+        public float maxLife;
+        public float initWidth;
+    }
+
+    public struct MrbSyringueCache
+    {
+        public byte valid;
+        public int nbSlots;
+        public float drugQty;
+        public float drugMax;
+        public float initHeight;
+        public float initMaskY;
+        public float initPosY;
+    }
+
+    public struct MrbScoreCache
+    {
+        public int mask;
+        public int scoreVal;
+        public string scoreStr;
+        public int hitsVal;
+        public string hitsStr;
+    }
+
+    public struct MrbAlphaCache
+    {
+        public byte valid;
+        public float alpha;
+    }
+
     public static partial class MrbPerf
     {
         static bool s_EnvInit;
@@ -65,6 +121,9 @@ namespace MrbRadical
         static bool s_ShadowSharedMat = true;
         static bool s_DeadViewport = true;
         static bool s_QuatFast = true;
+        static bool s_AnimWrites = true;
+        static bool s_UiGuards = true;
+        static bool s_AudioIdle = true;
 
         static bool s_ShadowQuatsInit;
         static Quaternion s_Shadow284;
@@ -73,7 +132,46 @@ namespace MrbRadical
 
         static int[] s_LayerCache = new int[64];
         static bool s_LayerCacheInit;
+        const int kMaxCacheEntries = 4096;
         static readonly Dictionary<int, Renderer> s_RendererCache = new Dictionary<int, Renderer>(128);
+        static readonly Dictionary<int, int> s_SortingOrderCache = new Dictionary<int, int>(256);
+        static readonly Dictionary<int, int> s_CanvasSortOrderCache = new Dictionary<int, int>(32);
+        static readonly Dictionary<int, float> s_AudioPitchCache = new Dictionary<int, float>(64);
+        static readonly Dictionary<int, float> s_AudioVolumeCache = new Dictionary<int, float>(64);
+        static int s_ExternalSpriteGen = 1;
+
+        static int s_CanvasScalerGen = 1;
+        static int s_LastScreenW = -1;
+        static int s_LastScreenH = -1;
+
+        static int s_LastTimerMin = int.MinValue;
+        static int s_LastTimerSec = int.MinValue;
+        static Text s_LastMinText;
+        static Text s_LastSecText;
+        static readonly string[] s_TwoDigits = BuildTwoDigits();
+        static readonly string[] s_HitStrings = BuildHitStrings();
+
+        static string[] BuildTwoDigits()
+        {
+            var a = new string[60];
+            for (int i = 0; i < 60; i++)
+                a[i] = (i < 10 ? "0" : string.Empty) + i.ToString(CultureInfo.InvariantCulture);
+            return a;
+        }
+
+        static string[] BuildHitStrings()
+        {
+            var a = new string[64];
+            for (int i = 0; i < a.Length; i++)
+                a[i] = i.ToString(CultureInfo.InvariantCulture) + (i <= 1 ? " HIT" : " HITS");
+            return a;
+        }
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        static bool FloatExactEqual(float a, float b)
+        {
+            return a == b && (a != 0f || (1f / a == 1f / b));
+        }
 
         static MrbPerf()
         {
@@ -355,6 +453,9 @@ namespace MrbRadical
             s_ShadowSharedMat = ReadBoolEnv("MRB_PERF_SHADOW_SHARED_MAT", true);
             s_DeadViewport = ReadBoolEnv("MRB_PERF_DEAD_VIEWPORT", true);
             s_QuatFast = ReadBoolEnv("MRB_PERF_QUAT_FAST", true);
+            s_AnimWrites = ReadBoolEnv("MRB_PERF_ANIM_WRITES", true);
+            s_UiGuards = ReadBoolEnv("MRB_PERF_UI_GUARDS", true);
+            s_AudioIdle = ReadBoolEnv("MRB_PERF_AUDIO_IDLE", true);
         }
 
         static bool ReadBoolEnv(string name, bool fallback)
@@ -414,11 +515,17 @@ namespace MrbRadical
         {
             ApplyMaxDeltaTime();
             ApplyScenePolicies(scene);
+            InvalidateCanvasScalers();
         }
 
         static void OnSceneUnloaded(Scene scene)
         {
             s_RendererCache.Clear();
+            s_SortingOrderCache.Clear();
+            s_CanvasSortOrderCache.Clear();
+            s_AudioPitchCache.Clear();
+            s_AudioVolumeCache.Clear();
+            ResetTimerTextCache();
             if (scene == s_WallScene) s_Walls = null;
         }
 
@@ -521,6 +628,7 @@ namespace MrbRadical
             Renderer r;
             if (s_RendererCache.TryGetValue(id, out r)) return r;
             r = go.GetComponent<Renderer>();
+            if (s_RendererCache.Count >= kMaxCacheEntries) s_RendererCache.Clear();
             s_RendererCache[id] = r;
             return r;
         }
@@ -529,6 +637,484 @@ namespace MrbRadical
         {
             if (c == null) return null;
             return GetCachedRenderer(c.gameObject);
+        }
+
+        // ---- Wave 2: MRB_PERF_ANIM_WRITES ----
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public static bool AnimWritesEnabled()
+        {
+            return s_AnimWrites;
+        }
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public static void ResetAnimCache(ref MrbAnimCache cache)
+        {
+            cache.mask = 0;
+        }
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public static void InvalidateAnimSpeed(ref MrbAnimCache cache)
+        {
+            cache.mask &= ~128;
+        }
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public static void SetCharBool(Animator anim, int id, bool value, ref MrbAnimCache cache, int bit)
+        {
+            if (!s_AnimWrites)
+            {
+                anim.SetBool(id, value);
+                return;
+            }
+            if ((cache.mask & bit) != 0 && ((cache.flags & bit) != 0) == value) return;
+            anim.SetBool(id, value);
+            cache.flags = value ? (cache.flags | bit) : (cache.flags & ~bit);
+            cache.mask |= bit;
+        }
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public static void SetCharThrow(Animator anim, int id, int value, ref MrbAnimCache cache)
+        {
+            if (!s_AnimWrites)
+            {
+                anim.SetInteger(id, value);
+                return;
+            }
+            if ((cache.mask & 4) != 0 && cache.throwVal == value) return;
+            anim.SetInteger(id, value);
+            cache.throwVal = value;
+            cache.mask |= 4;
+        }
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public static void SetCharSpeed(Animator anim, int id, float value, ref MrbAnimCache cache)
+        {
+            if (!s_AnimWrites)
+            {
+                anim.SetFloat(id, value);
+                return;
+            }
+            if ((cache.mask & 8) != 0 && FloatExactEqual(cache.speedVal, value)) return;
+            anim.SetFloat(id, value);
+            cache.speedVal = value;
+            cache.mask |= 8;
+        }
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public static void SetCharVelY(Animator anim, int id, float value, ref MrbAnimCache cache)
+        {
+            if (!s_AnimWrites)
+            {
+                anim.SetFloat(id, value);
+                return;
+            }
+            if ((cache.mask & 16) != 0 && FloatExactEqual(cache.velYVal, value)) return;
+            anim.SetFloat(id, value);
+            cache.velYVal = value;
+            cache.mask |= 16;
+        }
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public static void SetCharLayerWeight(Animator anim, int layerIndex, float weight, ref MrbAnimCache cache)
+        {
+            if (!s_AnimWrites || (layerIndex != 0 && layerIndex != 1))
+            {
+                anim.SetLayerWeight(layerIndex, weight);
+                return;
+            }
+            if (layerIndex == 0)
+            {
+                if ((cache.mask & 32) != 0 && FloatExactEqual(cache.layer0Val, weight)) return;
+                anim.SetLayerWeight(0, weight);
+                cache.layer0Val = weight;
+                cache.mask |= 32;
+            }
+            else
+            {
+                if ((cache.mask & 64) != 0 && FloatExactEqual(cache.layer1Val, weight)) return;
+                anim.SetLayerWeight(1, weight);
+                cache.layer1Val = weight;
+                cache.mask |= 64;
+            }
+        }
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public static float GetCharAnimSpeed(Animator anim, ref MrbAnimCache cache)
+        {
+            if (!s_AnimWrites) return anim.speed;
+            if ((cache.mask & 128) != 0) return cache.animSpeedVal;
+            float s = anim.speed;
+            cache.animSpeedVal = s;
+            cache.mask |= 128;
+            return s;
+        }
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public static void SetCharAnimSpeed(Animator anim, float value, ref MrbAnimCache cache)
+        {
+            if (!s_AnimWrites)
+            {
+                anim.speed = value;
+                return;
+            }
+            if ((cache.mask & 128) != 0 && FloatExactEqual(cache.animSpeedVal, value)) return;
+            anim.speed = value;
+            cache.animSpeedVal = value;
+            cache.mask |= 128;
+        }
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public static void SetRendererSortingOrder(Renderer r, int order)
+        {
+            if (!s_AnimWrites || object.ReferenceEquals(r, null))
+            {
+                r.sortingOrder = order;
+                return;
+            }
+            int id = r.GetInstanceID();
+            int prev;
+            if (s_SortingOrderCache.TryGetValue(id, out prev) && prev == order) return;
+            r.sortingOrder = order;
+            if (s_SortingOrderCache.Count >= kMaxCacheEntries) s_SortingOrderCache.Clear();
+            s_SortingOrderCache[id] = order;
+        }
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public static void SetOtherSprite(SpriteRenderer sr, Sprite sprite)
+        {
+            sr.sprite = sprite;
+            int next = s_ExternalSpriteGen + 1;
+            s_ExternalSpriteGen = next <= 0 ? 1 : next;
+        }
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public static void SetAnimSprite(SpriteRenderer sr, Sprite sprite, ref Sprite lastSprite, ref int lastState)
+        {
+            if (!s_AnimWrites || lastState < 0)
+            {
+                sr.sprite = sprite;
+                return;
+            }
+            if (lastState == 0 && !object.ReferenceEquals(sr, null) && !object.ReferenceEquals(sr.GetComponent<Animator>(), null))
+            {
+                lastState = -1;
+                sr.sprite = sprite;
+                return;
+            }
+            int gen = s_ExternalSpriteGen;
+            if (lastState == gen && object.ReferenceEquals(lastSprite, sprite)) return;
+            sr.sprite = sprite;
+            lastSprite = sprite;
+            lastState = gen;
+        }
+
+        // ---- Wave 2: MRB_PERF_UI_GUARDS ----
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public static void ResetPlayerGuiCache(ref MrbPlayerGuiCache cache)
+        {
+            cache.valid = 0;
+        }
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public static bool ShouldSkipPlayerGuiRefresh(float life, float maxLife, float initWidth, Animator avatarAnim,
+                                                      ref MrbPlayerGuiCache cache)
+        {
+            if (!s_UiGuards)
+            {
+                cache.valid = 0;
+                return false;
+            }
+            byte av = (!object.ReferenceEquals(avatarAnim, null) && avatarAnim.isActiveAndEnabled) ? (byte)1 : (byte)0;
+            if (cache.valid != 0 && cache.avatarActive == av &&
+                FloatExactEqual(cache.life, life) && FloatExactEqual(cache.maxLife, maxLife) &&
+                FloatExactEqual(cache.initWidth, initWidth))
+                return true;
+            cache.life = life;
+            cache.maxLife = maxLife;
+            cache.initWidth = initWidth;
+            cache.avatarActive = av;
+            cache.valid = 1;
+            return false;
+        }
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public static void ResetSyringueCache(ref MrbSyringueCache cache)
+        {
+            cache.valid = 0;
+        }
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public static bool ShouldSkipSyringueUpdate(float drugQty, float drugMax, int nbSlots,
+                                                    float initHeight, float initMaskY, float initPosY,
+                                                    ref MrbSyringueCache cache)
+        {
+            if (!s_UiGuards)
+            {
+                cache.valid = 0;
+                return false;
+            }
+            if (cache.valid != 0 && cache.nbSlots == nbSlots &&
+                FloatExactEqual(cache.drugQty, drugQty) && FloatExactEqual(cache.drugMax, drugMax) &&
+                FloatExactEqual(cache.initHeight, initHeight) && FloatExactEqual(cache.initMaskY, initMaskY) &&
+                FloatExactEqual(cache.initPosY, initPosY))
+                return true;
+            cache.drugQty = drugQty;
+            cache.drugMax = drugMax;
+            cache.nbSlots = nbSlots;
+            cache.initHeight = initHeight;
+            cache.initMaskY = initMaskY;
+            cache.initPosY = initPosY;
+            cache.valid = 1;
+            return false;
+        }
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public static void ResetTimerTextCache()
+        {
+            s_LastTimerMin = int.MinValue;
+            s_LastTimerSec = int.MinValue;
+            s_LastMinText = null;
+            s_LastSecText = null;
+        }
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        static string FormatTwoDigits(int v)
+        {
+            if ((uint)v < 60u) return s_TwoDigits[v];
+            return ((v >= 10) ? string.Empty : "0") + v.ToString(CultureInfo.InvariantCulture);
+        }
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public static void UpdateTimerTexts(Text minText, Text secText, int min, int sec)
+        {
+            if (!s_UiGuards)
+            {
+                minText.text = ((min >= 10) ? string.Empty : "0") + min;
+                secText.text = ((sec >= 10) ? string.Empty : "0") + sec;
+                return;
+            }
+            if (min != s_LastTimerMin || !object.ReferenceEquals(minText, s_LastMinText))
+            {
+                minText.text = FormatTwoDigits(min);
+                s_LastTimerMin = min;
+                s_LastMinText = minText;
+            }
+            if (sec != s_LastTimerSec || !object.ReferenceEquals(secText, s_LastSecText))
+            {
+                secText.text = FormatTwoDigits(sec);
+                s_LastTimerSec = sec;
+                s_LastSecText = secText;
+            }
+        }
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public static void ResetScoreCache(ref MrbScoreCache cache)
+        {
+            cache.mask = 0;
+            cache.scoreStr = null;
+            cache.hitsStr = null;
+        }
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public static bool IsScoreTextDifferent(Text scoreText, int score, ref MrbScoreCache cache)
+        {
+            if (!s_UiGuards)
+                return scoreText.text != score + string.Empty;
+            string cur = scoreText.text;
+            if ((cache.mask & 1) != 0 && cache.scoreVal == score && object.ReferenceEquals(cur, cache.scoreStr))
+                return false;
+            string want = score.ToString(CultureInfo.InvariantCulture);
+            if (cur == want)
+            {
+                cache.scoreVal = score;
+                cache.scoreStr = cur;
+                cache.mask |= 1;
+                return false;
+            }
+            return true;
+        }
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public static void SetComboHitsText(Text scoreText, Text grayText, int nbHits, ref MrbScoreCache cache)
+        {
+            if (!s_UiGuards)
+            {
+                grayText.text = string.Empty;
+                scoreText.text = nbHits + " HIT" + ((nbHits <= 1) ? string.Empty : "S");
+                return;
+            }
+            string curGray = grayText.text;
+            if (!string.IsNullOrEmpty(curGray))
+                grayText.text = string.Empty;
+            if ((cache.mask & 2) != 0 && cache.hitsVal == nbHits && object.ReferenceEquals(scoreText.text, cache.hitsStr))
+                return;
+            string s = ((uint)nbHits < (uint)s_HitStrings.Length)
+                ? s_HitStrings[nbHits]
+                : (nbHits.ToString(CultureInfo.InvariantCulture) + (nbHits <= 1 ? " HIT" : " HITS"));
+            scoreText.text = s;
+            cache.hitsVal = nbHits;
+            cache.hitsStr = s;
+            cache.mask |= 2;
+        }
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public static void SetScoreHurry(Animator anim, int hash, bool hurry, ref MrbScoreCache cache)
+        {
+            if (!s_UiGuards)
+            {
+                if (anim.isInitialized) anim.SetBool(hash, hurry);
+                return;
+            }
+            if ((cache.mask & 4) != 0 && (((cache.mask & 8) != 0) == hurry)) return;
+            if (!anim.isInitialized)
+            {
+                cache.mask &= ~4;
+                return;
+            }
+            anim.SetBool(hash, hurry);
+            cache.mask = (cache.mask | 4) & ~8;
+            if (hurry) cache.mask |= 8;
+        }
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public static void ResetAlphaCache(ref MrbAlphaCache cache)
+        {
+            cache.valid = 0;
+        }
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public static void SetCanvasGroupAlpha(CanvasGroup cg, float alpha, ref MrbAlphaCache cache)
+        {
+            if (!s_UiGuards)
+            {
+                cg.alpha = alpha;
+                return;
+            }
+            if (cache.valid != 0 && FloatExactEqual(cache.alpha, alpha)) return;
+            cg.alpha = alpha;
+            cache.alpha = alpha;
+            cache.valid = 1;
+        }
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public static void SetCanvasSortingOrder(Canvas c, int order)
+        {
+            if (!s_UiGuards || object.ReferenceEquals(c, null))
+            {
+                c.sortingOrder = order;
+                return;
+            }
+            int id = c.GetInstanceID();
+            int prev;
+            if (s_CanvasSortOrderCache.TryGetValue(id, out prev) && prev == order) return;
+            c.sortingOrder = order;
+            if (s_CanvasSortOrderCache.Count >= kMaxCacheEntries) s_CanvasSortOrderCache.Clear();
+            s_CanvasSortOrderCache[id] = order;
+        }
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public static void InvalidateCanvasScalers()
+        {
+            s_CanvasScalerGen++;
+        }
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public static void CheckScreenSize()
+        {
+            if (!s_UiGuards) return;
+            int w = Screen.width;
+            int h = Screen.height;
+            if (w != s_LastScreenW || h != s_LastScreenH)
+            {
+                s_LastScreenW = w;
+                s_LastScreenH = h;
+                s_CanvasScalerGen++;
+            }
+        }
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public static bool ShouldRunCanvasScaler(ref int lastGen)
+        {
+            if (!s_UiGuards)
+            {
+                lastGen = 0;
+                return true;
+            }
+            int gen = s_CanvasScalerGen;
+            if (lastGen == gen) return false;
+            lastGen = gen;
+            return true;
+        }
+
+        // ---- Wave 2: MRB_PERF_AUDIO_IDLE ----
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public static bool AudioIdleEnabled()
+        {
+            return s_AudioIdle;
+        }
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public static float GetAudioPitch(AudioSource src)
+        {
+            if (!s_AudioIdle || object.ReferenceEquals(src, null)) return src.pitch;
+            int id = src.GetInstanceID();
+            float p;
+            if (s_AudioPitchCache.TryGetValue(id, out p)) return p;
+            p = src.pitch;
+            if (s_AudioPitchCache.Count >= kMaxCacheEntries) s_AudioPitchCache.Clear();
+            s_AudioPitchCache[id] = p;
+            return p;
+        }
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public static void SetAudioPitch(AudioSource src, float value)
+        {
+            if (!s_AudioIdle || object.ReferenceEquals(src, null))
+            {
+                src.pitch = value;
+                return;
+            }
+            int id = src.GetInstanceID();
+            if (value >= -3f && value <= 3f)
+            {
+                float prev;
+                if (s_AudioPitchCache.TryGetValue(id, out prev) && FloatExactEqual(prev, value)) return;
+                src.pitch = value;
+                if (s_AudioPitchCache.Count >= kMaxCacheEntries) s_AudioPitchCache.Clear();
+                s_AudioPitchCache[id] = value;
+            }
+            else
+            {
+                s_AudioPitchCache.Remove(id);
+                src.pitch = value;
+            }
+        }
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public static void SetAudioVolume(AudioSource src, float value)
+        {
+            if (!s_AudioIdle || object.ReferenceEquals(src, null))
+            {
+                src.volume = value;
+                return;
+            }
+            int id = src.GetInstanceID();
+            if (value >= 0f && value <= 1f)
+            {
+                float prev;
+                if (s_AudioVolumeCache.TryGetValue(id, out prev) && FloatExactEqual(prev, value)) return;
+                src.volume = value;
+                if (s_AudioVolumeCache.Count >= kMaxCacheEntries) s_AudioVolumeCache.Clear();
+                s_AudioVolumeCache[id] = value;
+            }
+            else
+            {
+                s_AudioVolumeCache.Remove(id);
+                src.volume = value;
+            }
         }
     }
 }

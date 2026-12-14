@@ -52,6 +52,7 @@
           "UnityEngine.AudioModule.dll",
           "UnityEngine.AnimationModule.dll",
           "UnityEngine.InputLegacyModule.dll",
+          "UnityEngine.UIModule.dll",
           "UnityEngine.UI.dll",
           "Rewired_Core.dll"
         ],
@@ -88,7 +89,10 @@
       "name": "Rewired_Windows_Lib"
     },
     {
-      "name": "UnityEngine.UI"
+      "name": "UnityEngine.UI",
+      "passes": [
+        "Perf"
+      ]
     },
     {
       "name": "Unity.TextMeshPro"
