@@ -21,7 +21,8 @@
     "gc_time_slice_ms": 3,
     "env": {
       "RADICAL_AUDIO_PRELOAD": "0",
-      "RADICAL_AUDIO_KEEP_COMPRESSED": "1"
+      "RADICAL_AUDIO_KEEP_COMPRESSED": "1",
+      "RADICAL_MRB_WALL_CAST": "1"
     }
   },
   "assemblies": [
