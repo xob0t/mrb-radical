@@ -479,7 +479,11 @@ python -I <radical>/tools/frames.py work/vita/perf/<run>/frames.tsv <lo>-<hi>
 RADICAL_ROOT=<radical> MRB_PLAYER=<u2 player> python -I tools/first_use_list.py --device-traces work/vita-level-2-2/first-use-trace.tsv \
     work/vita-level-7-3/first-use-trace.tsv \
     work/vita-level-5-2/first-use-trace.tsv \
-    work/vita-level-5-5/first-use-trace.tsv
+    work/vita-level-5-5/first-use-trace.tsv \
+    work/vita-level-1-1/first-use-trace.tsv \
+    work/vita-survival-6/first-use-trace.tsv \
+    work/vita-level-3-2/first-use-trace.tsv \
+    work/vita-level-8-3/first-use-trace.tsv
 ```
 
 ### Vita first-use supplements
@@ -494,7 +498,11 @@ For each capture start with the original eight-route list from `05b18d5` (9,403 
 | Level 7-3 | 1000 | Arena attacks and blood effects |
 | Level 5-2 | 1200 | Ground punches and reflections |
 | Level 5-5 | 2200 | Crowd and boss attacks |
+| Level 1-1 | 1200 | HUD and first fight |
+| Survival 6 | 1200 | Explosion and spawned effects |
+| Level 3-2 | 1200 | HUD, scrolling scenery and reflections |
+| Level 8-3 | 1200 | HUD and enemy sprites |
 
-The three arena and fight captures used `RADICAL_SPRITE_SPOT_SCISSOR=1`. Preserve the two trace headers and only the rows with phase `run` and the exact scene name. Keep every column, the original row order and the directory names shown above. Leave raw data under `work/`. The merge clears the load-only flag only for textures used after loading.
+All captures except Level 2-2 used `RADICAL_SPRITE_SPOT_SCISSOR=1` on the experimental Radical build at `c0d9d49a` with raw readback support. The list contains no shader variants specific to this switch. Preserve the two trace headers and only the rows with phase `run` and the exact scene name. Keep every column, the original row order and the directory names shown above. Leave raw data under `work/`. The merge clears the load-only flag only for textures used after loading.
 
 Measure load time, free memory and gameplay stalls without tracing or taking screenshots. Texture reads can overlap the upload timer. The trace's `ms` already includes `io_ms`. For these gameplay uploads the trace frame number is one ahead of the timing log. For example, frame 531 in the trace corresponds to row 530 of `frames.tsv`.
