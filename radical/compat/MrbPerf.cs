@@ -4,8 +4,9 @@
 //   - P9-BCG: SyncBcg disables Colorful.BrightnessContrastGamma when neutral (Brightness == 0, Contrast == 0,
 //     Gamma == 1) and re-enables it automatically if CameraZoom.UpdateGamma sets a non-neutral value.
 //     Default ON on all targets (pixel-identical); override with MRB_PERF_SKIP_BCG=0|1.
-//   - P2b: ApplyLevel85Lights sets Level 8-5's wide point fire lights (range > 20) to LightRenderMode.ForceVertex
-//     on Vita ONLY (leaving PC 100% unchanged). Override with MRB_VITA_8_5_VERTEX_LIGHTS=0|1.
+//   - P2b: ApplyScenePolicies sets Level 8-5's wide point fire lights (range > 20) and Level 4-4's wide train
+//     spotlights (range >= 50) to LightRenderMode.ForceVertex on Vita ONLY (leaving PC 100% unchanged).
+//     Override with MRB_VITA_8_5_VERTEX_LIGHTS=0|1 and MRB_VITA_4_4_VERTEX_SPOTLIGHTS=0|1.
 //   - P7a: StateIsHash matches AnimatorStateInfo.IsName(string) using a precomputed CRC-32 hash with zero icalls;
 //     CachedNameToLayer caches LayerMask.NameToLayer(string) by compile-time slot.
 //   - P7b: ShouldSkipParticleCheck early-returns ParticleCheck.LateUpdate when particleCount == 0.
@@ -116,6 +117,7 @@ namespace MrbRadical
         static bool s_IsVita;
         static bool s_SkipNeutralBcg = true;
         static bool s_Level85VertexLights;
+        static bool s_Level44VertexSpotlights;
         static float s_MaxDeltaTime;
         static bool s_PixelRound = true;
         static bool s_ShadowSharedMat = true;
@@ -466,6 +468,7 @@ namespace MrbRadical
 
             s_SkipNeutralBcg = ReadBoolEnv("MRB_PERF_SKIP_BCG", true);
             s_Level85VertexLights = ReadBoolEnv("MRB_VITA_8_5_VERTEX_LIGHTS", s_IsVita);
+            s_Level44VertexSpotlights = ReadBoolEnv("MRB_VITA_4_4_VERTEX_SPOTLIGHTS", s_IsVita);
             s_MaxDeltaTime = ReadFloatEnv("MRB_MAX_DELTA_TIME", s_IsVita ? 0.06f : 0f);
             s_PixelRound = ReadBoolEnv("MRB_PERF_PIXEL_ROUND", true);
             s_ShadowSharedMat = ReadBoolEnv("MRB_PERF_SHADOW_SHARED_MAT", true);
@@ -553,8 +556,9 @@ namespace MrbRadical
         static void ApplyScenePolicies(Scene scene)
         {
             PrepareWalls(scene);
-            if (!s_Level85VertexLights) return;
-            if (!string.Equals(scene.name, "Level 8-5", StringComparison.Ordinal)) return;
+            bool is85 = s_Level85VertexLights && string.Equals(scene.name, "Level 8-5", StringComparison.Ordinal);
+            bool is44 = s_Level44VertexSpotlights && string.Equals(scene.name, "Level 4-4", StringComparison.Ordinal);
+            if (!is85 && !is44) return;
 
             Light[] lights = Resources.FindObjectsOfTypeAll<Light>();
             int changed = 0;
@@ -564,14 +568,24 @@ namespace MrbRadical
                 if (l == null) continue;
                 GameObject go = l.gameObject;
                 if (go == null || go.scene != scene) continue;
-                if (l.type == LightType.Point && l.range > 20f && l.renderMode != LightRenderMode.ForceVertex)
+                if (is85 && l.type == LightType.Point && l.range > 20f && l.renderMode != LightRenderMode.ForceVertex)
+                {
+                    l.renderMode = LightRenderMode.ForceVertex;
+                    changed++;
+                }
+                else if (is44 && l.type == LightType.Spot && l.range >= 50f && l.renderMode != LightRenderMode.ForceVertex)
                 {
                     l.renderMode = LightRenderMode.ForceVertex;
                     changed++;
                 }
             }
             if (changed > 0)
-                Debug.Log("MRB_PERF Level 8-5: set " + changed + " wide point lights (range>20) to ForceVertex");
+            {
+                if (is85)
+                    Debug.Log("MRB_PERF Level 8-5: set " + changed + " wide point lights (range>20) to ForceVertex");
+                else
+                    Debug.Log("MRB_PERF Level 4-4: set " + changed + " wide spotlights (range>=50) to ForceVertex");
+            }
         }
 
         // P9-BCG: disable neutral Colorful.BrightnessContrastGamma so it does not allocate an offscreen RT
