@@ -21,9 +21,8 @@
 //      - PauseMenu Options: hide FULLSCREEN, RESOLUTION, DISPLAY, RUMBLE (Vita has no rumble motor);
 //        center remaining 7 rows.
 //      - Menu & PauseMenu CONTROLS: open the game's shipped PlayStation move-list graphic (FillMoveList /
-//        sony_controls_panel_sprites) directly and return cleanly to CONTROLS on Cancel/Left, bypassing PC
-//        keyboard remapping. Note: the shipped PS4 graphic depicts L2/R2/R3 (Heal/Berserk/Taunt), which are
-//        not yet bound on Radical's Vita pad backend; dedicated Vita bindings & diagram follow separately.
+//        sony_controls_panel_sprites) directly with a PS Vita touch/Select legend bar at the bottom
+//        (Left Touch = Heal, Right Touch = Berserk, Select = Taunt), bypassing PC keyboard remapping.
 //      - Toolbox.ResizeScreen(): no-op when Enabled.
 //   3. Native PlayStation button prompts & controller layout:
 //      - GameManager.GetButtonName normalizes non-keyboard player > 1 lookups to player 1 so hidden/bot slot
@@ -278,17 +277,74 @@ namespace MrbRadical
             if (restore != null) restore.gameObject.SetActive(false);
         }
 
+        static void SetVitaControlsBanner(Image controlsPanelImage, Text fontSource, bool visible)
+        {
+            if (controlsPanelImage == null) return;
+            const string BannerName = "VitaControlsBanner";
+            Transform existing = controlsPanelImage.transform.Find(BannerName);
+            if (!visible)
+            {
+                if (existing != null) existing.gameObject.SetActive(false);
+                return;
+            }
+            if (existing != null)
+            {
+                existing.gameObject.SetActive(true);
+                return;
+            }
+            Font font = fontSource != null ? fontSource.font : null;
+            if (font == null)
+            {
+                Canvas canvas = controlsPanelImage.GetComponentInParent<Canvas>();
+                if (canvas != null)
+                {
+                    Text anyText = canvas.GetComponentInChildren<Text>(true);
+                    if (anyText != null) font = anyText.font;
+                }
+            }
+            GameObject bar = new GameObject(BannerName, typeof(RectTransform), typeof(CanvasRenderer), typeof(Image));
+            bar.transform.SetParent(controlsPanelImage.transform, false);
+            RectTransform barRt = bar.GetComponent<RectTransform>();
+            barRt.anchorMin = new Vector2(0f, 0f);
+            barRt.anchorMax = new Vector2(1f, 0f);
+            barRt.pivot = new Vector2(0.5f, 0f);
+            barRt.anchoredPosition = new Vector2(0f, 6f);
+            barRt.sizeDelta = new Vector2(0f, 44f);
+            Image bg = bar.GetComponent<Image>();
+            bg.color = new Color(0f, 0f, 0f, 0.85f);
+            bg.raycastTarget = false;
+
+            GameObject labelGo = new GameObject("Label", typeof(RectTransform), typeof(CanvasRenderer), typeof(Text));
+            labelGo.transform.SetParent(bar.transform, false);
+            RectTransform labelRt = labelGo.GetComponent<RectTransform>();
+            labelRt.anchorMin = Vector2.zero;
+            labelRt.anchorMax = Vector2.one;
+            labelRt.offsetMin = new Vector2(12f, 0f);
+            labelRt.offsetMax = new Vector2(-12f, 0f);
+            Text label = labelGo.GetComponent<Text>();
+            if (font != null) label.font = font;
+            label.text = "PS VITA:  LEFT TOUCH = HEAL  /  RIGHT TOUCH = BERSERK  /  SELECT = TAUNT";
+            label.fontSize = 22;
+            label.alignment = TextAnchor.MiddleCenter;
+            label.color = new Color(1f, 0.92f, 0.25f, 1f);
+            label.horizontalOverflow = HorizontalWrapMode.Overflow;
+            label.verticalOverflow = VerticalWrapMode.Overflow;
+            label.raycastTarget = false;
+        }
+
         public static void OpenMenuControls(Menu menu)
         {
             if (menu == null) return;
             HideKeyboardMappingChildren(menu.controls_panel);
             if (Toolbox.icon_bank != null) Toolbox.icon_bank.input_category = Iconbank.Category.SONY;
             menu.FillMoveList();
+            SetVitaControlsBanner(menu.controls_panel_image, menu.text_options, true);
         }
 
         public static void CloseMenuControls(Menu menu)
         {
             if (menu == null) return;
+            SetVitaControlsBanner(menu.controls_panel_image, null, false);
             if (menu.controls_panel_image != null) menu.controls_panel_image.enabled = false;
             if (menu.controls_panel != null)
             {
@@ -305,11 +361,13 @@ namespace MrbRadical
             HideKeyboardMappingChildren(pm.controls_panel);
             if (Toolbox.icon_bank != null) Toolbox.icon_bank.input_category = Iconbank.Category.SONY;
             pm.FillMoveList();
+            SetVitaControlsBanner(pm.controls_panel_image, pm.text_back, true);
         }
 
         public static void ClosePauseControls(PauseMenu pm)
         {
             if (pm == null) return;
+            SetVitaControlsBanner(pm.controls_panel_image, null, false);
             if (pm.controls_panel_image != null) pm.controls_panel_image.enabled = false;
             if (pm.controls_panel != null)
             {
