@@ -16,10 +16,11 @@
 //      - Menu/GameManager OnControllerConnected & OnControllerPreDisconnect ignore controllerId != 0.
 //   2. Hide PC-only menu items, relink explicit Selectable.navigation, and compact row positions:
 //      - Menu Main: hide LEADERBOARD (online-only Steam) and QUIT GAME.
-//      - Menu Options: hide FULLSCREEN, RESOLUTION, DISPLAY (stubbed CRT no-op); center remaining 6 rows.
+//      - Menu Options: hide FULLSCREEN and RESOLUTION; repurpose DISPLAY (stubbed CRT no-op) as BACK TOUCH DEADZONE
+//        (OFF, 10%..40%, default 25%, persisted via PlayerPrefs); center remaining 7 rows.
 //      - PauseMenu List: hide QUIT TO DESKTOP.
-//      - PauseMenu Options: hide FULLSCREEN, RESOLUTION, DISPLAY, RUMBLE (Vita has no rumble motor);
-//        center remaining 7 rows.
+//      - PauseMenu Options: hide FULLSCREEN, RESOLUTION, and RUMBLE (Vita has no rumble motor); repurpose DISPLAY
+//        as BACK TOUCH DEADZONE at the bottom row; center remaining 8 rows.
 //      - Menu & PauseMenu CONTROLS: open the game's shipped PlayStation move-list graphic (FillMoveList /
 //        sony_controls_panel_sprites) directly with a PS Vita touch/Select legend bar at the bottom
 //        (Left Touch = Heal, Right Touch = Berserk, Select = Taunt), bypassing PC keyboard remapping.
@@ -193,32 +194,42 @@ namespace MrbRadical
             SetVerticalNav(optionsGo, achievementsGo, creditsGo);
             SetVerticalNav(creditsGo, optionsGo, null);
 
-            // Options menu: hide Fullscreen, Resolution, and Display (CRT shader is a passthrough no-op on Vita).
+            // Options menu: hide Fullscreen and Resolution; repurpose Display (stubbed CRT no-op on Vita) as
+            // the Rear Touch Deadzone setting (OFF, 10%..40%, default 25%).
             HideGo(menu.fullscreen);
             HideGo(menu.fullscreen_panel);
             HideGo(menu.resolution);
             HideGo(menu.resolution_panel);
-            HideGo(menu.display);
-            HideGo(menu.display_panel);
 
-            // Original 9 rows span y=288..64 (step 28, midpoint 176). Compacting to 6 rows and shifting by -42 px
-            // centers the 6 visible rows at y=246..106 (midpoint 176) inside the orange Options box.
-            ShiftAnchoredY(menu.controls, -42f);
-            ShiftAnchoredY(menu.language, -42f);
-            ShiftAnchoredY(menu.language_panel, -42f);
-            ShiftAnchoredY(menu.sfx, -42f);
-            ShiftAnchoredY(menu.sfx_panel, -42f);
-            ShiftAnchoredY(menu.music, -42f);
-            ShiftAnchoredY(menu.music_panel, -42f);
-            ShiftAnchoredY(menu.gamma, 14f);
-            ShiftAnchoredY(menu.gamma_panel, 14f);
-            ShiftAnchoredY(menu.hints, 14f);
-            ShiftAnchoredY(menu.hints_panel, 14f);
+            // Original 9 rows span y=288..64 (step 28, midpoint 176). Compacting to 7 rows and shifting by +/-28 px
+            // centers the 7 visible rows at y=260..92 (midpoint 176) inside the orange Options box.
+            ShiftAnchoredY(menu.controls, -28f);
+            ShiftAnchoredY(menu.language, -28f);
+            ShiftAnchoredY(menu.language_panel, -28f);
+            ShiftAnchoredY(menu.sfx, -28f);
+            ShiftAnchoredY(menu.sfx_panel, -28f);
+            ShiftAnchoredY(menu.music, -28f);
+            ShiftAnchoredY(menu.music_panel, -28f);
+            ShiftAnchoredY(menu.gamma, 28f);
+            ShiftAnchoredY(menu.gamma_panel, 28f);
+            ShiftAnchoredY(menu.hints, 28f);
+            ShiftAnchoredY(menu.hints_panel, 28f);
+            ShiftAnchoredY(menu.display, 28f);
+            ShiftAnchoredY(menu.display_panel, 28f);
 
-            SetNavUp(menu.controls, menu.hints);
+            SetNavUp(menu.controls, menu.display);
             SetNavDown(menu.music, menu.gamma);
             SetVerticalNav(menu.gamma, menu.music, menu.hints);
-            SetVerticalNav(menu.hints, menu.gamma, menu.controls);
+            SetVerticalNav(menu.hints, menu.gamma, menu.display);
+            SetVerticalNav(menu.display, menu.hints, menu.controls);
+
+            Button displayBtn = menu.display != null ? menu.display.GetComponent<Button>() : null;
+            if (displayBtn != null)
+            {
+                Menu capturedMenu = menu;
+                displayBtn.onClick.AddListener(delegate { StepMenuBackTouchDeadzone(capturedMenu, 1); });
+            }
+            SyncMenuBackTouchOption(menu);
         }
 
         public static void ApplyPauseMenu(PauseMenu pm)
@@ -235,40 +246,142 @@ namespace MrbRadical
             if (pm.text_desktop != null) HideGo(pm.text_desktop.gameObject);
             if (pm.text_menu != null) SetNavDown(pm.text_menu.gameObject, null);
 
-            // Pause options: hide Fullscreen, Resolution, Display (CRT), and Rumble (no vibration motor on Vita).
+            // Pause options: hide Fullscreen, Resolution, and Rumble (no vibration motor on Vita);
+            // repurpose Display (stubbed CRT no-op on Vita) as the Rear Touch Deadzone setting at the bottom row.
             HideGo(pm.fullscreen);
             HideGo(pm.fullscreen_panel);
             HideGo(pm.resolution);
             HideGo(pm.resolution_panel);
-            HideGo(pm.display);
-            HideGo(pm.display_panel);
             HideGo(pm.rumble);
             HideGo(pm.rumble_panel);
 
-            // Original 11 pause option rows span y=580..180 (step 40). Compacting to 7 rows and centering them
-            // at y=540..300 keeps balanced spacing between the OPTIONS title and BACK.
-            ShiftAnchoredY(pm.controls, -40f);
-            ShiftAnchoredY(pm.sfx, -40f);
-            ShiftAnchoredY(pm.sfx_panel, -40f);
-            ShiftAnchoredY(pm.music, -40f);
-            ShiftAnchoredY(pm.music_panel, -40f);
-            ShiftAnchoredY(pm.gamma, 40f);
-            ShiftAnchoredY(pm.gamma_panel, 40f);
-            ShiftAnchoredY(pm.hints, 40f);
-            ShiftAnchoredY(pm.hints_panel, 40f);
-            ShiftAnchoredY(pm.friendly_fire, 40f);
-            ShiftAnchoredY(pm.friendly_fire_panel, 40f);
-            ShiftAnchoredY(pm.shake, 80f);
-            ShiftAnchoredY(pm.shake_panel, 80f);
+            // Original 11 pause option rows span y=580..180 (step 40). Compacting to 8 rows at y=560..280
+            // (midpoint 420) keeps balanced spacing between the OPTIONS title and BACK, with Back Touch at bottom.
+            ShiftAnchoredY(pm.controls, -20f);
+            ShiftAnchoredY(pm.sfx, -20f);
+            ShiftAnchoredY(pm.sfx_panel, -20f);
+            ShiftAnchoredY(pm.music, -20f);
+            ShiftAnchoredY(pm.music_panel, -20f);
+            ShiftAnchoredY(pm.gamma, 60f);
+            ShiftAnchoredY(pm.gamma_panel, 60f);
+            ShiftAnchoredY(pm.hints, 60f);
+            ShiftAnchoredY(pm.hints_panel, 60f);
+            ShiftAnchoredY(pm.friendly_fire, 60f);
+            ShiftAnchoredY(pm.friendly_fire_panel, 60f);
+            ShiftAnchoredY(pm.shake, 100f);
+            ShiftAnchoredY(pm.shake_panel, 100f);
+            ShiftAnchoredY(pm.display, 20f);
+            ShiftAnchoredY(pm.display_panel, 20f);
 
             GameObject backGo = pm.text_back != null ? pm.text_back.gameObject : null;
             SetNavDown(pm.music, pm.gamma);
             SetVerticalNav(pm.gamma, pm.music, pm.hints);
             SetVerticalNav(pm.hints, pm.gamma, pm.friendly_fire);
             SetVerticalNav(pm.friendly_fire, pm.hints, pm.shake);
-            SetVerticalNav(pm.shake, pm.friendly_fire, backGo);
-            SetVerticalNav(backGo, pm.shake, pm.controls);
+            SetVerticalNav(pm.shake, pm.friendly_fire, pm.display);
+            SetVerticalNav(pm.display, pm.shake, backGo);
+            SetVerticalNav(backGo, pm.display, pm.controls);
             SetNavUp(pm.controls, backGo);
+
+            Button displayBtn = pm.display != null ? pm.display.GetComponent<Button>() : null;
+            if (displayBtn != null)
+            {
+                PauseMenu capturedPm = pm;
+                displayBtn.onClick.AddListener(delegate { StepPauseBackTouchDeadzone(capturedPm, 1); });
+            }
+            SyncPauseBackTouchOption(pm);
+        }
+
+        static string GetBackTouchOptionLabel()
+        {
+            string key = (Toolbox.language != null && Toolbox.language.current != null)
+                ? Toolbox.language.current.key
+                : "ENG";
+            switch (key)
+            {
+                case "FRA": return "ZONE MORTE ARRIERE";
+                case "ESP": return "ZONA MUERTA TRASERA";
+                case "DEU": return "RUCK-TOUCH TOTZONE";
+                case "POL": return "MARTWA STREFA TYL";
+                case "POR": return "ZONA MORTA TRASEIRA";
+                case "RUS": return "\u0417\u041E\u041D\u0410 \u0417\u0410\u0414\u041D\u0415\u0419 \u041F\u0410\u041D\u0415\u041B\u0418";
+                default: return "BACK TOUCH DEADZONE";
+            }
+        }
+
+        static string FormatBackTouchDeadzoneValue()
+        {
+            int pct = MrbVitaInput.BackTouchDeadzonePercent;
+            if (pct < 0)
+            {
+                if (Toolbox.language != null)
+                {
+                    string off = Toolbox.language.GetData("OFF");
+                    if (!string.IsNullOrEmpty(off)) return off.ToUpper();
+                }
+                return "OFF";
+            }
+            return pct + "%";
+        }
+
+        static void ApplyBackTouchRowTexts(Text labelText, GameObject panelGo)
+        {
+            if (labelText != null)
+            {
+                labelText.text = GetBackTouchOptionLabel();
+            }
+            if (panelGo != null)
+            {
+                Transform sw = panelGo.transform.Find("Switch");
+                if (sw != null)
+                {
+                    Text valText = sw.GetComponent<Text>();
+                    if (valText != null)
+                        valText.text = FormatBackTouchDeadzoneValue();
+                }
+            }
+        }
+
+        public static void SyncMenuBackTouchOption(Menu menu)
+        {
+            if (!s_Enabled || menu == null) return;
+            ApplyBackTouchRowTexts(menu.text_display, menu.display_panel);
+        }
+
+        public static void SyncPauseBackTouchOption(PauseMenu pm)
+        {
+            if (!s_Enabled || pm == null) return;
+            ApplyBackTouchRowTexts(pm.text_display, pm.display_panel);
+        }
+
+        static void StepMenuBackTouchDeadzone(Menu menu, int dir)
+        {
+            if (!s_Enabled || menu == null) return;
+            MrbVitaInput.StepBackTouchDeadzone(dir);
+            menu.PlaySound(Soundbank.navigate_sound);
+            SyncMenuBackTouchOption(menu);
+        }
+
+        static void StepPauseBackTouchDeadzone(PauseMenu pm, int dir)
+        {
+            if (!s_Enabled || pm == null) return;
+            MrbVitaInput.StepBackTouchDeadzone(dir);
+            pm.PlaySound(Soundbank.navigate_sound);
+            SyncPauseBackTouchOption(pm);
+        }
+
+        public static bool TrySwitchMenuOption(Menu menu, GameObject go, int dir)
+        {
+            if (!s_Enabled || menu == null || go != menu.display) return false;
+            StepMenuBackTouchDeadzone(menu, dir);
+            return true;
+        }
+
+        public static bool TrySwitchPauseOption(PauseMenu pm, GameObject go, int dir)
+        {
+            if (!s_Enabled || pm == null || go != pm.display) return false;
+            StepPauseBackTouchDeadzone(pm, dir);
+            return true;
         }
 
         static void HideKeyboardMappingChildren(GameObject controlsPanel)

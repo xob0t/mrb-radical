@@ -12,13 +12,31 @@
 //     overridable with MRB_VITA_FAST_INPUT=0|1 for A/B testing on both PC and physical Vita.
 //   - Front touch left half (x < Screen.width * 0.5)  -> Xbox One Left Trigger (axis 8)  -> "Life" (Heal)
 //   - Front touch right half (x >= Screen.width * 0.5) -> Xbox One Right Trigger (axis 9) -> "Berserk"
-//   - Physical Vita Select (Joystick1Button6)         -> Xbox One Right Stick Button (button 9) -> "Select" (Taunt)
+//   - Rear touch pad (deliberate Began inside safe zone, configurable edge deadzone via MRB_VITA_BACK_TOUCH_DEADZONE
+//     PlayerPrefs / env) and physical Vita Select (Joystick1Button6) -> Xbox One Right Stick Button (button 9)
+//     -> "Select" (Taunt).
 //   - Suppresses Vita D-pad button indices 8..11 (D-pad already uses axes 5-6) so D-pad Right (button 9) cannot
 //     trigger Right Stick Button (Taunt), and suppresses unbound View (button 6).
 //   - Skips Rewired's 123-key keyboard poll, mouse polling/updates, and all remaining unused joystick axes/buttons.
 using System;
+using System.Globalization;
 using System.Runtime.CompilerServices;
 using UnityEngine;
+
+namespace Radical
+{
+    internal static class Input
+    {
+        [MethodImpl(MethodImplOptions.InternalCall)]
+        internal static extern bool BackTouchSupported();
+
+        [MethodImpl(MethodImplOptions.InternalCall)]
+        internal static extern int BackTouchCount();
+
+        [MethodImpl(MethodImplOptions.InternalCall)]
+        internal static extern bool GetBackTouch(int index, out int fingerId, out float x, out float y, out int phase);
+    }
+}
 
 namespace MrbRadical
 {
@@ -36,10 +54,22 @@ namespace MrbRadical
         const int XboxViewButton = 6;
         const int XboxRightStickButton = 9;
 
+        public const string BackTouchDeadzonePrefKey = "MRB_VITA_BACK_TOUCH_DEADZONE";
+        public const int BackTouchDeadzoneOff = -1;
+        public const int DefaultBackTouchDeadzonePercent = 25;
+        static readonly int[] s_DeadzonePresets = new int[] { BackTouchDeadzoneOff, 10, 15, 20, 25, 30, 35, 40 };
+
         static readonly bool s_Enabled = InitEnabled();
         static int s_TouchFrame = -1;
         static bool s_LeftTouch;
         static bool s_RightTouch;
+
+        static bool s_DeadzoneLoaded;
+        static int s_DeadzonePercent = DefaultBackTouchDeadzonePercent;
+        static bool s_BackTouchUnavailable;
+        static int s_BackTouchFrame = -1;
+        static uint s_ValidBackFingerMask;
+        static bool s_BackTouchActive;
 
         static bool InitEnabled()
         {
@@ -70,10 +100,210 @@ namespace MrbRadical
             return fallback;
         }
 
+        static int NormalizeDeadzonePercent(int value)
+        {
+            if (value < 0 || value >= 50) return BackTouchDeadzoneOff;
+            return value;
+        }
+
+        static bool TryParseDeadzoneEnv(string raw, out int percent)
+        {
+            percent = DefaultBackTouchDeadzonePercent;
+            if (string.IsNullOrEmpty(raw)) return false;
+            string s = raw.Trim();
+            if (s.Length == 0) return false;
+            if (string.Equals(s, "off", StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(s, "disabled", StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(s, "none", StringComparison.OrdinalIgnoreCase))
+            {
+                percent = BackTouchDeadzoneOff;
+                return true;
+            }
+            if (s.EndsWith("%", StringComparison.Ordinal))
+                s = s.Substring(0, s.Length - 1).Trim();
+            int parsed;
+            if (!int.TryParse(s, NumberStyles.Integer, CultureInfo.InvariantCulture, out parsed))
+                return false;
+            percent = NormalizeDeadzonePercent(parsed);
+            return true;
+        }
+
+        static void EnsureDeadzoneLoaded()
+        {
+            if (s_DeadzoneLoaded) return;
+            s_DeadzoneLoaded = true;
+
+            try
+            {
+                string env = Environment.GetEnvironmentVariable(BackTouchDeadzonePrefKey);
+                int parsed;
+                if (TryParseDeadzoneEnv(env, out parsed))
+                {
+                    s_DeadzonePercent = parsed;
+                    return;
+                }
+            }
+            catch (Exception)
+            {
+            }
+
+            try
+            {
+                if (PlayerPrefs.HasKey(BackTouchDeadzonePrefKey))
+                {
+                    int stored = PlayerPrefs.GetInt(BackTouchDeadzonePrefKey, DefaultBackTouchDeadzonePercent);
+                    s_DeadzonePercent = NormalizeDeadzonePercent(stored);
+                    return;
+                }
+            }
+            catch (Exception)
+            {
+            }
+
+            s_DeadzonePercent = DefaultBackTouchDeadzonePercent;
+        }
+
+        public static int BackTouchDeadzonePercent
+        {
+            get
+            {
+                EnsureDeadzoneLoaded();
+                return s_DeadzonePercent;
+            }
+        }
+
+        public static void SetBackTouchDeadzonePercent(int percent)
+        {
+            EnsureDeadzoneLoaded();
+            s_DeadzonePercent = NormalizeDeadzonePercent(percent);
+            s_ValidBackFingerMask = 0u;
+            s_BackTouchActive = false;
+            try
+            {
+                PlayerPrefs.SetInt(BackTouchDeadzonePrefKey, s_DeadzonePercent);
+                PlayerPrefs.Save();
+            }
+            catch (Exception)
+            {
+            }
+        }
+
+        public static int StepBackTouchDeadzone(int dir)
+        {
+            EnsureDeadzoneLoaded();
+            int cur = s_DeadzonePercent;
+            int idx = -1;
+            for (int i = 0; i < s_DeadzonePresets.Length; i++)
+            {
+                if (s_DeadzonePresets[i] == cur)
+                {
+                    idx = i;
+                    break;
+                }
+            }
+            if (idx < 0)
+            {
+                // Snap non-preset values (e.g. custom env override) to the nearest preset before stepping.
+                int bestIdx = 1;
+                int bestDist = int.MaxValue;
+                for (int i = 1; i < s_DeadzonePresets.Length; i++)
+                {
+                    int dist = Math.Abs(s_DeadzonePresets[i] - cur);
+                    if (dist < bestDist)
+                    {
+                        bestDist = dist;
+                        bestIdx = i;
+                    }
+                }
+                idx = bestIdx;
+            }
+            int step = dir < 0 ? -1 : 1;
+            int nextIdx = (idx + step + s_DeadzonePresets.Length) % s_DeadzonePresets.Length;
+            int next = s_DeadzonePresets[nextIdx];
+            SetBackTouchDeadzonePercent(next);
+            return next;
+        }
+
         public static bool Enabled
         {
             [MethodImpl(MethodImplOptions.AggressiveInlining)]
             get { return s_Enabled; }
+        }
+
+        static void PollBackTouch()
+        {
+            int frame = Time.frameCount;
+            if (frame == s_BackTouchFrame) return;
+            s_BackTouchFrame = frame;
+
+            EnsureDeadzoneLoaded();
+            int deadzonePercent = s_DeadzonePercent;
+            if (deadzonePercent < 0 || s_BackTouchUnavailable)
+            {
+                s_ValidBackFingerMask = 0u;
+                s_BackTouchActive = false;
+                return;
+            }
+
+            try
+            {
+                if (!Radical.Input.BackTouchSupported())
+                {
+                    s_ValidBackFingerMask = 0u;
+                    s_BackTouchActive = false;
+                    return;
+                }
+
+                int count = Radical.Input.BackTouchCount();
+                if (count <= 0)
+                {
+                    s_ValidBackFingerMask = 0u;
+                    s_BackTouchActive = false;
+                    return;
+                }
+
+                float minCoord = deadzonePercent * 0.01f;
+                float maxCoord = 1f - minCoord;
+                uint seenMask = 0u;
+
+                for (int i = 0; i < count; i++)
+                {
+                    int fingerId;
+                    float x;
+                    float y;
+                    int phase;
+                    if (!Radical.Input.GetBackTouch(i, out fingerId, out x, out y, out phase))
+                        continue;
+                    if ((uint)fingerId >= 32u)
+                        continue;
+                    uint bit = 1u << fingerId;
+                    // TouchPhase: 0=Began, 1=Moved, 2=Stationary, 3=Ended, 4=Canceled.
+                    if (phase == 3 || phase == 4)
+                    {
+                        s_ValidBackFingerMask &= ~bit;
+                        continue;
+                    }
+                    seenMask |= bit;
+                    // Grip-slide protection: only a finger whose Began fell inside the active zone activates Taunt.
+                    if (phase == 0)
+                    {
+                        bool inside = x >= minCoord && x <= maxCoord && y >= minCoord && y <= maxCoord;
+                        if (inside)
+                            s_ValidBackFingerMask |= bit;
+                        else
+                            s_ValidBackFingerMask &= ~bit;
+                    }
+                }
+
+                s_ValidBackFingerMask &= seenMask;
+                s_BackTouchActive = s_ValidBackFingerMask != 0u;
+            }
+            catch (Exception)
+            {
+                s_BackTouchUnavailable = true;
+                s_ValidBackFingerMask = 0u;
+                s_BackTouchActive = false;
+            }
         }
 
         static void PollTouches()
@@ -151,9 +381,10 @@ namespace MrbRadical
 
         // Returns true if MrbVitaInput handles (joystickId, buttonIndex) directly, writing `value`.
         // Physical buttons 0..5 (Cross, Circle, Square, Triangle, L, R) and 7 (Start) fall through to Unity.
-        // Xbox One Right Stick Button (button 9 -> "Select" / Taunt) is remapped to physical Vita Select
-        // (Joystick1Button6); button 6 (unbound View) and buttons 8+ (including Vita D-pad buttons 8..11,
-        // which are already read via axes 5-6) return false so D-pad Right (button 9) never fires Taunt.
+        // Xbox One Right Stick Button (button 9 -> "Select" / Taunt) is driven by rear touch (with edge deadzone
+        // and grip-slide protection) as well as physical Vita Select (Joystick1Button6); button 6 (unbound View)
+        // and buttons 8+ (including Vita D-pad buttons 8..11, which are already read via axes 5-6) return false
+        // so D-pad Right (button 9) never fires Taunt.
         public static bool TryGetButton(int joystickId, int buttonIndex, out bool value)
         {
             if (!s_Enabled)
@@ -163,7 +394,15 @@ namespace MrbRadical
             }
             if (buttonIndex == XboxRightStickButton)
             {
-                value = joystickId == 1 && Input.GetKey(KeyCode.Joystick1Button6);
+                if (joystickId == 1)
+                {
+                    PollBackTouch();
+                    value = s_BackTouchActive || Input.GetKey(KeyCode.Joystick1Button6);
+                }
+                else
+                {
+                    value = false;
+                }
                 return true;
             }
             if (buttonIndex == XboxViewButton || (uint)buttonIndex >= 8u)
