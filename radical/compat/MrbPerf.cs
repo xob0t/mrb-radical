@@ -124,6 +124,24 @@ namespace MrbRadical
         static bool s_AnimWrites = true;
         static bool s_UiGuards = true;
         static bool s_AudioIdle = true;
+        static readonly bool s_VitaFastBerserk = InitVitaFastBerserk();
+        static GlitchEffect s_SuppressedGlitch;
+        static bool s_SuppressedGlitchActive;
+        static bool s_SuppressedWasPaused;
+
+        static bool InitVitaFastBerserk()
+        {
+            bool isVita = false;
+            try
+            {
+                isVita = string.Equals(Radical.Runtime.Target(), "vita", StringComparison.OrdinalIgnoreCase);
+            }
+            catch (Exception)
+            {
+                isVita = false;
+            }
+            return ReadBoolEnv("MRB_VITA_FAST_BERSERK", isVita);
+        }
 
         static bool s_ShadowQuatsInit;
         static Quaternion s_Shadow284;
@@ -526,6 +544,9 @@ namespace MrbRadical
             s_AudioPitchCache.Clear();
             s_AudioVolumeCache.Clear();
             ResetTimerTextCache();
+            s_SuppressedGlitch = null;
+            s_SuppressedGlitchActive = false;
+            s_SuppressedWasPaused = false;
             if (scene == s_WallScene) s_Walls = null;
         }
 
@@ -1114,6 +1135,122 @@ namespace MrbRadical
             {
                 s_AudioVolumeCache.Remove(id);
                 src.volume = value;
+            }
+        }
+        // On Vita (MRB_VITA_FAST_BERSERK, default ON on Vita / OFF on PC), skip enabling GlitchEffect during
+        // Berserk when displacementMap is null (true in all 45 MRB scenes), avoiding an extra full-resolution
+        // 960x540 render target pass (~2.83 ms GPU) while preserving ColorCorrectionRamp, LensDistortionBlur,
+        // and GlitchEffect's exact shared UnityEngine.Random draws + own timer fields.
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public static bool EnableBerserkGlitch(GlitchEffect g)
+        {
+            if (!s_VitaFastBerserk || (g != null && g.displacementMap != null))
+            {
+                s_SuppressedGlitchActive = false;
+                s_SuppressedWasPaused = false;
+                return true;
+            }
+            if (g != null)
+            {
+                s_SuppressedGlitch = g;
+                s_SuppressedGlitchActive = true;
+                s_SuppressedWasPaused = false;
+            }
+            return false;
+        }
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public static void ClearBerserkGlitch(GlitchEffect g)
+        {
+            if (object.ReferenceEquals(g, s_SuppressedGlitch) || s_SuppressedGlitch == null)
+            {
+                s_SuppressedGlitchActive = false;
+                s_SuppressedWasPaused = false;
+            }
+        }
+
+        // Runs at entry of CameraZoom.Update() so pause/unpause suppression happens at the exact same
+        // update-order point as CameraZoom's own `was_glitch_enabled` / `glitch.enabled` logic (before
+        // Player.Update can initiate a pause on the same frame).
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public static void SyncBerserkGlitchPause(GlitchEffect g, float endTimer)
+        {
+            if (!s_SuppressedGlitchActive && !s_SuppressedWasPaused) return;
+            if (!object.ReferenceEquals(g, s_SuppressedGlitch) || g == null || g.enabled)
+            {
+                s_SuppressedGlitchActive = false;
+                s_SuppressedWasPaused = false;
+                return;
+            }
+            if (GameManager.IsPaused())
+            {
+                if (s_SuppressedGlitchActive)
+                {
+                    s_SuppressedWasPaused = true;
+                    s_SuppressedGlitchActive = false;
+                }
+                return;
+            }
+            if (s_SuppressedWasPaused)
+            {
+                s_SuppressedWasPaused = false;
+                if ((endTimer > 0f || GameManager.berserk_playing) && g.displacementMap == null)
+                    s_SuppressedGlitchActive = true;
+            }
+        }
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public static GlitchEffect GetSuppressedBerserkGlitch()
+        {
+            if (!s_SuppressedGlitchActive) return null;
+            GlitchEffect g = s_SuppressedGlitch;
+            if (g == null || g.enabled)
+            {
+                s_SuppressedGlitchActive = false;
+                s_SuppressedWasPaused = false;
+                return null;
+            }
+            return g;
+        }
+
+        // Mirrors GlitchEffect.OnRenderImage's timer updates (in-place on GlitchEffect's own fields) and
+        // UnityEngine.Random calls during LensDistortionBlur.OnRenderImage (same camera, same render pass)
+        // so AI/gameplay RNG and later real GlitchEffect reactivations (e.g. ending cinematic) stay exact.
+        public static void StepGlitchTimers(GlitchEffect g, ref float glitchup, ref float glitchdown, ref float flicker,
+                                            ref float glitchupTime, ref float glitchdownTime, ref float flickerTime)
+        {
+            float intensity = g.intensity;
+            float delta = GameManager.delta;
+            glitchup += delta * intensity;
+            glitchdown += delta * intensity;
+            flicker += delta * intensity;
+            if (flicker > flickerTime)
+            {
+                UnityEngine.Random.Range(-3f, 3f);
+                flicker = 0f;
+                flickerTime = UnityEngine.Random.value;
+            }
+            if (glitchup > glitchupTime)
+            {
+                if (UnityEngine.Random.value < 0.1f * intensity)
+                    UnityEngine.Random.Range(0f, 1f);
+                glitchup = 0f;
+                glitchupTime = UnityEngine.Random.value / 10f;
+            }
+            if (glitchdown > glitchdownTime)
+            {
+                if (UnityEngine.Random.value < 0.1f * intensity)
+                    UnityEngine.Random.Range(0f, 1f);
+                glitchdown = 0f;
+                glitchdownTime = UnityEngine.Random.value / 10f;
+            }
+            if ((double)UnityEngine.Random.value < 0.05 * (double)intensity)
+            {
+                float r0 = UnityEngine.Random.value;
+                float r1 = UnityEngine.Random.value;
+                float r2 = UnityEngine.Random.value;
+                float r3 = UnityEngine.Random.value;
+                if (r0 + r1 + r2 + r3 < -1f) flicker = 0f;
             }
         }
     }
