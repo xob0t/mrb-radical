@@ -13,10 +13,11 @@
 //      when Enabled, skipping 1 Input.get_mousePosition icall + delta computation per frame.
 //   5. Rewired.Player/ControllerHelper mouse map updater (unique void instance method taking Rewired.Mouse):
 //      early-returns when Enabled.
-//   6. Rewired UnityInputHelper GetAxis(int, int): returns 0f for axis indices not written by Vita ({0,1,3,4,5,6}),
-//      cutting 29 Input.GetAxis icalls/frame down to 6.
-//   7. Rewired UnityInputHelper GetAxisRaw(int, int): same axis mask guard.
-//   8. Rewired UnityInputHelper GetButton(int, int): returns false for button indices outside 0..11.
+//   6. Rewired UnityInputHelper GetAxis(int, int): routes via MrbVitaInput.TryGetAxis (front touch left/right ->
+//      LT/RT for Heal/Berserk; skips unused axes outside {0,1,3,4,5,6}).
+//   7. Rewired UnityInputHelper GetAxisRaw(int, int): same TryGetAxis hook.
+//   8. Rewired UnityInputHelper GetButton(int, int): routes via MrbVitaInput.TryGetButton (physical Vita Select ->
+//      Right Stick Button for Taunt; suppresses unbound View and Vita D-pad button indices 8..11).
 using System;
 using System.Collections.Generic;
 using System.Linq;
@@ -54,10 +55,14 @@ static class VitaInput
             return g;
         }
 
-        var shouldSkipAxis = new MethodReference("ShouldSkipAxis", module.TypeSystem.Boolean, vitaInput) { HasThis = false };
-        shouldSkipAxis.Parameters.Add(new ParameterDefinition(module.TypeSystem.Int32));
-        var shouldSkipButton = new MethodReference("ShouldSkipButton", module.TypeSystem.Boolean, vitaInput) { HasThis = false };
-        shouldSkipButton.Parameters.Add(new ParameterDefinition(module.TypeSystem.Int32));
+        var tryGetAxis = new MethodReference("TryGetAxis", module.TypeSystem.Boolean, vitaInput) { HasThis = false };
+        tryGetAxis.Parameters.Add(new ParameterDefinition(module.TypeSystem.Int32));
+        tryGetAxis.Parameters.Add(new ParameterDefinition(module.TypeSystem.Int32));
+        tryGetAxis.Parameters.Add(new ParameterDefinition(new ByReferenceType(module.TypeSystem.Single)));
+        var tryGetButton = new MethodReference("TryGetButton", module.TypeSystem.Boolean, vitaInput) { HasThis = false };
+        tryGetButton.Parameters.Add(new ParameterDefinition(module.TypeSystem.Int32));
+        tryGetButton.Parameters.Add(new ParameterDefinition(module.TypeSystem.Int32));
+        tryGetButton.Parameters.Add(new ParameterDefinition(new ByReferenceType(module.TypeSystem.Boolean)));
 
         int n = 0;
         n += HookDisableKeyboard(module, getEnabled, changed, log, errors);
@@ -65,9 +70,9 @@ static class VitaInput
         n += HookMouseUpdateData(module, getEnabled, changed, log, errors);
         n += HookMousePosition(module, getEnabled, changed, log, errors);
         n += HookPlayerMouseMaps(module, getEnabled, changed, log, errors);
-        n += HookJoystickAxis(module, "GetAxis", shouldSkipAxis, changed, log, errors);
-        n += HookJoystickAxis(module, "GetAxisRaw", shouldSkipAxis, changed, log, errors);
-        n += HookJoystickButton(module, shouldSkipButton, changed, log, errors);
+        n += HookJoystickAxis(module, "GetAxis", tryGetAxis, changed, log, errors);
+        n += HookJoystickAxis(module, "GetAxisRaw", tryGetAxis, changed, log, errors);
+        n += HookJoystickButton(module, tryGetButton, changed, log, errors);
 
         if (n != 8)
             errors.Add("vita-input: expected 8 hooks, applied " + n);
@@ -218,7 +223,7 @@ static class VitaInput
         return 1;
     }
 
-    static int HookJoystickAxis(ModuleDefinition module, string unityMethod, MethodReference shouldSkipAxis,
+    static int HookJoystickAxis(ModuleDefinition module, string unityMethod, MethodReference tryGetAxis,
                                 HashSet<MethodDefinition> changed, List<string> log, List<string> errors)
     {
         var matches = new List<MethodDefinition>();
@@ -242,25 +247,30 @@ static class VitaInput
         }
         MethodDefinition target = matches[0];
         Repairs.Cleanup.LongBranches(target.Body);
+        target.Body.InitLocals = true;
+        var valLocal = new VariableDefinition(module.TypeSystem.Single);
+        target.Body.Variables.Add(valLocal);
         ILProcessor il = target.Body.GetILProcessor();
         Instruction first = target.Body.Instructions[0];
         // Instance method: arg0 = this, arg1 = joystickId (1-based), arg2 = axisIndex (0-based).
         var added = new[]
         {
+            il.Create(OpCodes.Ldarg_1),
             il.Create(OpCodes.Ldarg_2),
-            il.Create(OpCodes.Call, shouldSkipAxis),
+            il.Create(OpCodes.Ldloca, valLocal),
+            il.Create(OpCodes.Call, tryGetAxis),
             il.Create(OpCodes.Brfalse, first),
-            il.Create(OpCodes.Ldc_R4, 0f),
+            il.Create(OpCodes.Ldloc, valLocal),
             il.Create(OpCodes.Ret),
         };
         foreach (Instruction ins in added)
             il.InsertBefore(first, ins);
         changed.Add(target);
-        log.Add("vita-input: " + target.FullName + " (" + unityMethod + ") filters non-Vita axes via MrbVitaInput.ShouldSkipAxis");
+        log.Add("vita-input: " + target.FullName + " (" + unityMethod + ") routes Vita axes/touch via MrbVitaInput.TryGetAxis");
         return 1;
     }
 
-    static int HookJoystickButton(ModuleDefinition module, MethodReference shouldSkipButton,
+    static int HookJoystickButton(ModuleDefinition module, MethodReference tryGetButton,
                                   HashSet<MethodDefinition> changed, List<string> log, List<string> errors)
     {
         var matches = new List<MethodDefinition>();
@@ -284,21 +294,26 @@ static class VitaInput
         }
         MethodDefinition target = matches[0];
         Repairs.Cleanup.LongBranches(target.Body);
+        target.Body.InitLocals = true;
+        var valLocal = new VariableDefinition(module.TypeSystem.Boolean);
+        target.Body.Variables.Add(valLocal);
         ILProcessor il = target.Body.GetILProcessor();
         Instruction first = target.Body.Instructions[0];
         // Instance method: arg0 = this, arg1 = joystickId (1-based), arg2 = buttonIndex (0-based).
         var added = new[]
         {
+            il.Create(OpCodes.Ldarg_1),
             il.Create(OpCodes.Ldarg_2),
-            il.Create(OpCodes.Call, shouldSkipButton),
+            il.Create(OpCodes.Ldloca, valLocal),
+            il.Create(OpCodes.Call, tryGetButton),
             il.Create(OpCodes.Brfalse, first),
-            il.Create(OpCodes.Ldc_I4_0),
+            il.Create(OpCodes.Ldloc, valLocal),
             il.Create(OpCodes.Ret),
         };
         foreach (Instruction ins in added)
             il.InsertBefore(first, ins);
         changed.Add(target);
-        log.Add("vita-input: " + target.FullName + " filters non-Vita buttons (>=12) via MrbVitaInput.ShouldSkipButton");
+        log.Add("vita-input: " + target.FullName + " routes Vita buttons (Select->Taunt, filters D-pad buttons) via MrbVitaInput.TryGetButton");
         return 1;
     }
 

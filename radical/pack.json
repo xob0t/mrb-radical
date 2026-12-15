@@ -55,6 +55,7 @@
           "UnityEngine.AudioModule.dll",
           "UnityEngine.AnimationModule.dll",
           "UnityEngine.InputLegacyModule.dll",
+          "UnityEngine.TextRenderingModule.dll",
           "UnityEngine.UIModule.dll",
           "UnityEngine.UI.dll",
           "Rewired_Core.dll"
