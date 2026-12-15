@@ -96,6 +96,7 @@ static class Perf
         n += HookAnimWrites(module, perfType, scope, characterWrites, changed, log, errors);
         n += HookUiGuards(module, perfType, scope, changed, log, errors);
         n += HookAudioIdle(module, perfType, changed, log, errors);
+        n += HookBerserkGlitch(module, perfType, changed, log, errors);
 
         PlatformStubs.CheckStacks(changed, "perf", errors);
         return n;
@@ -3007,6 +3008,51 @@ static class Perf
         }
         changed.Add(update);
         log.Add("perf audio GameManager: skip idle ambiances loop in GameManager.Update");
+        return 1;
+    }
+
+    static int HookBerserkGlitch(ModuleDefinition module, TypeReference perfType, HashSet<MethodDefinition> changed,
+                                 List<string> log, List<string> errors)
+    {
+        TypeDefinition cz = module.GetType("CameraZoom");
+        MethodDefinition m = cz == null ? null : cz.Methods.SingleOrDefault(x => x.Name == "ActiveBerserk" && x.HasBody);
+        FieldDefinition glitchField = cz == null ? null : cz.Fields.SingleOrDefault(f => f.Name == "glitch");
+        TypeDefinition glitchType = module.GetType("GlitchEffect");
+        if (cz == null || m == null || glitchField == null || glitchType == null)
+        {
+            errors.Add("perf berserk glitch: NO MATCH (CameraZoom.ActiveBerserk / GlitchEffect)");
+            return 0;
+        }
+
+        // Replace `this.glitch.enabled = true;` with `this.glitch.enabled = MrbPerf.EnableBerserkGlitch(this.glitch);`
+        Repairs.Cleanup.LongBranches(m.Body);
+        var instrs = m.Body.Instructions;
+        int hits = 0;
+        for (int i = 2; i < instrs.Count; i++)
+        {
+            if (instrs[i - 2].OpCode == OpCodes.Ldfld && instrs[i - 2].Operand == glitchField &&
+                instrs[i - 1].OpCode == OpCodes.Ldc_I4_1 &&
+                IsCall(instrs[i], "System.Void UnityEngine.Behaviour::set_enabled(System.Boolean)"))
+            {
+                var helper = new MethodReference("EnableBerserkGlitch", module.TypeSystem.Boolean, perfType) { HasThis = false };
+                helper.Parameters.Add(new ParameterDefinition(glitchType));
+                ILProcessor il = m.Body.GetILProcessor();
+                Instruction ldcTrue = instrs[i - 1];
+                Instruction dup = il.Create(OpCodes.Dup);
+                Instruction call = il.Create(OpCodes.Call, helper);
+                il.InsertBefore(ldcTrue, dup);
+                il.Replace(ldcTrue, call);
+                changed.Add(m);
+                hits++;
+                break;
+            }
+        }
+        if (hits != 1)
+        {
+            errors.Add("perf berserk glitch: expected 1 glitch.enabled=true site in CameraZoom.ActiveBerserk, got " + hits);
+            return 0;
+        }
+        log.Add("perf berserk glitch: CameraZoom.ActiveBerserk gates null-displacement GlitchEffect via MrbPerf.EnableBerserkGlitch");
         return 1;
     }
 

@@ -124,6 +124,21 @@ namespace MrbRadical
         static bool s_AnimWrites = true;
         static bool s_UiGuards = true;
         static bool s_AudioIdle = true;
+        static readonly bool s_VitaFastBerserk = InitVitaFastBerserk();
+
+        static bool InitVitaFastBerserk()
+        {
+            bool isVita = false;
+            try
+            {
+                isVita = string.Equals(Radical.Runtime.Target(), "vita", StringComparison.OrdinalIgnoreCase);
+            }
+            catch (Exception)
+            {
+                isVita = false;
+            }
+            return ReadBoolEnv("MRB_VITA_FAST_BERSERK", isVita);
+        }
 
         static bool s_ShadowQuatsInit;
         static Quaternion s_Shadow284;
@@ -1115,6 +1130,15 @@ namespace MrbRadical
                 s_AudioVolumeCache.Remove(id);
                 src.volume = value;
             }
+        }
+        // On Vita (MRB_VITA_FAST_BERSERK, default ON on Vita / OFF on PC), skip enabling GlitchEffect during
+        // Berserk when displacementMap is null (true in all 45 MRB scenes), avoiding an extra full-resolution
+        // 960x540 render target pass (~2.83 ms GPU) while preserving ColorCorrectionRamp and LensDistortionBlur.
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public static bool EnableBerserkGlitch(GlitchEffect g)
+        {
+            if (!s_VitaFastBerserk) return true;
+            return g != null && g.displacementMap != null;
         }
     }
 }

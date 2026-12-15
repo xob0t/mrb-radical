@@ -7,13 +7,13 @@ uniform float4 _Params;
 
 half4 main(float2 uv : TEXCOORD0) : COLOR {
     // All 45 camera rigs use unit scale and zero cubic distortion. CameraZoom
-    // animates the linear distortion only. The four taps are evenly spaced
-    // from the source pixel to its radially displaced position.
+    // animates the linear distortion only. Keep tap 0 on the interpolated UV
+    // (non-dependent read on SGX543) and blend with one radially displaced tap
+    // at 2/3 of the full spread to preserve the pulsing blur look at half the
+    // texture-fetch cost.
     float2 p = uv - 0.5;
-    float2 stepUV = p * (dot(p, p) * (_Params.x * _Params.y / 3.0));
-    half4 acc = (half4)tex2D(_MainTex, uv);
-    acc += (half4)tex2D(_MainTex, uv + stepUV);
-    acc += (half4)tex2D(_MainTex, uv + 2.0 * stepUV);
-    acc += (half4)tex2D(_MainTex, uv + 3.0 * stepUV);
-    return acc * half(0.25);
+    float2 stepUV = p * (dot(p, p) * (_Params.x * _Params.y * (2.0 / 3.0)));
+    half4 c0 = (half4)tex2D(_MainTex, uv);
+    half4 c1 = (half4)tex2D(_MainTex, uv + stepUV);
+    return (c0 + c1) * half(0.5);
 }
