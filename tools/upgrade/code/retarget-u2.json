@@ -23,6 +23,11 @@
       "from": "UnityEngine.TextGenerator::get_verts()",
       "to": "MrbCompat.Ugui53::Verts(UnityEngine.TextGenerator)",
       "why": "until 2019.1 the generator's vertices ended with an end-of-text quad, which 5.3's Text leaves out (verts.Count - 4); compat/Ugui53.cs adds it back"
+    },
+    {
+      "from": "UnityEngine.RectTransformUtility::PixelAdjustPoint(UnityEngine.Vector2,UnityEngine.Transform,UnityEngine.Canvas)",
+      "to": "MrbCompat.Ugui53::PixelAdjustPoint(UnityEngine.Vector2,UnityEngine.Transform,UnityEngine.Canvas)",
+      "why": "5.3's Text.OnPopulateMesh snaps the rect anchor point (not verts[0] as in Unity 6); on a zero-scale transform (e.g. *Ready.anim starting at localScale.x = 0) PixelAdjustPoint collapses it to 0 and permanently bakes a large offset into the text mesh"
     }
   ],
   "fields": [

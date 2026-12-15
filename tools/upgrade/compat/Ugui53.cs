@@ -5,6 +5,11 @@
 //   - CanvasRenderer's vertex stream helpers take Vector4 UV lists since then. The 5.3 signatures below convert.
 //   - TextGenerator.verts ended with one more quad until 2019.1 (the end of the text), and 5.3's Text draws
 //     verts.Count - 4 vertices. Without the quad it drops each text's last character. Verts() adds it back.
+//   - 5.3's Text.OnPopulateMesh pixel-snaps the rect's text-anchor point (Unity 6 snaps verts[0]). On a transform
+//     with a zero/near-zero scale axis (e.g. *Ready.anim starting at localScale.x = 0 on the activation frame),
+//     RectTransformUtility.PixelAdjustPoint collapses the point onto 0 and bakes a large permanent offset into the
+//     mesh. PixelAdjustPoint() returns the point unchanged when any ancestor along the transform chain has a
+//     singular scale axis.
 // The stream helpers run when a mesh effect (Outline, Shadow) rebuilds a mesh, not every frame.
 using System.Collections.Generic;
 using UnityEngine;
@@ -28,6 +33,20 @@ namespace MrbCompat
             end.color = new Color32(0, 0, 0, 0);
             for (int i = 0; i < 4; i++) verts.Add(end);
             return verts;
+        }
+
+        // Guard 5.3 uGUI's PixelAdjustPoint against singular transforms (any zero/near-zero scale axis on the element
+        // or an ancestor), where inverting into local space collapses the point to 0 and bakes -refPoint into Text.
+        public static Vector2 PixelAdjustPoint(Vector2 point, Transform elementTransform, Canvas canvas)
+        {
+            if (elementTransform == null || canvas == null) return point;
+            for (Transform t = elementTransform; t != null; t = t.parent)
+            {
+                Vector3 s = t.localScale;
+                if (Mathf.Abs(s.x) < 1e-6f || Mathf.Abs(s.y) < 1e-6f || Mathf.Abs(s.z) < 1e-6f)
+                    return point;
+            }
+            return RectTransformUtility.PixelAdjustPoint(point, elementTransform, canvas);
         }
 
         static List<Vector4> Widen(List<Vector2> src, List<Vector4> dst)
