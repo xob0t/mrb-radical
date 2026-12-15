@@ -334,20 +334,43 @@ def fetch_steam_cache(
     out_dir: Path = DEFAULT_OUT,
     *,
     force: bool = False,
-    http_get=_http_get,
+    http_get=None,
+    cache_dir: Path | None = None,
+    required_keys: list[str] | None = None,
 ) -> dict:
-    """Fetches public Steam metadata, global unlock percentages, achievement icons, and store banner."""
-    cache_dir = Path(out_dir) / "cache"
-    icons_dir = cache_dir / "icons"
-    cache_dir.mkdir(parents=True, exist_ok=True)
-    icons_dir.mkdir(parents=True, exist_ok=True)
-    meta_path = cache_dir / "steam_achievements.json"
+    """Fetches public Steam metadata, global unlock percentages, achievement icons, and store banner.
 
+    Runs incrementally when cached metadata already exists so previously interrupted icon/banner downloads
+    complete cleanly on retry. Validates that `required_keys` (if provided) are present before persisting metadata.
+    """
+    if http_get is None:
+        http_get = _http_get
+    resolved_cache = Path(cache_dir) if cache_dir is not None else (Path(out_dir) / "cache")
+    icons_dir = resolved_cache / "icons"
+    resolved_cache.mkdir(parents=True, exist_ok=True)
+    icons_dir.mkdir(parents=True, exist_ok=True)
+    meta_path = resolved_cache / "steam_achievements.json"
+
+    cached = None
     if meta_path.is_file() and not force:
-        cached = json.loads(meta_path.read_text(encoding="utf-8"))
-    else:
+        loaded = json.loads(meta_path.read_text(encoding="utf-8"))
+        loaded_achs = loaded.get("achievements") or {}
+        if loaded_achs and (not required_keys or all(k in loaded_achs for k in required_keys)):
+            cached = loaded
+
+    if cached is None:
         html = http_get(STEAM_ACHIEVEMENTS_URL).decode("utf-8", errors="replace")
         parsed = parse_steam_ssr_html(html, STEAM_APP_ID)
+        parsed_achs = parsed["achievements"]
+        if not parsed_achs:
+            raise ValueError(f"Steam returned zero achievements for app {STEAM_APP_ID}")
+        if required_keys:
+            missing = [k for k in required_keys if k not in parsed_achs]
+            if missing:
+                raise ValueError(
+                    f"Steam achievement schema for app {STEAM_APP_ID} is missing {len(missing)} locked key(s): "
+                    + ", ".join(missing[:5])
+                )
         pcts: dict[str, float] = {}
         try:
             pcts = parse_steam_percentages_json(http_get(STEAM_PERCENTAGES_URL))
@@ -358,7 +381,7 @@ def fetch_steam_cache(
             pcts.setdefault(k, v)
         cached = {
             "app_id": STEAM_APP_ID,
-            "achievements": parsed["achievements"],
+            "achievements": parsed_achs,
             "percentages": pcts,
             "banner_urls": parsed["banner_urls"],
         }
@@ -372,13 +395,13 @@ def fetch_steam_cache(
             continue
         ext = Path(icon_file).suffix.lower() or ".jpg"
         dst = icons_dir / f"{api_name}{ext}"
-        if dst.is_file() and not force:
+        if dst.is_file() and dst.stat().st_size > 0 and not force:
             continue
         url = icon_file if icon_file.startswith("http") else f"{STEAM_ICON_BASE}/{icon_file}"
         _atomic_write_bytes(dst, http_get(url))
         downloaded_icons += 1
 
-    banner_path = cache_dir / "store_banner.jpg"
+    banner_path = resolved_cache / "store_banner.jpg"
     banner_fetched = False
     if force or not banner_path.is_file():
         urls = list(cached.get("banner_urls") or []) + list(STEAM_STORE_FALLBACK_BANNERS)
@@ -396,7 +419,7 @@ def fetch_steam_cache(
             print(f"[mrb_trophies] warning: could not fetch store banner ({last_err}); ICON0 fallback will be used")
 
     print(
-        f"[mrb_trophies] cache ready at {cache_dir}: {len(achievements)} achievements, "
+        f"[mrb_trophies] cache ready at {resolved_cache}: {len(achievements)} achievements, "
         f"{downloaded_icons} icons downloaded, banner={'fetched' if banner_fetched else ('cached' if banner_path.is_file() else 'missing')}"
     )
     return cached
@@ -611,10 +634,12 @@ def _resolve_trophy_set(
 ) -> tuple[list[dict], bytes, dict[int, bytes], dict]:
     """Resolves trophy metadata, grades, ICON0.PNG, and TROP000..TROP033 PNG bytes."""
     locked = read_lock(lock_path)
-    cache_data = _load_cache_data(cache_dir)
+    keys = [key for _, key in locked]
 
-    if (cache_data is None or force) and not offline:
-        cache_data = fetch_steam_cache(cache_dir.parent, force=force)
+    if not offline:
+        cache_data = fetch_steam_cache(cache_dir=cache_dir, force=force, required_keys=keys)
+    else:
+        cache_data = _load_cache_data(cache_dir)
 
     using_placeholders = cache_data is None
     if using_placeholders:
@@ -627,8 +652,14 @@ def _resolve_trophy_set(
     else:
         steam_achs = cache_data.get("achievements") or {}
         pct_by_key = cache_data.get("percentages") or {}
+        if not offline:
+            missing_keys = [k for k in keys if k not in steam_achs]
+            if missing_keys:
+                raise ValueError(
+                    f"Steam cache at {cache_dir} is missing {len(missing_keys)} locked key(s): "
+                    + ", ".join(missing_keys[:5])
+                )
 
-    keys = [key for _, key in locked]
     grades = fit_grades(keys, pct_by_key, policy=POLICY)
 
     trophies: list[dict] = [
@@ -685,6 +716,10 @@ def _resolve_trophy_set(
     for item in trophies[1:]:
         tid = item["id"]
         icon_file = _find_cached_icon(icons_dir, item["key"])
+        if icon_file is None and not offline:
+            raise ValueError(
+                f"missing cached icon for {item['key']} in {icons_dir}; re-run online fetch or pass --offline"
+            )
         raw_icon = icon_file.read_bytes() if icon_file is not None else None
         trophy_pngs[tid] = render_trophy_icon(raw_icon, tid=tid, grade=item["ttype"])
 
@@ -848,14 +883,15 @@ def find_psp2pubcmd() -> Path | None:
     return None
 
 
-def _check_pubcmd_output(stdout: str, stderr: str) -> list[str]:
-    """Returns unexpected diagnostic lines from `psp2pubcmd file_verify --iformat psp2_trp`.
+def _check_pubcmd_output(stdout: str, stderr: str) -> tuple[list[str], bool]:
+    """Returns `(unexpected_issues, saw_unsigned_notice)` from `psp2pubcmd file_verify --iformat psp2_trp`.
 
     For unsigned homebrew trophy packs, Sony's `psp2pubcmd` emits `[Info]`/`[Debug]` status lines
-    and `[Error]\\t<file>:TROPCONF.SFM: Not signed.`. Any other `[Error]`/`[Warn]` (or unknown)
+    and `[Error]\\t<file>:TROPCONF.SFM: Not signed.`. Any other `[Error]`/`[Fatal]`/`[Warn]` (or unknown)
     diagnostic line fails verification.
     """
     issues: list[str] = []
+    saw_unsigned = False
     combined = (stdout or "").splitlines() + (stderr or "").splitlines()
     for raw in combined:
         line = raw.strip()
@@ -866,16 +902,24 @@ def _check_pubcmd_output(stdout: str, stderr: str) -> list[str]:
         if line.startswith("[Error]"):
             msg = line[len("[Error]") :].strip()
             if msg == "TROPCONF.SFM: Not signed." or msg.endswith(":TROPCONF.SFM: Not signed."):
+                saw_unsigned = True
                 continue
             issues.append(line)
             continue
         if line == "TROPCONF.SFM: Not signed." or line.endswith(":TROPCONF.SFM: Not signed."):
+            saw_unsigned = True
             continue
         issues.append(line)
-    return issues
+    return issues, saw_unsigned
 
 
-def verify_trp(trp_path: Path, *, run_pubcmd: bool = True, expected_comm_id: str = NP_COMM_ID) -> dict:
+def verify_trp(
+    trp_path: Path,
+    *,
+    run_pubcmd: bool = True,
+    expected_comm_id: str = NP_COMM_ID,
+    expected_trophy_count: int = 34,
+) -> dict:
     """Verifies a TROPHY.TRP container, SFM metadata, PNG dimensions, and optionally `psp2pubcmd`."""
     trp = _load_trp()
     path = Path(trp_path)
@@ -897,15 +941,37 @@ def verify_trp(trp_path: Path, *, run_pubcmd: bool = True, expected_comm_id: str
 
     conf_root = ET.fromstring(entries["TROPCONF.SFM"])
     trop_root = ET.fromstring(entries["TROP.SFM"])
-    policy = conf_root.attrib.get("policy", "")
-    if policy not in POLICY_BUDGETS:
-        raise ValueError(f"{path}: invalid policy {policy!r}")
+    for sfm_name, root in (("TROPCONF.SFM", conf_root), ("TROP.SFM", trop_root)):
+        if root.tag != "trophyconf":
+            raise ValueError(f"{path}: {sfm_name} root tag is {root.tag!r}, expected 'trophyconf'")
+        if root.attrib.get("version") != "1.1":
+            raise ValueError(f"{path}: {sfm_name} version is {root.attrib.get('version')!r}, expected '1.1'")
+        if root.attrib.get("platform") != "psp2":
+            raise ValueError(f"{path}: {sfm_name} platform is {root.attrib.get('platform')!r}, expected 'psp2'")
+        if root.attrib.get("policy") != POLICY:
+            raise ValueError(f"{path}: {sfm_name} policy is {root.attrib.get('policy')!r}, expected {POLICY!r}")
+        cid = (root.findtext("npcommid") or "").strip()
+        if cid != expected_comm_id:
+            raise ValueError(f"{path}: {sfm_name} <npcommid> is {cid!r}, expected {expected_comm_id!r}")
+        ver = (root.findtext("trophyset-version") or "").strip()
+        if ver != VERSION:
+            raise ValueError(f"{path}: {sfm_name} <trophyset-version> is {ver!r}, expected {VERSION!r}")
 
+    conf_pl = conf_root.find("parental-level")
+    trop_pl = trop_root.find("parental-level")
+    if conf_pl is None or trop_pl is None or (conf_pl.text or "").strip() != (trop_pl.text or "").strip():
+        raise ValueError(f"{path}: <parental-level> missing or differs between TROPCONF.SFM and TROP.SFM")
+
+    policy = conf_root.attrib.get("policy", "")
     conf_trophies = conf_root.findall("trophy")
     trop_trophies = trop_root.findall("trophy")
     if len(conf_trophies) != len(trop_trophies) or not conf_trophies:
         raise ValueError(
             f"{path}: trophy count mismatch (TROPCONF={len(conf_trophies)}, TROP={len(trop_trophies)})"
+        )
+    if expected_trophy_count is not None and len(conf_trophies) != expected_trophy_count:
+        raise ValueError(
+            f"{path}: expected {expected_trophy_count} trophies, found {len(conf_trophies)}"
         )
 
     trp._validate_png_bytes(entries["ICON0.PNG"], ICON0_SIZE, "ICON0.PNG")
@@ -921,8 +987,15 @@ def verify_trp(trp_path: Path, *, run_pubcmd: bool = True, expected_comm_id: str
                     f"{path}: trophy {expected_id} attribute {attr!r} differs between TROPCONF.SFM and TROP.SFM"
                 )
         ttype = ct.attrib.get("ttype", "")
-        if ttype not in TROPHY_POINTS:
-            raise ValueError(f"{path}: trophy {expected_id} has invalid ttype {ttype!r}")
+        pid = ct.attrib.get("pid", "")
+        if idx == 0:
+            if ttype != "P" or pid != "-1":
+                raise ValueError(f"{path}: trophy 000 must be Platinum (ttype='P', pid='-1'), got ({ttype!r}, {pid!r})")
+        else:
+            if ttype not in ("G", "S", "B"):
+                raise ValueError(f"{path}: trophy {expected_id} has invalid ttype {ttype!r}")
+            if pid != "000":
+                raise ValueError(f"{path}: trophy {expected_id} must link to Platinum pid='000', got {pid!r}")
         total_points += TROPHY_POINTS[ttype]
         png_name = f"TROP{idx:03d}.PNG"
         if png_name not in entries:
@@ -943,8 +1016,9 @@ def verify_trp(trp_path: Path, *, run_pubcmd: bool = True, expected_comm_id: str
                 text=True,
                 encoding="utf-8",
                 errors="replace",
+                timeout=30,
             )
-            issues = _check_pubcmd_output(proc.stdout, proc.stderr)
+            issues, saw_unsigned = _check_pubcmd_output(proc.stdout, proc.stderr)
             pubcmd_result = {
                 "exe": str(pubcmd),
                 "returncode": proc.returncode,
@@ -955,6 +1029,16 @@ def verify_trp(trp_path: Path, *, run_pubcmd: bool = True, expected_comm_id: str
             if issues:
                 raise ValueError(
                     f"psp2pubcmd reported unexpected issues for {path}:\n" + "\n".join(f"  {l}" for l in issues)
+                )
+            if proc.returncode not in (0, 1):
+                raise ValueError(
+                    f"psp2pubcmd exited abnormally (code {proc.returncode}) for {path}: "
+                    f"{(proc.stdout or proc.stderr or 'no output').strip()}"
+                )
+            if proc.returncode == 1 and not saw_unsigned:
+                raise ValueError(
+                    f"psp2pubcmd failed (exit 1 without unsigned TROPCONF.SFM notice) for {path}: "
+                    f"{(proc.stdout or proc.stderr or 'no output').strip()}"
                 )
             print(f"[mrb_trophies] psp2pubcmd OK (only expected unsigned notice): {pubcmd.name}")
         else:

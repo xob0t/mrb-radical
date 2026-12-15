@@ -195,9 +195,15 @@ def extract_stages(args) -> list[str]:
     return stages
 
 
+_INFO_FLAGS = frozenset({"-h", "--help", "--api-version"})
+
+
 def want_trophies(forwarded_args, *, is_armv7: bool, no_trophies: bool) -> bool:
     """True when this build should auto-generate TROPHY.TRP and forward `--vita-trophy`."""
     if not is_armv7 or no_trophies or has_vita_trophy(forwarded_args):
+        return False
+    head = forwarded_args[: forwarded_args.index("--")] if "--" in forwarded_args else forwarded_args
+    if any(a in _INFO_FLAGS for a in head):
         return False
     stages = extract_stages(forwarded_args)
     return (not stages) or ("vpk" in stages)
@@ -215,7 +221,7 @@ def build_trophy_pack(out_dir: Path, env: dict) -> Path:
     return trp_path
 
 
-def export_trophy_meta(out_dir: Path, env: dict) -> None:
+def export_trophy_meta(out_dir: Path, env: dict, *, cache_dir: Path | None = None) -> None:
     """Exports `<out_dir>/trophies.json` and `<out_dir>/trophy_icons.zip` via `tools/mrb_trophies.py meta`."""
     out_dir.mkdir(parents=True, exist_ok=True)
     cmd = [
@@ -227,6 +233,8 @@ def export_trophy_meta(out_dir: Path, env: dict) -> None:
         str(out_dir / "trophies.json"),
         "--icons-zip",
         str(out_dir / "trophy_icons.zip"),
+        "--cache-dir",
+        str(cache_dir if cache_dir is not None else (trophies_dir() / "cache")),
     ]
     rc = subprocess.run(cmd, env=env).returncode
     if rc != 0:

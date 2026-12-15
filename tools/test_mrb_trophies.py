@@ -117,8 +117,8 @@ class SteamParsersTest(unittest.TestCase):
                                         {
                                             "internal_key": 512,
                                             "api_name": "TRUE_WARRIOR",
-                                            "name": "True Warrior",
-                                            "description": "100% complete the game",
+                                            "name": "Synthetic Achievement One",
+                                            "description": "Synthetic test description for fixture one.",
                                             "hidden": False,
                                             "icon_achieved": "abc.jpg",
                                         }
@@ -257,12 +257,95 @@ class TrpBuildVerifyDumpMetaTest(unittest.TestCase):
             "[Error]\tTROPHY.TRP:TROPCONF.SFM: Not signed.",
             "[Debug]\tOne or more error(s) found.",
         ])
-        self.assertEqual(mrb_trophies._check_pubcmd_output(ok_stdout, ""), [])
+        issues, saw_unsigned = mrb_trophies._check_pubcmd_output(ok_stdout, "")
+        self.assertEqual(issues, [])
+        self.assertTrue(saw_unsigned)
 
         bad_stdout = ok_stdout + "\n[Error]\tTROPHY.TRP:TROP.SFM: Invalid XML text(&). (Trophy #014 Name, Default Language)"
-        issues = mrb_trophies._check_pubcmd_output(bad_stdout, "")
+        issues, saw_unsigned = mrb_trophies._check_pubcmd_output(bad_stdout, "")
         self.assertEqual(len(issues), 1)
         self.assertIn("Invalid XML text(&)", issues[0])
+        self.assertTrue(saw_unsigned)
+
+    def test_interrupted_download_retries_missing_icons_and_custom_cache_dir(self):
+        from unittest import mock
+        locked = mrb_trophies.read_lock()
+        with tempfile.TemporaryDirectory() as td:
+            custom_cache = Path(td) / "isolated_cache_name"
+            icons_dir = custom_cache / "icons"
+            icons_dir.mkdir(parents=True)
+            # Pre-seed metadata JSON and only half the icons (simulating interrupted download).
+            achs = {}
+            pcts = {}
+            for tid, key in locked:
+                achs[key] = {
+                    "api_name": key,
+                    "name": f"Title '{tid}'",
+                    "description": f'Desc "{tid}" & <ok>',
+                    "hidden": False,
+                    "icon_achieved": f"{key.lower()}.png",
+                }
+                pcts[key] = float(tid)
+                if tid <= 16:
+                    (icons_dir / f"{key}.png").write_bytes(_make_png((64, 64), (tid * 7 % 256, 80, 120)))
+            (custom_cache / "steam_achievements.json").write_text(
+                json.dumps({"app_id": 361300, "achievements": achs, "percentages": pcts, "banner_urls": []}),
+                encoding="utf-8",
+            )
+            (custom_cache / "store_banner.jpg").write_bytes(_make_png((320, 176), (50, 20, 20)))
+
+            fetched_urls = []
+            def fake_http_get(url: str) -> bytes:
+                fetched_urls.append(url)
+                return _make_png((64, 64), (200, 100, 50))
+
+            with mock.patch.object(mrb_trophies, "_http_get", side_effect=fake_http_get):
+                out_json = Path(td) / "meta" / "trophies.json"
+                mrb_trophies.export_meta(out_path=out_json, cache_dir=custom_cache, offline=False)
+
+            # Should have resumed downloading ONLY the 17 missing icons directly into custom_cache (not sibling "cache").
+            self.assertEqual(len(fetched_urls), 17)
+            self.assertFalse((Path(td) / "cache").exists())
+            for _, key in locked:
+                self.assertTrue((icons_dir / f"{key}.png").is_file())
+
+    def test_verify_rejects_inconsistent_sfm_and_abnormal_pubcmd_exit(self):
+        from unittest import mock
+        with tempfile.TemporaryDirectory() as td:
+            out_dir = Path(td) / "trp"
+            trp_path = mrb_trophies.build_trophies(out_dir=out_dir, offline=True)
+            trp_mod = mrb_trophies._load_trp()
+            entries = trp_mod.unpack_trp(trp_path.read_bytes())
+
+            # Mismatched <npcommid> in TROP.SFM must fail even with --no-pubcmd.
+            bad_cid = dict(entries)
+            bad_cid["TROP.SFM"] = bad_cid["TROP.SFM"].replace(b"MRBR00001_00", b"OTHR00001_00")
+            p_cid = Path(td) / "bad_cid.trp"
+            p_cid.write_bytes(trp_mod.pack_trp(list(bad_cid.items())))
+            with self.assertRaisesRegex(ValueError, "npcommid"):
+                mrb_trophies.verify_trp(p_cid, run_pubcmd=False)
+
+            # Detached regular trophies (pid="-1" instead of "000") must fail.
+            bad_pid = dict(entries)
+            bad_pid["TROPCONF.SFM"] = bad_pid["TROPCONF.SFM"].replace(b'pid="000"', b'pid="-1"')
+            bad_pid["TROP.SFM"] = bad_pid["TROP.SFM"].replace(b'pid="000"', b'pid="-1"')
+            p_pid = Path(td) / "bad_pid.trp"
+            p_pid.write_bytes(trp_mod.pack_trp(list(bad_pid.items())))
+            with self.assertRaisesRegex(ValueError, "pid='000'"):
+                mrb_trophies.verify_trp(p_pid, run_pubcmd=False)
+
+            # Abnormal exit code (17 with empty output) and exit 1 without unsigned notice must fail.
+            fake_exe = Path(td) / "psp2pubcmd.exe"
+            fake_exe.write_bytes(b"")
+            for rc, out in (
+                (17, ""),
+                (1, "[Info]\tTROPHY.TRP: NP Comm ID = MRBR00001_00.\n"),
+                (-1, "[Error]\tTROPHY.TRP:TROPCONF.SFM: Not signed.\n"),
+            ):
+                with mock.patch.object(mrb_trophies, "find_psp2pubcmd", return_value=fake_exe), \
+                        mock.patch.object(mrb_trophies.subprocess, "run", return_value=mock.Mock(returncode=rc, stdout=out, stderr="")):
+                    with self.assertRaises(ValueError):
+                        mrb_trophies.verify_trp(trp_path, run_pubcmd=True)
 
 
 class RadicalBuildWrapperTest(unittest.TestCase):
@@ -336,6 +419,24 @@ class RadicalBuildWrapperTest(unittest.TestCase):
                 no_trophies=False,
             )
         )
+        # Informational flags never trigger trophy generation.
+        self.assertFalse(RADICAL_BUILD.want_trophies(["--arch", "armv7", "--help"], is_armv7=True, no_trophies=False))
+        self.assertFalse(RADICAL_BUILD.want_trophies(["--arch", "armv7", "-h"], is_armv7=True, no_trophies=False))
+        self.assertFalse(RADICAL_BUILD.want_trophies(["--arch", "armv7", "--api-version"], is_armv7=True, no_trophies=False))
+
+    def test_export_trophy_meta_passes_isolated_cache_dir(self):
+        from unittest import mock
+        with tempfile.TemporaryDirectory() as td:
+            work_dir = Path(td) / "isolated-work"
+            out_dir = Path(td) / "export"
+            seen = []
+            with mock.patch.dict(os.environ, {"MRB_RADICAL_WORK": str(work_dir)}), \
+                    mock.patch.object(RADICAL_BUILD.subprocess, "run", side_effect=lambda cmd, **kw: (seen.append(cmd), mock.Mock(returncode=0))[1]):
+                RADICAL_BUILD.export_trophy_meta(out_dir, dict(os.environ))
+            self.assertEqual(len(seen), 1)
+            cmd = seen[0]
+            self.assertIn("--cache-dir", cmd)
+            self.assertEqual(Path(cmd[cmd.index("--cache-dir") + 1]), (work_dir / "trophies" / "cache").resolve())
 
 
 if __name__ == "__main__":

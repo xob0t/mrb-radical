@@ -67,16 +67,15 @@ When building a PS Vita VPK (`--arch armv7` with default stages or an explicit `
 
 ```powershell
 # Default Vita VPK build (includes trophies automatically)
-RADICAL_ROOT=<radical> MRB_PLAYER=<u2 player> python -I radical/build.py \
-    --arch armv7 --dn2cpp-trim-reflection --precompile-shaders
+$env:RADICAL_ROOT = "<radical>"
+$env:MRB_PLAYER = "<u2 player>"
+python -I radical/build.py --arch armv7 --dn2cpp-trim-reflection --precompile-shaders
 
 # Opt out of automatic trophy packaging
-RADICAL_ROOT=<radical> MRB_PLAYER=<u2 player> python -I radical/build.py \
-    --arch armv7 --no-trophies
+python -I radical/build.py --arch armv7 --no-trophies
 
 # Supply a custom TROPHY.TRP directly
-RADICAL_ROOT=<radical> MRB_PLAYER=<u2 player> python -I radical/build.py \
-    --arch armv7 --vita-trophy MRBR00001_00=path/to/TROPHY.TRP
+python -I radical/build.py --arch armv7 --vita-trophy MRBR00001_00=path/to/TROPHY.TRP
 ```
 
 PC x64 builds (`--arch x64`) and Vita pre-VPK stages (`recover repair link il2cpp`, `package`) do not build or require `TROPHY.TRP`.
@@ -87,13 +86,16 @@ PC x64 builds (`--arch x64`) and Vita pre-VPK stages (`recover repair link il2cp
 
 ```powershell
 # Unit tests (trophies.lock <-> MrbTrophies.cs parity, grade fitter, TRP build/verify, build.py wrapper)
-RADICAL_ROOT=<radical> python -I -m unittest tools/test_mrb_trophies.py -v
+$env:RADICAL_ROOT = "<radical>"
+python -I -m unittest discover -s tools -p 'test_mrb_trophies.py' -v
 
 # PC smoke run with Radical's trophy stub enabled
-$env:RADICAL_TROPHIES_TEST='1'; $env:RADICAL_WINDOW='hidden'; $env:RADICAL_AUDIO='null'
-<radical>/build/radical.exe --game <u2 player> \
-    --game-assembly work/radical/recovered-build/x64-dn2cpp/GameAssembly.dll \
-    --schemas <radical>/work/typetrees --frames 120
+$env:RADICAL_TROPHIES_TEST = "1"
+$env:RADICAL_WINDOW = "hidden"
+$env:RADICAL_AUDIO = "null"
+& "<radical>/build/radical.exe" --game "<u2 player>" `
+    --game-assembly work/radical/recovered-build/x64-dn2cpp/GameAssembly.dll `
+    --schemas "<radical>/work/typetrees" --frames 120
 ```
 
 ### PS Vita & Vita3K checklist
