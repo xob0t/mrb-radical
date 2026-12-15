@@ -19,6 +19,10 @@
 //  18. Iconbank::CheckCategory(): calls MrbVitaUi.FixIconCategory(this) at every return (forces Category.SONY).
 //  19. Iconbank::GetIcon(string, Iconbank.Category, int): calls MrbVitaUi.TranslateIconArgs(ref key, ref category).
 //  20. Language::GetData(string): calls MrbVitaUi.TranslateLanguageKey(ref key) (remaps PRESS_OPTIONS -> PRESS_START).
+//  21. Menu::Update(): calls MrbVitaUi.SyncMenuBackTouchOption(this) right after display_panel init (and language switch).
+//  22. Menu::SwitchOptions(GameObject, int): delegates display row to MrbVitaUi.TrySwitchMenuOption(this, go, dir).
+//  23. PauseMenu::InitTexts(): calls MrbVitaUi.SyncPauseBackTouchOption(this) before return.
+//  24. PauseMenu::SwitchOptions(GameObject, int): delegates display row to MrbVitaUi.TrySwitchPauseOption(this, go, dir).
 using System;
 using System.Collections.Generic;
 using System.Linq;
@@ -64,9 +68,13 @@ static class VitaUi
         n += HookIconbankCheckCategory(module, vitaUi, changed, log, errors);
         n += HookIconbankGetIcon(module, vitaUi, changed, log, errors);
         n += HookLanguageGetData(module, vitaUi, changed, log, errors);
+        n += HookMenuUpdateBackTouchOption(module, vitaUi, changed, log, errors);
+        n += HookSwitchOptions(module, "Menu", vitaUi, "TrySwitchMenuOption", changed, log, errors);
+        n += HookPauseMenuInitTexts(module, vitaUi, changed, log, errors);
+        n += HookSwitchOptions(module, "PauseMenu", vitaUi, "TrySwitchPauseOption", changed, log, errors);
 
-        if (n != 20)
-            errors.Add("vita-ui: expected 20 hooks, applied " + n);
+        if (n != 24)
+            errors.Add("vita-ui: expected 24 hooks, applied " + n);
 
         PlatformStubs.CheckStacks(changed, "vita-ui", errors);
         return n;
@@ -415,6 +423,133 @@ static class VitaUi
         il.InsertBefore(first, il.Create(OpCodes.Call, translate));
         changed.Add(m);
         log.Add("vita-ui: " + m.FullName + " calls MrbVitaUi.TranslateLanguageKey(ref key)");
+        return 1;
+    }
+
+    static int HookMenuUpdateBackTouchOption(ModuleDefinition module, TypeReference vitaUi,
+                                             HashSet<MethodDefinition> changed, List<string> log, List<string> errors)
+    {
+        TypeDefinition t = module.GetType("Menu");
+        MethodDefinition m = t == null ? null : t.Methods.SingleOrDefault(x =>
+            x.Name == "Update" && !x.HasParameters && x.HasBody);
+        if (m == null || m.ReturnType.FullName != "System.Void")
+        {
+            errors.Add("vita-ui: NO MATCH (Menu::Update())");
+            return 0;
+        }
+        var loads = m.Body.Instructions.Where(ins =>
+            ins.OpCode == OpCodes.Ldfld &&
+            ins.Operand is FieldReference &&
+            ((FieldReference)ins.Operand).Name == "display_panel" &&
+            ((FieldReference)ins.Operand).DeclaringType.FullName == "Menu").ToList();
+        if (loads.Count != 1)
+        {
+            errors.Add("vita-ui: expected 1 Menu::display_panel load in Menu::Update(), found " + loads.Count);
+            return 0;
+        }
+        Instruction setText = null;
+        int idx = m.Body.Instructions.IndexOf(loads[0]);
+        for (int i = idx + 1; i < m.Body.Instructions.Count && i <= idx + 32; i++)
+        {
+            Instruction ins = m.Body.Instructions[i];
+            if ((ins.OpCode == OpCodes.Callvirt || ins.OpCode == OpCodes.Call) && ins.Operand is MethodReference)
+            {
+                var mr = (MethodReference)ins.Operand;
+                if (mr.Name == "set_text" && mr.DeclaringType.FullName == "UnityEngine.UI.Text")
+                {
+                    setText = ins;
+                    break;
+                }
+            }
+        }
+        if (setText == null)
+        {
+            errors.Add("vita-ui: NO MATCH (Text::set_text after Menu::display_panel in Menu::Update())");
+            return 0;
+        }
+        Repairs.Cleanup.LongBranches(m.Body);
+        var sync = new MethodReference("SyncMenuBackTouchOption", module.TypeSystem.Void, vitaUi) { HasThis = false };
+        sync.Parameters.Add(new ParameterDefinition(t));
+        ILProcessor il = m.Body.GetILProcessor();
+        Instruction ldarg0 = il.Create(OpCodes.Ldarg_0);
+        Instruction callSync = il.Create(OpCodes.Call, sync);
+        il.InsertAfter(setText, ldarg0);
+        il.InsertAfter(ldarg0, callSync);
+        changed.Add(m);
+        log.Add("vita-ui: " + m.FullName + " calls MrbVitaUi.SyncMenuBackTouchOption(this) after display_panel init");
+        return 1;
+    }
+
+    static int HookPauseMenuInitTexts(ModuleDefinition module, TypeReference vitaUi,
+                                      HashSet<MethodDefinition> changed, List<string> log, List<string> errors)
+    {
+        TypeDefinition t = module.GetType("PauseMenu");
+        MethodDefinition m = t == null ? null : t.Methods.SingleOrDefault(x =>
+            x.Name == "InitTexts" && !x.HasParameters && x.HasBody);
+        if (m == null || m.ReturnType.FullName != "System.Void")
+        {
+            errors.Add("vita-ui: NO MATCH (PauseMenu::InitTexts())");
+            return 0;
+        }
+        Repairs.Cleanup.LongBranches(m.Body);
+        var sync = new MethodReference("SyncPauseBackTouchOption", module.TypeSystem.Void, vitaUi) { HasThis = false };
+        sync.Parameters.Add(new ParameterDefinition(t));
+        InsertBeforeAllReturns(m, il =>
+        {
+            var list = new List<Instruction>(2);
+            list.Add(il.Create(OpCodes.Ldarg_0));
+            list.Add(il.Create(OpCodes.Call, sync));
+            return list;
+        });
+        changed.Add(m);
+        log.Add("vita-ui: " + m.FullName + " calls MrbVitaUi.SyncPauseBackTouchOption(this)");
+        return 1;
+    }
+
+    static int HookSwitchOptions(ModuleDefinition module, string typeName, TypeReference vitaUi, string helperName,
+                                 HashSet<MethodDefinition> changed, List<string> log, List<string> errors)
+    {
+        TypeDefinition t = module.GetType(typeName);
+        MethodDefinition m = t == null ? null : t.Methods.SingleOrDefault(x =>
+            x.Name == "SwitchOptions" && x.Parameters.Count == 2 &&
+            x.Parameters[0].ParameterType.FullName == "UnityEngine.GameObject" &&
+            x.Parameters[1].ParameterType.FullName == "System.Int32" && x.HasBody);
+        if (m == null || m.ReturnType.FullName != "System.Void")
+        {
+            errors.Add("vita-ui: NO MATCH (" + typeName + "::SwitchOptions(GameObject, int))");
+            return 0;
+        }
+        Instruction stTransition = null;
+        for (int i = 0; i < m.Body.Instructions.Count && i < 12; i++)
+        {
+            Instruction ins = m.Body.Instructions[i];
+            if (ins.OpCode == OpCodes.Stfld && ins.Operand is FieldReference &&
+                ((FieldReference)ins.Operand).Name == "transition_time")
+            {
+                stTransition = ins;
+                break;
+            }
+        }
+        if (stTransition == null || stTransition.Next == null)
+        {
+            errors.Add("vita-ui: NO MATCH (transition_time store in " + typeName + "::SwitchOptions)");
+            return 0;
+        }
+        Repairs.Cleanup.LongBranches(m.Body);
+        var helper = new MethodReference(helperName, module.TypeSystem.Boolean, vitaUi) { HasThis = false };
+        helper.Parameters.Add(new ParameterDefinition(t));
+        helper.Parameters.Add(new ParameterDefinition(m.Parameters[0].ParameterType));
+        helper.Parameters.Add(new ParameterDefinition(module.TypeSystem.Int32));
+        ILProcessor il = m.Body.GetILProcessor();
+        Instruction next = stTransition.Next;
+        il.InsertBefore(next, il.Create(OpCodes.Ldarg_0));
+        il.InsertBefore(next, il.Create(OpCodes.Ldarg_1));
+        il.InsertBefore(next, il.Create(OpCodes.Ldarg_2));
+        il.InsertBefore(next, il.Create(OpCodes.Call, helper));
+        il.InsertBefore(next, il.Create(OpCodes.Brfalse, next));
+        il.InsertBefore(next, il.Create(OpCodes.Ret));
+        changed.Add(m);
+        log.Add("vita-ui: " + m.FullName + " delegates display row to MrbVitaUi." + helperName);
         return 1;
     }
 
