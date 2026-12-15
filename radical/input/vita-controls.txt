@@ -1,0 +1,111 @@
+# PC verification with MRB_VITA_UI=1, RADICAL_FIXED_DT=60, RADICAL_FIXED_DISPLAY=960x544
+# and an empty sandbox. Capture main menu Controls in ENG, DEU, RUS, POR, POL, FRA, ESP,
+# then ENG again at 920,1220,1520,1820,2120,2420,2720,3020.
+frame -1 connect joystick1 "PS Vita"
+frame 600 tap Return 3
+frame 700 tap DownArrow 3
+frame 750 tap DownArrow 3
+frame 800 tap Return 3
+frame 860 tap Return 3
+
+# Circle closes Controls. Choose the previous language and reopen (DEU).
+frame 960 button joystick1 1 down
+frame 963 button joystick1 1 up
+frame 1020 tap DownArrow 3
+frame 1070 tap LeftArrow 3
+frame 1130 tap UpArrow 3
+frame 1180 tap Return 3
+
+# Circle closes Controls. Choose the previous language and reopen (RUS).
+frame 1260 button joystick1 1 down
+frame 1263 button joystick1 1 up
+frame 1320 tap DownArrow 3
+frame 1370 tap LeftArrow 3
+frame 1430 tap UpArrow 3
+frame 1480 tap Return 3
+
+# Circle closes Controls. Choose the previous language and reopen (POR).
+frame 1560 button joystick1 1 down
+frame 1563 button joystick1 1 up
+frame 1620 tap DownArrow 3
+frame 1670 tap LeftArrow 3
+frame 1730 tap UpArrow 3
+frame 1780 tap Return 3
+
+# Circle closes Controls. Choose the previous language and reopen (POL).
+frame 1860 button joystick1 1 down
+frame 1863 button joystick1 1 up
+frame 1920 tap DownArrow 3
+frame 1970 tap LeftArrow 3
+frame 2030 tap UpArrow 3
+frame 2080 tap Return 3
+
+# Circle closes Controls. Choose the previous language and reopen (FRA).
+frame 2160 button joystick1 1 down
+frame 2163 button joystick1 1 up
+frame 2220 tap DownArrow 3
+frame 2270 tap LeftArrow 3
+frame 2330 tap UpArrow 3
+frame 2380 tap Return 3
+
+# Circle closes Controls. Choose the previous language and reopen (ESP).
+frame 2460 button joystick1 1 down
+frame 2463 button joystick1 1 up
+frame 2520 tap DownArrow 3
+frame 2570 tap LeftArrow 3
+frame 2630 tap UpArrow 3
+frame 2680 tap Return 3
+
+# Circle closes Controls. Choose the previous language and reopen (ENG).
+frame 2760 button joystick1 1 down
+frame 2763 button joystick1 1 up
+frame 2820 tap DownArrow 3
+frame 2870 tap LeftArrow 3
+frame 2930 tap UpArrow 3
+frame 2980 tap Return 3
+
+# Left closes the move list too. Leave Options and start the tutorial.
+frame 3060 tap LeftArrow 3
+frame 3120 button joystick1 1 down
+frame 3123 button joystick1 1 up
+frame 3200 tap UpArrow 3
+frame 3260 tap UpArrow 3
+frame 3340 button joystick1 7 down
+frame 3343 button joystick1 7 up
+frame 3400 button joystick1 7 down
+frame 3403 button joystick1 7 up
+frame 3460 button joystick1 7 down
+frame 3463 button joystick1 7 up
+frame 3520 button joystick1 7 down
+frame 3523 button joystick1 7 up
+frame 3580 button joystick1 7 down
+frame 3583 button joystick1 7 up
+frame 3760 button joystick1 7 down
+frame 3763 button joystick1 7 up
+frame 3820 button joystick1 7 down
+frame 3823 button joystick1 7 up
+frame 3880 button joystick1 7 down
+frame 3883 button joystick1 7 up
+
+# Pause, Options, Controls. Capture at 4450, 4530, 4600, 4700 and 4790 for
+# Controls, back to Options, Controls again, resume with Start and re-pause.
+frame 4130 button joystick1 7 down
+frame 4133 button joystick1 7 up
+frame 4200 axis joystick1 1 1.0
+frame 4205 axis joystick1 1 0.0
+frame 4240 axis joystick1 1 1.0
+frame 4245 axis joystick1 1 0.0
+frame 4280 axis joystick1 1 1.0
+frame 4285 axis joystick1 1 0.0
+frame 4330 button joystick1 0 down
+frame 4333 button joystick1 0 up
+frame 4390 button joystick1 0 down
+frame 4393 button joystick1 0 up
+frame 4490 button joystick1 1 down
+frame 4493 button joystick1 1 up
+frame 4550 button joystick1 0 down
+frame 4553 button joystick1 0 up
+frame 4640 button joystick1 7 down
+frame 4643 button joystick1 7 up
+frame 4720 button joystick1 7 down
+frame 4723 button joystick1 7 up
