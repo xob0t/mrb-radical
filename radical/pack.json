@@ -78,7 +78,8 @@
         "Animators",
         "Play",
         "Perf",
-        "VitaInput"
+        "VitaInput",
+        "VitaUi"
       ]
     },
     {
