@@ -226,9 +226,18 @@ def has_vita_livearea(args) -> bool:
     return False
 
 
+def insert_before_delimiter(args: list[str], extra: list[str]) -> list[str]:
+    """Inserts generated CLI options before `--` (if present) so Radical parses them as options, not stages."""
+    if "--" in args:
+        idx = args.index("--")
+        return args[:idx] + extra + args[idx:]
+    return args + extra
+
+
 def is_armv7_args(args) -> bool:
-    return any(a == "--arch=armv7" for a in args) or any(
-        args[i] == "--arch" and i + 1 < len(args) and args[i + 1] == "armv7" for i in range(len(args))
+    head = args[: args.index("--")] if "--" in args else args
+    return any(a == "--arch=armv7" for a in head) or any(
+        head[i] == "--arch" and i + 1 < len(head) and head[i + 1] == "armv7" for i in range(len(head))
     )
 
 
@@ -358,11 +367,13 @@ def main(argv=None):
     if pack_only:
         print(pack / "game-pack.json")
         return
-    if not any(a == "--arch" or a.startswith("--arch=") for a in args):
+    head = args[: args.index("--")] if "--" in args else args
+    if not any(a == "--arch" or a.startswith("--arch=") for a in head):
         args = ["--arch", "x64"] + args
     is_armv7 = is_armv7_args(args)
-    if is_armv7 and not any(a == "--vita-heap-mb" or a.startswith("--vita-heap-mb=") for a in args):
-        args = args + ["--vita-heap-mb", "128"]
+    head = args[: args.index("--")] if "--" in args else args
+    if is_armv7 and not any(a == "--vita-heap-mb" or a.startswith("--vita-heap-mb=") for a in head):
+        args = insert_before_delimiter(args, ["--vita-heap-mb", "128"])
     auto_livearea = want_livearea(args, is_armv7=is_armv7, no_livearea=no_livearea)
     auto_trophies = want_trophies(args, is_armv7=is_armv7, no_trophies=no_trophies)
     needs = ["pipeline", "port_helpers"]
@@ -375,10 +386,10 @@ def main(argv=None):
     env.setdefault("RADICAL_BUILD_JOBS", "6")
     if auto_livearea:
         la_dir = build_livearea_pack(livearea_dir(), env)
-        args = args + ["--vita-livearea", str(la_dir)]
+        args = insert_before_delimiter(args, ["--vita-livearea", str(la_dir)])
     if auto_trophies:
         trp_path = build_trophy_pack(trophies_dir(), env)
-        args = args + ["--vita-trophy", f"{NP_COMM_ID}={trp_path}"]
+        args = insert_before_delimiter(args, ["--vita-trophy", f"{NP_COMM_ID}={trp_path}"])
     record = work() / "recovered" / "sources.json"
     record.parent.mkdir(parents=True, exist_ok=True)
     record.write_text(json.dumps(locate.sources(), indent=2) + "\n", encoding="utf-8")

@@ -355,8 +355,31 @@ def make_livearea_files(source_images, config, *, log=print):
     return files
 
 
+def default_out_dir():
+    """Default output directory: <MRB_RADICAL_WORK>/livearea when isolated, else <repo>/work/livearea."""
+    w = os.environ.get("MRB_RADICAL_WORK")
+    return (Path(w).resolve() / "livearea") if w else DEFAULT_OUT_DIR
+
+
+def default_store_dir():
+    """Default store cache directory: <MRB_RADICAL_WORK>/livearea-store when isolated, else <repo>/work/livearea-store."""
+    w = os.environ.get("MRB_RADICAL_WORK")
+    return (Path(w).resolve() / "livearea-store") if w else DEFAULT_STORE_DIR
+
+
 def _write_dir_atomically(out_dir, files):
     dst = Path(out_dir)
+    if dst.exists():
+        if not dst.is_dir():
+            raise ValueError(f"LiveArea output path {dst} exists and is not a directory")
+        allowed = set(files.keys())
+        unexpected = sorted(p.name for p in dst.iterdir() if p.name not in allowed or not p.is_file())
+        if unexpected:
+            sample = ", ".join(unexpected[:5])
+            raise ValueError(
+                f"refusing to overwrite {dst}: contains unexpected entries ({sample}); "
+                "pass an empty directory or an existing LiveArea output directory"
+            )
     dst.parent.mkdir(parents=True, exist_ok=True)
     tmp = dst.parent / f".{dst.name}.tmp-{secrets.token_hex(6)}"
     backup = None
@@ -384,21 +407,24 @@ def _write_dir_atomically(out_dir, files):
 
 
 def build_livearea(
-    out_dir=DEFAULT_OUT_DIR,
+    out_dir=None,
     *,
     config_path=DEFAULT_CONFIG,
-    store_dir=DEFAULT_STORE_DIR,
+    store_dir=None,
     force=False,
     timeout=20,
     log=print,
     opener=None,
+    write=True,
 ):
     """Fetches pinned Steam store art, composes and validates LiveArea PNGs + template.xml, and writes `out_dir`."""
     config = load_config(config_path)
-    sources = fetch_sources(config, store_dir, force=force, timeout=timeout, log=log, opener=opener)
+    resolved_store = default_store_dir() if store_dir is None else store_dir
+    sources = fetch_sources(config, resolved_store, force=force, timeout=timeout, log=log, opener=opener)
     files = make_livearea_files(sources, config, log=log)
-    if out_dir is not None:
-        _write_dir_atomically(out_dir, files)
+    if write:
+        target = default_out_dir() if out_dir is None else out_dir
+        _write_dir_atomically(target, files)
     return files
 
 
@@ -406,8 +432,8 @@ def main(argv=None):
     _set_idle_priority()
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     ap.add_argument("--config", default=str(DEFAULT_CONFIG), help="path to livearea.json")
-    ap.add_argument("--store-dir", default=str(DEFAULT_STORE_DIR), help="cache directory for Steam store art")
-    ap.add_argument("--out", default=str(DEFAULT_OUT_DIR), help="output directory for flat LiveArea files")
+    ap.add_argument("--store-dir", default=None, help="cache directory for Steam store art")
+    ap.add_argument("--out", default=None, help="output directory for flat LiveArea files")
     ap.add_argument("--force", action="store_true", help="re-download Steam store art even if already cached")
     ap.add_argument("--pack-vpk", metavar="VPK", help="also validate and inject the generated LiveArea into this VPK")
     ap.add_argument("--out-vpk", metavar="VPK", help="destination VPK for --pack-vpk (default: overwrite --pack-vpk)")
@@ -416,12 +442,14 @@ def main(argv=None):
     if a.out_vpk and not a.pack_vpk:
         ap.error("--out-vpk requires --pack-vpk")
 
+    out_path = Path(a.out) if a.out else default_out_dir()
+    store_path = Path(a.store_dir) if a.store_dir else default_store_dir()
     log = None if a.quiet else print
     try:
         build_livearea(
-            out_dir=Path(a.out),
+            out_dir=out_path,
             config_path=Path(a.config),
-            store_dir=Path(a.store_dir),
+            store_dir=store_path,
             force=a.force,
             log=log,
         )
@@ -429,7 +457,7 @@ def main(argv=None):
             livearea = _load_radical_livearea()
             digests = livearea.pack_vpk_livearea(
                 Path(a.pack_vpk),
-                Path(a.out),
+                out_path,
                 out_vpk=Path(a.out_vpk) if a.out_vpk else None,
             )
             if log is not None:

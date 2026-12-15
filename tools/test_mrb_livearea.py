@@ -224,6 +224,41 @@ class BuildWrapperLiveAreaTests(unittest.TestCase):
             with mock.patch.dict(os.environ, {"MRB_RADICAL_WORK": str(work_dir)}):
                 self.assertEqual(RADICAL_BUILD.livearea_dir(), (work_dir / "livearea").resolve())
                 self.assertEqual(RADICAL_BUILD.livearea_store_dir(), (work_dir / "livearea-store").resolve())
+                self.assertEqual(LA.default_out_dir(), (work_dir / "livearea").resolve())
+                self.assertEqual(LA.default_store_dir(), (work_dir / "livearea-store").resolve())
+
+    def test_insert_before_delimiter(self):
+        self.assertEqual(
+            RADICAL_BUILD.insert_before_delimiter(["--arch", "armv7", "--", "vpk"], ["--vita-livearea", "la"]),
+            ["--arch", "armv7", "--vita-livearea", "la", "--", "vpk"],
+        )
+        self.assertEqual(
+            RADICAL_BUILD.insert_before_delimiter(["--arch", "armv7", "vpk"], ["--vita-heap-mb", "128"]),
+            ["--arch", "armv7", "vpk", "--vita-heap-mb", "128"],
+        )
+
+    def test_write_dir_refuses_non_livearea_destination(self):
+        files = {
+            "icon0.png": b"a",
+            "bg0.png": b"b",
+            "startup.png": b"c",
+            "pic0.png": b"d",
+            "template.xml": b"e",
+        }
+        with tempfile.TemporaryDirectory() as td:
+            dst = Path(td) / "work"
+            dst.mkdir()
+            sentinel = dst / "important-build-artifact.bin"
+            sentinel.write_bytes(b"keep-me")
+            with self.assertRaises(ValueError):
+                LA._write_dir_atomically(dst, files)
+            self.assertEqual(sentinel.read_bytes(), b"keep-me")
+
+            # Existing directory with only expected LiveArea files succeeds cleanly.
+            clean_dst = Path(td) / "livearea"
+            LA._write_dir_atomically(clean_dst, files)
+            LA._write_dir_atomically(clean_dst, files)
+            self.assertEqual((clean_dst / "icon0.png").read_bytes(), b"a")
 
 
 if __name__ == "__main__":
