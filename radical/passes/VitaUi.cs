@@ -4,15 +4,20 @@
 // by default, overridable via MRB_VITA_UI=0|1):
 //   1. Remapping::GetKeyboardAssignement(int): returns 0 when Enabled (eliminates ghost Player 2 keyboard slot).
 //   2. GameManager::Start(): calls MrbVitaUi.ApplyGameManager() (sets GameManager.nb_player_max = 1).
-//   3. Menu::Start(): calls MrbVitaUi.ApplyMenu(this) (hides PC-only menu items, compacts layout, relinks nav).
-//   4. PauseMenu::Start(): calls MrbVitaUi.ApplyPauseMenu(this) (hides PC-only pause/options items, compacts, relinks).
-//   5. Menu::FillControlPanel(): redirects to MrbVitaUi.OpenMenuControls(this) (controller diagram directly).
-//   6. Menu::CancelControlsPanel(): redirects to MrbVitaUi.CloseMenuControls(this) (closes panel cleanly).
-//   7. PauseMenu::FillControlPanel(): redirects to MrbVitaUi.OpenPauseControls(this).
-//   8. PauseMenu::CancelControlsPanel(): redirects to MrbVitaUi.ClosePauseControls(this).
-//   9. Toolbox::ResizeScreen(): early-returns when Enabled.
-//  10. Iconbank::CheckCategory(): calls MrbVitaUi.FixIconCategory(this) at every return (forces Category.SONY).
-//  11. Iconbank::GetIcon(string, Iconbank.Category, int): calls MrbVitaUi.TranslateIconArgs(ref key, ref category).
+//   3. GameManager::CanPlayerJoin(): returns false when Enabled (disables in-game P2-P4 drop-in/bot takeover).
+//   4. Menu::AddBot(): calls MrbVitaUi.AllowNextBotJoin() immediately before its AddPlayer(current_bot) call.
+//   5. Menu::AddPlayer(int): rejects non-bot joins for player > 1 when Enabled (consumes AllowNextBotJoin).
+//   6-9. Menu & GameManager OnControllerConnected/OnControllerPreDisconnect: ignore controllerId != 0 when Enabled.
+//  10. GameManager::GetButtonName(string, int, bool): normalizes non-keyboard player > 1 to player 1 when Enabled.
+//  11. Menu::Start(): calls MrbVitaUi.ApplyMenu(this) (hides PC-only menu items, centers options, relinks nav).
+//  12. PauseMenu::Start(): calls MrbVitaUi.ApplyPauseMenu(this) (hides PC-only pause/options items, centers, relinks).
+//  13. Menu::FillControlPanel(): redirects to MrbVitaUi.OpenMenuControls(this) (controller diagram directly).
+//  14. Menu::CancelControlsPanel(): redirects to MrbVitaUi.CloseMenuControls(this) (closes panel cleanly).
+//  15. PauseMenu::FillControlPanel(): redirects to MrbVitaUi.OpenPauseControls(this).
+//  16. PauseMenu::CancelControlsPanel(): redirects to MrbVitaUi.ClosePauseControls(this).
+//  17. Toolbox::ResizeScreen(): early-returns when Enabled.
+//  18. Iconbank::CheckCategory(): calls MrbVitaUi.FixIconCategory(this) at every return (forces Category.SONY).
+//  19. Iconbank::GetIcon(string, Iconbank.Category, int): calls MrbVitaUi.TranslateIconArgs(ref key, ref category).
 using System;
 using System.Collections.Generic;
 using System.Linq;
@@ -40,6 +45,14 @@ static class VitaUi
         int n = 0;
         n += HookGetKeyboardAssignement(module, getEnabled, changed, log, errors);
         n += HookGameManagerStart(module, vitaUi, changed, log, errors);
+        n += HookCanPlayerJoin(module, getEnabled, changed, log, errors);
+        n += HookMenuAddBot(module, vitaUi, changed, log, errors);
+        n += HookMenuAddPlayer(module, vitaUi, changed, log, errors);
+        n += HookControllerEvent(module, "Menu", "OnControllerConnected", vitaUi, changed, log, errors);
+        n += HookControllerEvent(module, "Menu", "OnControllerPreDisconnect", vitaUi, changed, log, errors);
+        n += HookControllerEvent(module, "GameManager", "OnControllerConnected", vitaUi, changed, log, errors);
+        n += HookControllerEvent(module, "GameManager", "OnControllerPreDisconnect", vitaUi, changed, log, errors);
+        n += HookGetButtonName(module, vitaUi, changed, log, errors);
         n += HookMenuStart(module, vitaUi, changed, log, errors);
         n += HookPauseMenuStart(module, vitaUi, changed, log, errors);
         n += HookRedirectInstanceVoid(module, "Menu", "FillControlPanel", vitaUi, "OpenMenuControls", getEnabled, changed, log, errors);
@@ -50,8 +63,8 @@ static class VitaUi
         n += HookIconbankCheckCategory(module, vitaUi, changed, log, errors);
         n += HookIconbankGetIcon(module, vitaUi, changed, log, errors);
 
-        if (n != 11)
-            errors.Add("vita-ui: expected 11 hooks, applied " + n);
+        if (n != 19)
+            errors.Add("vita-ui: expected 19 hooks, applied " + n);
 
         PlatformStubs.CheckStacks(changed, "vita-ui", errors);
         return n;
@@ -97,6 +110,134 @@ static class VitaUi
         il.InsertBefore(first, il.Create(OpCodes.Call, apply));
         changed.Add(m);
         log.Add("vita-ui: " + m.FullName + " calls MrbVitaUi.ApplyGameManager()");
+        return 1;
+    }
+
+    static int HookCanPlayerJoin(ModuleDefinition module, MethodReference getEnabled,
+                                 HashSet<MethodDefinition> changed, List<string> log, List<string> errors)
+    {
+        TypeDefinition t = module.GetType("GameManager");
+        MethodDefinition m = t == null ? null : t.Methods.SingleOrDefault(x =>
+            x.Name == "CanPlayerJoin" && !x.HasParameters && x.HasBody);
+        if (m == null || m.ReturnType.FullName != "System.Boolean")
+        {
+            errors.Add("vita-ui: NO MATCH (GameManager::CanPlayerJoin())");
+            return 0;
+        }
+        ILProcessor il = m.Body.GetILProcessor();
+        Instruction first = m.Body.Instructions[0];
+        il.InsertBefore(first, il.Create(OpCodes.Call, getEnabled));
+        il.InsertBefore(first, il.Create(OpCodes.Brfalse, first));
+        il.InsertBefore(first, il.Create(OpCodes.Ldc_I4_0));
+        il.InsertBefore(first, il.Create(OpCodes.Ret));
+        changed.Add(m);
+        log.Add("vita-ui: " + m.FullName + " returns false when MrbVitaUi.Enabled");
+        return 1;
+    }
+
+    static int HookMenuAddBot(ModuleDefinition module, TypeReference vitaUi,
+                              HashSet<MethodDefinition> changed, List<string> log, List<string> errors)
+    {
+        TypeDefinition t = module.GetType("Menu");
+        MethodDefinition m = t == null ? null : t.Methods.SingleOrDefault(x =>
+            x.Name == "AddBot" && !x.HasParameters && x.HasBody);
+        if (m == null || m.ReturnType.FullName != "System.Void")
+        {
+            errors.Add("vita-ui: NO MATCH (Menu::AddBot())");
+            return 0;
+        }
+        var addPlayerCalls = m.Body.Instructions.Where(ins =>
+            (ins.OpCode == OpCodes.Call || ins.OpCode == OpCodes.Callvirt) &&
+            ins.Operand is MethodReference &&
+            ((MethodReference)ins.Operand).Name == "AddPlayer" &&
+            ((MethodReference)ins.Operand).DeclaringType.FullName == "Menu").ToList();
+        if (addPlayerCalls.Count != 1)
+        {
+            errors.Add("vita-ui: expected 1 AddPlayer call in Menu::AddBot(), found " + addPlayerCalls.Count);
+            return 0;
+        }
+        var allowBot = new MethodReference("AllowNextBotJoin", module.TypeSystem.Void, vitaUi) { HasThis = false };
+        ILProcessor il = m.Body.GetILProcessor();
+        il.InsertBefore(addPlayerCalls[0], il.Create(OpCodes.Call, allowBot));
+        changed.Add(m);
+        log.Add("vita-ui: " + m.FullName + " arms MrbVitaUi.AllowNextBotJoin() before AddPlayer");
+        return 1;
+    }
+
+    static int HookMenuAddPlayer(ModuleDefinition module, TypeReference vitaUi,
+                                 HashSet<MethodDefinition> changed, List<string> log, List<string> errors)
+    {
+        TypeDefinition t = module.GetType("Menu");
+        MethodDefinition m = t == null ? null : t.Methods.SingleOrDefault(x =>
+            x.Name == "AddPlayer" && x.Parameters.Count == 1 &&
+            x.Parameters[0].ParameterType.FullName == "System.Int32" && x.HasBody);
+        if (m == null || m.ReturnType.FullName != "System.Void")
+        {
+            errors.Add("vita-ui: NO MATCH (Menu::AddPlayer(int))");
+            return 0;
+        }
+        var shouldReject = new MethodReference("ShouldRejectHumanJoin", module.TypeSystem.Boolean, vitaUi) { HasThis = false };
+        shouldReject.Parameters.Add(new ParameterDefinition(module.TypeSystem.Int32));
+        ILProcessor il = m.Body.GetILProcessor();
+        Instruction first = m.Body.Instructions[0];
+        il.InsertBefore(first, il.Create(OpCodes.Ldarg, m.Parameters[0]));
+        il.InsertBefore(first, il.Create(OpCodes.Call, shouldReject));
+        il.InsertBefore(first, il.Create(OpCodes.Brfalse, first));
+        il.InsertBefore(first, il.Create(OpCodes.Ret));
+        changed.Add(m);
+        log.Add("vita-ui: " + m.FullName + " rejects non-bot joins for player > 1 when Enabled");
+        return 1;
+    }
+
+    static int HookControllerEvent(ModuleDefinition module, string typeName, string methodName, TypeReference vitaUi,
+                                   HashSet<MethodDefinition> changed, List<string> log, List<string> errors)
+    {
+        TypeDefinition t = module.GetType(typeName);
+        MethodDefinition m = t == null ? null : t.Methods.SingleOrDefault(x =>
+            x.Name == methodName && x.Parameters.Count == 1 &&
+            x.Parameters[0].ParameterType.FullName == "Rewired.ControllerStatusChangedEventArgs" && x.HasBody);
+        if (m == null || m.ReturnType.FullName != "System.Void")
+        {
+            errors.Add("vita-ui: NO MATCH (" + typeName + "::" + methodName + "(ControllerStatusChangedEventArgs))");
+            return 0;
+        }
+        var shouldIgnore = new MethodReference("ShouldIgnoreControllerEvent", module.TypeSystem.Boolean, vitaUi) { HasThis = false };
+        shouldIgnore.Parameters.Add(new ParameterDefinition(m.Parameters[0].ParameterType));
+        ILProcessor il = m.Body.GetILProcessor();
+        Instruction first = m.Body.Instructions[0];
+        il.InsertBefore(first, il.Create(OpCodes.Ldarg, m.Parameters[0]));
+        il.InsertBefore(first, il.Create(OpCodes.Call, shouldIgnore));
+        il.InsertBefore(first, il.Create(OpCodes.Brfalse, first));
+        il.InsertBefore(first, il.Create(OpCodes.Ret));
+        changed.Add(m);
+        log.Add("vita-ui: " + m.FullName + " ignores controllerId != 0 when Enabled");
+        return 1;
+    }
+
+    static int HookGetButtonName(ModuleDefinition module, TypeReference vitaUi,
+                                 HashSet<MethodDefinition> changed, List<string> log, List<string> errors)
+    {
+        TypeDefinition t = module.GetType("GameManager");
+        MethodDefinition m = t == null ? null : t.Methods.SingleOrDefault(x =>
+            x.Name == "GetButtonName" && x.Parameters.Count == 3 &&
+            x.Parameters[0].ParameterType.FullName == "System.String" &&
+            x.Parameters[1].ParameterType.FullName == "System.Int32" &&
+            x.Parameters[2].ParameterType.FullName == "System.Boolean" && x.HasBody);
+        if (m == null || m.ReturnType.FullName != "System.String")
+        {
+            errors.Add("vita-ui: NO MATCH (GameManager::GetButtonName(string, int, bool))");
+            return 0;
+        }
+        var norm = new MethodReference("NormalizeButtonPlayer", module.TypeSystem.Void, vitaUi) { HasThis = false };
+        norm.Parameters.Add(new ParameterDefinition(new ByReferenceType(module.TypeSystem.Int32)));
+        norm.Parameters.Add(new ParameterDefinition(module.TypeSystem.Boolean));
+        ILProcessor il = m.Body.GetILProcessor();
+        Instruction first = m.Body.Instructions[0];
+        il.InsertBefore(first, il.Create(OpCodes.Ldarga, m.Parameters[1]));
+        il.InsertBefore(first, il.Create(OpCodes.Ldarg, m.Parameters[2]));
+        il.InsertBefore(first, il.Create(OpCodes.Call, norm));
+        changed.Add(m);
+        log.Add("vita-ui: " + m.FullName + " normalizes non-keyboard player > 1 to player 1 when Enabled");
         return 1;
     }
 

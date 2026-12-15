@@ -11,21 +11,29 @@
 //        and P2-P4 in-game "PRESS START" HUD join prompts (while AI bots via Triangle/AddBot still work cleanly).
 //      - GameManager.nb_player_max = 1 -> ShowPlayers activates only slot 1, and removing a bot via RemovePlayer(2..4)
 //        hides the slot again instead of leaving a dead Player 2 prompt.
+//      - Menu.AddPlayer rejects non-bot joins for player > 1 so invisible P2-P4 cannot join via keyboard/extra pads.
+//      - GameManager.CanPlayerJoin returns false so P2-P4 cannot drop in or hijack bots during gameplay.
+//      - Menu/GameManager OnControllerConnected & OnControllerPreDisconnect ignore controllerId != 0.
 //   2. Hide PC-only menu items, relink explicit Selectable.navigation, and compact row positions:
-//      - Menu Main: hide LEADERBOARD (online-only Steam) and QUIT GAME; compact ACHIEVEMENTS/OPTIONS/CREDITS.
-//      - Menu Options: hide FULLSCREEN, RESOLUTION, DISPLAY (stubbed CRT no-op); compact GAMMA and HINTS.
+//      - Menu Main: hide LEADERBOARD (online-only Steam) and QUIT GAME.
+//      - Menu Options: hide FULLSCREEN, RESOLUTION, DISPLAY (stubbed CRT no-op); center remaining 6 rows.
 //      - PauseMenu List: hide QUIT TO DESKTOP.
 //      - PauseMenu Options: hide FULLSCREEN, RESOLUTION, DISPLAY, RUMBLE (Vita has no rumble motor);
-//        compact GAMMA, HINTS, FRIENDLY FIRE, SHAKE.
-//      - Menu & PauseMenu CONTROLS: open controller diagram (FillMoveList) directly and return cleanly to
-//        CONTROLS on Cancel/Left, bypassing PC keyboard remapping.
+//        center remaining 7 rows.
+//      - Menu & PauseMenu CONTROLS: open the game's shipped PlayStation move-list graphic (FillMoveList /
+//        sony_controls_panel_sprites) directly and return cleanly to CONTROLS on Cancel/Left, bypassing PC
+//        keyboard remapping. Note: the shipped PS4 graphic depicts L2/R2/R3 (Heal/Berserk/Taunt), which are
+//        not yet bound on Radical's Vita pad backend; dedicated Vita bindings & diagram follow separately.
 //      - Toolbox.ResizeScreen(): no-op when Enabled.
 //   3. Native PlayStation button prompts & controller layout:
+//      - GameManager.GetButtonName normalizes non-keyboard player > 1 lookups to player 1 so hidden/bot slot
+//        InputSprites resolve cleanly via P1's Vita pad instead of missing keyboard keys.
 //      - Iconbank.CheckCategory forces Category.SONY; Iconbank.GetIcon translates Rewired's Xbox One template
-//        element names ("A", "B", "X", "Y", "Left Shoulder", "Right Shoulder", "Start", etc.) to Iconbank's
-//        Category.SONY keys ("Cross", "Circle", "Square", "Triangle", "L1", "R1", "Options", etc.).
+//        element names ("A", "B", "X", "Y", "Left Shoulder", "Right Shoulder", "Start"/"Menu", etc.) to
+//        Iconbank's Category.SONY keys ("Cross", "Circle", "Square", "Triangle", "L1", "R1", "Options", etc.).
 using System;
 using System.Runtime.CompilerServices;
+using Rewired;
 using UnityEngine;
 using UnityEngine.UI;
 
@@ -36,6 +44,7 @@ namespace MrbRadical
         static readonly bool s_Enabled = InitEnabled();
         static int s_LastMenuInstanceId;
         static int s_LastPauseInstanceId;
+        static bool s_AllowBotJoin;
 
         static bool InitEnabled()
         {
@@ -76,6 +85,37 @@ namespace MrbRadical
         {
             if (!s_Enabled) return;
             GameManager.nb_player_max = 1;
+        }
+
+        // Armed immediately before Menu.AddBot() invokes Menu.AddPlayer(current_bot) and consumed on entry
+        // to Menu.AddPlayer(), so human joins for slots 2..4 (e.g. keyboard/extra pad) are always rejected
+        // even after a previous bot was added and removed (Menu.RemovePlayer does not delete Bot PlayerPrefs).
+        public static void AllowNextBotJoin()
+        {
+            s_AllowBotJoin = true;
+        }
+
+        public static bool ShouldRejectHumanJoin(int player)
+        {
+            bool allowBot = s_AllowBotJoin;
+            s_AllowBotJoin = false;
+            if (!s_Enabled || player <= 1) return false;
+            return !allowBot;
+        }
+
+        // In single-player Vita mode, ignore hotplug connect/disconnect callbacks for extra controllers (> 0).
+        public static bool ShouldIgnoreControllerEvent(ControllerStatusChangedEventArgs args)
+        {
+            if (!s_Enabled) return false;
+            return args != null && args.controllerId != 0;
+        }
+
+        // Resolve non-keyboard button prompts for slots 2..4 using Player 1's Vita pad so hidden/bot slot
+        // InputSprites don't fall back to unmapped keyboard keys ("Keypad 3" / raw action name "Jump").
+        public static void NormalizeButtonPlayer(ref int player, bool onlyKeyboard)
+        {
+            if (s_Enabled && !onlyKeyboard && player > 1)
+                player = 1;
         }
 
         static void ShiftAnchoredY(GameObject go, float deltaY)
@@ -303,7 +343,9 @@ namespace MrbRadical
                 case "Left Trigger +": key = "L2 +"; break;
                 case "Right Trigger":
                 case "Right Trigger +": key = "R2 +"; break;
-                case "Start": key = "Options"; break;
+                case "Start":
+                case "Menu": key = "Options"; break;
+                case "View": key = "Right Stick Button"; break;
             }
         }
     }
