@@ -3017,15 +3017,34 @@ static class Perf
         TypeDefinition cz = module.GetType("CameraZoom");
         MethodDefinition activeM = cz == null ? null : cz.Methods.SingleOrDefault(x => x.Name == "ActiveBerserk" && x.HasBody);
         MethodDefinition endM = cz == null ? null : cz.Methods.SingleOrDefault(x => x.Name == "EndBerserk" && x.HasBody);
+        MethodDefinition updateM = cz == null ? null : cz.Methods.SingleOrDefault(x => x.Name == "Update" && x.HasBody);
         FieldDefinition glitchField = cz == null ? null : cz.Fields.SingleOrDefault(f => f.Name == "glitch");
+        FieldDefinition endTimerField = cz == null ? null : cz.Fields.SingleOrDefault(f => f.Name == "end_timer");
         TypeDefinition glitchType = module.GetType("GlitchEffect");
+        FieldDefinition fGlitchUp = glitchType == null ? null : glitchType.Fields.SingleOrDefault(f => f.Name == "glitchup");
+        FieldDefinition fGlitchDown = glitchType == null ? null : glitchType.Fields.SingleOrDefault(f => f.Name == "glitchdown");
+        FieldDefinition fFlicker = glitchType == null ? null : glitchType.Fields.SingleOrDefault(f => f.Name == "flicker");
+        FieldDefinition fGlitchUpTime = glitchType == null ? null : glitchType.Fields.SingleOrDefault(f => f.Name == "glitchupTime");
+        FieldDefinition fGlitchDownTime = glitchType == null ? null : glitchType.Fields.SingleOrDefault(f => f.Name == "glitchdownTime");
+        FieldDefinition fFlickerTime = glitchType == null ? null : glitchType.Fields.SingleOrDefault(f => f.Name == "flickerTime");
         TypeDefinition lensType = module.GetType("Colorful.LensDistortionBlur");
         MethodDefinition lensRender = lensType == null ? null : lensType.Methods.SingleOrDefault(x => x.Name == "OnRenderImage" && x.HasBody);
-        if (cz == null || activeM == null || endM == null || glitchField == null || glitchType == null || lensRender == null)
+        if (cz == null || activeM == null || endM == null || updateM == null || glitchField == null ||
+            endTimerField == null || glitchType == null || fGlitchUp == null || fGlitchDown == null ||
+            fFlicker == null || fGlitchUpTime == null || fGlitchDownTime == null || fFlickerTime == null ||
+            lensRender == null)
         {
-            errors.Add("perf berserk glitch: NO MATCH (CameraZoom.ActiveBerserk/EndBerserk / GlitchEffect / LensDistortionBlur.OnRenderImage)");
+            errors.Add("perf berserk glitch: NO MATCH (CameraZoom / GlitchEffect timer fields / LensDistortionBlur.OnRenderImage)");
             return 0;
         }
+
+        // Expose GlitchEffect's timer fields within MRB.Game so LensDistortionBlur.OnRenderImage can pass them by ref.
+        fGlitchUp.IsAssembly = true;
+        fGlitchDown.IsAssembly = true;
+        fFlicker.IsAssembly = true;
+        fGlitchUpTime.IsAssembly = true;
+        fGlitchDownTime.IsAssembly = true;
+        fFlickerTime.IsAssembly = true;
 
         // 1. Replace `this.glitch.enabled = true;` in CameraZoom.ActiveBerserk with
         //    `this.glitch.enabled = MrbPerf.EnableBerserkGlitch(this.glitch);`.
@@ -3074,21 +3093,66 @@ static class Perf
             changed.Add(endM);
         }
 
-        // 3. Step suppressed GlitchEffect timers + UnityEngine.Random draws at entry of LensDistortionBlur.OnRenderImage
-        //    (same camera, same render pass) to preserve exact RNG stream without the extra GPU pass.
+        // 3. Synchronize pause/unpause suppression at entry of CameraZoom.Update() (same timing as CameraZoom's own check).
+        {
+            Repairs.Cleanup.LongBranches(updateM.Body);
+            var syncRef = new MethodReference("SyncBerserkGlitchPause", module.TypeSystem.Void, perfType) { HasThis = false };
+            syncRef.Parameters.Add(new ParameterDefinition(glitchType));
+            syncRef.Parameters.Add(new ParameterDefinition(module.TypeSystem.Single));
+            ILProcessor il = updateM.Body.GetILProcessor();
+            Instruction first = updateM.Body.Instructions[0];
+            Instruction ld0a = il.Create(OpCodes.Ldarg_0);
+            Instruction ldfg = il.Create(OpCodes.Ldfld, glitchField);
+            Instruction ld0b = il.Create(OpCodes.Ldarg_0);
+            Instruction ldfe = il.Create(OpCodes.Ldfld, endTimerField);
+            Instruction call = il.Create(OpCodes.Call, syncRef);
+            il.InsertBefore(first, ld0a);
+            il.InsertBefore(first, ldfg);
+            il.InsertBefore(first, ld0b);
+            il.InsertBefore(first, ldfe);
+            il.InsertBefore(first, call);
+            Retarget(updateM.Body, first, ld0a);
+            changed.Add(updateM);
+        }
+
+        // 4. Advance GlitchEffect's own timer fields + UnityEngine.Random draws at entry of LensDistortionBlur.OnRenderImage
+        //    (same camera, same render pass) when Berserk glitch is suppressed.
         {
             Repairs.Cleanup.LongBranches(lensRender.Body);
-            var stepRef = new MethodReference("StepSuppressedBerserkGlitch", module.TypeSystem.Void, perfType) { HasThis = false };
+            var getRef = new MethodReference("GetSuppressedBerserkGlitch", glitchType, perfType) { HasThis = false };
+            var stepRef = new MethodReference("StepGlitchTimers", module.TypeSystem.Void, perfType) { HasThis = false };
+            var floatByRef = new ByReferenceType(module.TypeSystem.Single);
+            stepRef.Parameters.Add(new ParameterDefinition(glitchType));
+            for (int k = 0; k < 6; k++) stepRef.Parameters.Add(new ParameterDefinition(floatByRef));
+
+            lensRender.Body.InitLocals = true;
+            var gLocal = new VariableDefinition(glitchType);
+            lensRender.Body.Variables.Add(gLocal);
+
             ILProcessor il = lensRender.Body.GetILProcessor();
             Instruction first = lensRender.Body.Instructions[0];
-            Instruction call = il.Create(OpCodes.Call, stepRef);
-            il.InsertBefore(first, call);
-            Retarget(lensRender.Body, first, call);
+            var added = new[]
+            {
+                il.Create(OpCodes.Call, getRef),
+                il.Create(OpCodes.Stloc, gLocal),
+                il.Create(OpCodes.Ldloc, gLocal),
+                il.Create(OpCodes.Brfalse, first),
+                il.Create(OpCodes.Ldloc, gLocal),
+                il.Create(OpCodes.Ldloc, gLocal), il.Create(OpCodes.Ldflda, fGlitchUp),
+                il.Create(OpCodes.Ldloc, gLocal), il.Create(OpCodes.Ldflda, fGlitchDown),
+                il.Create(OpCodes.Ldloc, gLocal), il.Create(OpCodes.Ldflda, fFlicker),
+                il.Create(OpCodes.Ldloc, gLocal), il.Create(OpCodes.Ldflda, fGlitchUpTime),
+                il.Create(OpCodes.Ldloc, gLocal), il.Create(OpCodes.Ldflda, fGlitchDownTime),
+                il.Create(OpCodes.Ldloc, gLocal), il.Create(OpCodes.Ldflda, fFlickerTime),
+                il.Create(OpCodes.Call, stepRef),
+            };
+            foreach (Instruction ins in added) il.InsertBefore(first, ins);
+            Retarget(lensRender.Body, first, added[0], added[3]);
             changed.Add(lensRender);
         }
 
-        log.Add("perf berserk glitch: CameraZoom.ActiveBerserk/EndBerserk + LensDistortionBlur.OnRenderImage gate null-displacement GlitchEffect while preserving RNG/timers");
-        return 3;
+        log.Add("perf berserk glitch: CameraZoom.ActiveBerserk/EndBerserk/Update + LensDistortionBlur.OnRenderImage gate null-displacement GlitchEffect while preserving RNG and in-place timers");
+        return 4;
     }
 
     static void Retarget(MethodBody body, Instruction oldTarget, Instruction newTarget, Instruction except = null)
