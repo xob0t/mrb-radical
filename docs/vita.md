@@ -14,10 +14,13 @@ RADICAL_ROOT=<radical> MRB_PLAYER=<u2 player> python -I tools/textures/build_pac
 RADICAL_ROOT=<radical> MRB_PLAYER=<u2 player> python -I scripts/vita/stage_data.py \
     --schemas <radical>/work/typetrees
 
-# 3. Build the ARMv7 VPK (the wrapper defaults --vita-heap-mb 128 and auto-builds TROPHY.TRP for vpk;
-#    pass --no-trophies to omit trophies or --vita-trophy MRBR00001_00=<trp> to supply your own)
+# 3. Build the ARMv7 VPK (the wrapper defaults --vita-heap-mb 128 and auto-builds LiveArea art + TROPHY.TRP for vpk;
+#    pass --no-livearea / --no-trophies to omit them, or --vita-livearea <dir> / --vita-trophy MRBR00001_00=<trp>)
 RADICAL_ROOT=<radical> MRB_PLAYER=<u2 player> python -I radical/build.py \
     --arch armv7 --dn2cpp-trim-reflection --precompile-shaders
+
+# Standalone LiveArea art generation or injection into an existing VPK:
+RADICAL_ROOT=<radical> python -I tools/mrb_livearea.py [--pack-vpk <vpk>]
 
 # 4. Run Menu + Level 1-1 on Vita3K (holding the staged Data and typetrees versions)
 RADICAL_ROOT=<radical> python -I scripts/vita/run.py --frames 1200 --seconds 420 \
@@ -82,6 +85,10 @@ MRB's own shaders live in `radical/cg/cg-programs.txt` (51 entries, 36 fresh `.c
 - Colorful camera image effects: `Brightness Contrast Gamma`, `Grayscale`, `RGB Split`, `Levels`, `LensDistortionBlur` (4-tap radial lens distortion blur), `Wiggle` (passes 0–1), `Lookup Filter 2D` (passes 0–7, used on Vita since `supports3DTextures = false`), plus passthroughs for `Lookup Filter 3D` (passes 0–3), `Glitch` (passes 0–4), and `Analog TV` (passes 0–3)
 
 All `190` Vita Cg variants precompile cleanly into `app0:shader-cache.bin` (`0.15 MiB`, `0` compile failures) so `libshacccg.suprx` is not loaded at run time (`0` runtime shader misses, `0` `drawn with no Cg program` warnings across the entire game).
+
+## LiveArea
+
+PS Vita LiveArea artwork (`icon0.png` 128×128, `bg0.png` 840×500, `startup.png` 280×158, `pic0.png` 960×544, and `template.xml`) is generated at build time from SHA-256-pinned Steam store images (`radical/livearea.json`, Steam app `361300`) by `tools/mrb_livearea.py` and validated with Radical's `tools/web-builder/livearea.py`. On `--arch armv7` VPK builds, `radical/build.py` automatically generates `work/livearea/` and passes `--vita-livearea` (use `--no-livearea` to opt out, `--export-livearea [DIR]` to generate standalone, or `tools/mrb_livearea.py --pack-vpk <vpk>` to inject into an existing VPK).
 
 ## Trophies
 

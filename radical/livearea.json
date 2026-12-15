@@ -1,0 +1,35 @@
+{
+  "steam_app_id": 361300,
+  "kmeans": 8,
+  "sources": {
+    "capsule.jpg": [
+      "capsule_616x353.jpg",
+      "965195fc12383de6c7b1eb0225af8360b9a8fa9aa53dc34ed782ec986d6c3647"
+    ],
+    "hero.jpg": [
+      "library_hero.jpg",
+      "22fb7186545578d244476d72c5e17c7760bbddc4db7a2fe544408de91a2a8880"
+    ],
+    "logo_2x.png": [
+      "logo_2x.png",
+      "dd98c3ac1aa2527e178b4d8dd4beb3973ff3e814531878a33e99d83abfaa1c9b"
+    ]
+  },
+  "images": {
+    "icon0.png": {
+      "source": "hero.jpg",
+      "crop": [885, 15, 1355, 485]
+    },
+    "bg0.png": {
+      "source": "hero.jpg",
+      "crop": [650, 0, 1692, 620]
+    },
+    "startup.png": {
+      "source": "logo_2x.png",
+      "logo": 0.92
+    },
+    "pic0.png": {
+      "source": "capsule.jpg"
+    }
+  }
+}
