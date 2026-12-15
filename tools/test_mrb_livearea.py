@@ -227,14 +227,14 @@ class BuildWrapperLiveAreaTests(unittest.TestCase):
                 self.assertEqual(LA.default_out_dir(), (work_dir / "livearea").resolve())
                 self.assertEqual(LA.default_store_dir(), (work_dir / "livearea-store").resolve())
 
-    def test_insert_before_delimiter(self):
+    def test_prepend_generated_opts(self):
         self.assertEqual(
-            RADICAL_BUILD.insert_before_delimiter(["--arch", "armv7", "--", "vpk"], ["--vita-livearea", "la"]),
-            ["--arch", "armv7", "--vita-livearea", "la", "--", "vpk"],
+            RADICAL_BUILD.prepend_generated_opts(["--arch", "armv7", "package", "--", "vpk"], ["--vita-livearea", "la"]),
+            ["--vita-livearea", "la", "--arch", "armv7", "package", "--", "vpk"],
         )
         self.assertEqual(
-            RADICAL_BUILD.insert_before_delimiter(["--arch", "armv7", "vpk"], ["--vita-heap-mb", "128"]),
-            ["--arch", "armv7", "vpk", "--vita-heap-mb", "128"],
+            RADICAL_BUILD.prepend_generated_opts(["--arch", "armv7", "vpk"], ["--vita-heap-mb", "128"]),
+            ["--vita-heap-mb", "128", "--arch", "armv7", "vpk"],
         )
 
     def test_write_dir_refuses_non_livearea_destination(self):

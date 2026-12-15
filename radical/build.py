@@ -226,12 +226,9 @@ def has_vita_livearea(args) -> bool:
     return False
 
 
-def insert_before_delimiter(args: list[str], extra: list[str]) -> list[str]:
-    """Inserts generated CLI options before `--` (if present) so Radical parses them as options, not stages."""
-    if "--" in args:
-        idx = args.index("--")
-        return args[:idx] + extra + args[idx:]
-    return args + extra
+def prepend_generated_opts(args: list[str], extra: list[str]) -> list[str]:
+    """Prepends generated CLI options so argparse parses them before any positional stages or `--`."""
+    return extra + args
 
 
 def is_armv7_args(args) -> bool:
@@ -373,7 +370,7 @@ def main(argv=None):
     is_armv7 = is_armv7_args(args)
     head = args[: args.index("--")] if "--" in args else args
     if is_armv7 and not any(a == "--vita-heap-mb" or a.startswith("--vita-heap-mb=") for a in head):
-        args = insert_before_delimiter(args, ["--vita-heap-mb", "128"])
+        args = prepend_generated_opts(args, ["--vita-heap-mb", "128"])
     auto_livearea = want_livearea(args, is_armv7=is_armv7, no_livearea=no_livearea)
     auto_trophies = want_trophies(args, is_armv7=is_armv7, no_trophies=no_trophies)
     needs = ["pipeline", "port_helpers"]
@@ -386,10 +383,10 @@ def main(argv=None):
     env.setdefault("RADICAL_BUILD_JOBS", "6")
     if auto_livearea:
         la_dir = build_livearea_pack(livearea_dir(), env)
-        args = insert_before_delimiter(args, ["--vita-livearea", str(la_dir)])
+        args = prepend_generated_opts(args, ["--vita-livearea", str(la_dir)])
     if auto_trophies:
         trp_path = build_trophy_pack(trophies_dir(), env)
-        args = insert_before_delimiter(args, ["--vita-trophy", f"{NP_COMM_ID}={trp_path}"])
+        args = prepend_generated_opts(args, ["--vita-trophy", f"{NP_COMM_ID}={trp_path}"])
     record = work() / "recovered" / "sources.json"
     record.parent.mkdir(parents=True, exist_ok=True)
     record.write_text(json.dumps(locate.sources(), indent=2) + "\n", encoding="utf-8")
