@@ -18,6 +18,7 @@
 //  17. Toolbox::ResizeScreen(): early-returns when Enabled.
 //  18. Iconbank::CheckCategory(): calls MrbVitaUi.FixIconCategory(this) at every return (forces Category.SONY).
 //  19. Iconbank::GetIcon(string, Iconbank.Category, int): calls MrbVitaUi.TranslateIconArgs(ref key, ref category).
+//  20. Language::GetData(string): calls MrbVitaUi.TranslateLanguageKey(ref key) (remaps PRESS_OPTIONS -> PRESS_START).
 using System;
 using System.Collections.Generic;
 using System.Linq;
@@ -62,9 +63,10 @@ static class VitaUi
         n += HookToolboxResizeScreen(module, getEnabled, changed, log, errors);
         n += HookIconbankCheckCategory(module, vitaUi, changed, log, errors);
         n += HookIconbankGetIcon(module, vitaUi, changed, log, errors);
+        n += HookLanguageGetData(module, vitaUi, changed, log, errors);
 
-        if (n != 19)
-            errors.Add("vita-ui: expected 19 hooks, applied " + n);
+        if (n != 20)
+            errors.Add("vita-ui: expected 20 hooks, applied " + n);
 
         PlatformStubs.CheckStacks(changed, "vita-ui", errors);
         return n;
@@ -389,6 +391,30 @@ static class VitaUi
         il.InsertBefore(first, il.Create(OpCodes.Call, translate));
         changed.Add(m);
         log.Add("vita-ui: " + m.FullName + " calls MrbVitaUi.TranslateIconArgs(ref key, ref category)");
+        return 1;
+    }
+
+    static int HookLanguageGetData(ModuleDefinition module, TypeReference vitaUi,
+                                   HashSet<MethodDefinition> changed, List<string> log, List<string> errors)
+    {
+        TypeDefinition t = module.GetType("Language");
+        MethodDefinition m = t == null ? null : t.Methods.SingleOrDefault(x =>
+            x.Name == "GetData" && x.Parameters.Count == 1 &&
+            x.Parameters[0].ParameterType.FullName == "System.String" && x.HasBody);
+        if (m == null || m.ReturnType.FullName != "System.String")
+        {
+            errors.Add("vita-ui: NO MATCH (Language::GetData(string))");
+            return 0;
+        }
+        var translate = new MethodReference("TranslateLanguageKey", module.TypeSystem.Void, vitaUi) { HasThis = false };
+        translate.Parameters.Add(new ParameterDefinition(new ByReferenceType(module.TypeSystem.String)));
+
+        ILProcessor il = m.Body.GetILProcessor();
+        Instruction first = m.Body.Instructions[0];
+        il.InsertBefore(first, il.Create(OpCodes.Ldarga, m.Parameters[0]));
+        il.InsertBefore(first, il.Create(OpCodes.Call, translate));
+        changed.Add(m);
+        log.Add("vita-ui: " + m.FullName + " calls MrbVitaUi.TranslateLanguageKey(ref key)");
         return 1;
     }
 
