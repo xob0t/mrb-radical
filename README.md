@@ -16,6 +16,8 @@ python -I radical/run.py --compare work/check/unity6-<stamp>   # the route in ra
 
 There are no game files in this repository. You bring your own copy of Mother Russia Bleeds, and the pipeline only reads it.
 
+PS Vita packaging and runtime notes live in [docs/vita.md](docs/vita.md); native PS Vita trophy support (`MRBR00001_00`, fetched at build time from public Steam metadata) is documented in [docs/trophies.md](docs/trophies.md).
+
 ## Licence
 
 MIT ([LICENSE](LICENSE)).

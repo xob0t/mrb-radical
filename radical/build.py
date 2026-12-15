@@ -2,13 +2,19 @@
 pipeline (tools/recovered/build.py) and dn2cpp, into a GameAssembly.dll that radical.exe runs.
 
     python -I radical/build.py [options or stages forwarded to Radical's tools/recovered/build.py]
-    python -I radical/build.py --pack-only        # write the game pack only
+    python -I radical/build.py --pack-only                  # write the game pack only
+    python -I radical/build.py --export-trophies [DIR]      # export trophies.json + trophy_icons.zip
+    python -I radical/build.py --arch armv7 --no-trophies   # skip auto-generating/injecting TROPHY.TRP
 
 The game pack is radical/pack.json plus the build identity of the player it runs on. The player is this repo's own
 build, and every U0 rebuild changes its assemblies' bytes, so the pack's game.builds isn't kept in git: this script
 hashes the player's Managed/*.dll and writes the full pack to work/radical/pack/game-pack.json (paths in it point
 back here through ${MRB_RADICAL}). MRB_RADICAL_WORK replaces work/radical, so two builds (main's and a branch's) don't
 overwrite each other; the GameAssembly is then <MRB_RADICAL_WORK>/recovered-build/x64-dn2cpp/GameAssembly.dll. Radical's build identity check then holds the build to exactly those files.
+
+For `--arch armv7` builds that run the `vpk` stage (either default all stages or an explicit `vpk` stage), this
+wrapper automatically builds `TROPHY.TRP` via `tools/mrb_trophies.py` and forwards
+`--vita-trophy MRBR00001_00=<trp>` unless `--no-trophies` or an explicit `--vita-trophy` is passed.
 
 --pack, --work, --game and --backend are this wrapper's (work/radical, the player, dn2cpp) and are refused.
 Defaults: --arch x64, --backend dn2cpp. Builds run at idle priority (Windows).
@@ -29,6 +35,20 @@ import locate  # noqa: E402
 import paths  # noqa: E402
 
 RESERVED = ("pack", "work", "game", "backend")
+NP_COMM_ID = "MRBR00001_00"
+KNOWN_STAGES = frozenset(("tools", "recover", "repair", "link", "il2cpp", "package", "vpk"))
+# Boolean flags accepted by Radical's tools/recovered/build.py (every other --flag without '=' takes 1 value).
+FORWARDED_BOOL_FLAGS = frozenset((
+    "-h",
+    "--help",
+    "--api-version",
+    "--dn2cpp-trim-reflection",
+    "--dn2cpp-no-root-all",
+    "--dn2cpp-keep-ui-toolkit",
+    "--vita-test-controls",
+    "--vita-no-lto",
+    "--precompile-shaders",
+))
 
 
 def player() -> Path:
@@ -44,6 +64,13 @@ def work() -> Path:
     """This wrapper's work folder: work/radical, or MRB_RADICAL_WORK (a gate building main and a branch side by side)."""
     w = os.environ.get("MRB_RADICAL_WORK")
     return Path(w).resolve() if w else paths.work() / "radical"
+
+
+def trophies_dir() -> Path:
+    """Where auto-generated trophies live: <MRB_RADICAL_WORK>/trophies when isolated, else <repo>/work/trophies."""
+    if os.environ.get("MRB_RADICAL_WORK"):
+        return work() / "trophies"
+    return REPO / "work" / "trophies"
 
 
 def sha256(path: Path) -> str:
@@ -99,27 +126,150 @@ def reserved(args):
     return out
 
 
+def parse_wrapper_args(args):
+    """Strips wrapper-only flags (`--pack-only`, `--no-trophies`, `--export-trophies [DIR]`) from `args`."""
+    forwarded = []
+    pack_only = False
+    no_trophies = False
+    export_trophies = None
+    i = 0
+    while i < len(args):
+        a = args[i]
+        if a == "--":
+            forwarded.extend(args[i:])
+            break
+        if a == "--pack-only":
+            pack_only = True
+            i += 1
+        elif a == "--no-trophies":
+            no_trophies = True
+            i += 1
+        elif a == "--export-trophies":
+            if i + 1 < len(args) and not args[i + 1].startswith("-") and args[i + 1] not in KNOWN_STAGES:
+                export_trophies = args[i + 1]
+                i += 2
+            else:
+                export_trophies = ""
+                i += 1
+        elif a.startswith("--export-trophies="):
+            export_trophies = a.split("=", 1)[1]
+            i += 1
+        else:
+            forwarded.append(a)
+            i += 1
+    return forwarded, pack_only, no_trophies, export_trophies
+
+
+def has_vita_trophy(args) -> bool:
+    for a in args:
+        if a == "--":
+            break
+        if a == "--vita-trophy" or a.startswith("--vita-trophy="):
+            return True
+    return False
+
+
+def is_armv7_args(args) -> bool:
+    return any(a == "--arch=armv7" for a in args) or any(
+        args[i] == "--arch" and i + 1 < len(args) and args[i + 1] == "armv7" for i in range(len(args))
+    )
+
+
+def extract_stages(args) -> list[str]:
+    """Returns positional stage arguments from forwarded `tools/recovered/build.py` args."""
+    stages = []
+    i = 0
+    while i < len(args):
+        a = args[i]
+        if a == "--":
+            stages.extend(args[i + 1:])
+            break
+        if a.startswith("-"):
+            if "=" in a or a in FORWARDED_BOOL_FLAGS:
+                i += 1
+            else:
+                i += 2
+            continue
+        stages.append(a)
+        i += 1
+    return stages
+
+
+def want_trophies(forwarded_args, *, is_armv7: bool, no_trophies: bool) -> bool:
+    """True when this build should auto-generate TROPHY.TRP and forward `--vita-trophy`."""
+    if not is_armv7 or no_trophies or has_vita_trophy(forwarded_args):
+        return False
+    stages = extract_stages(forwarded_args)
+    return (not stages) or ("vpk" in stages)
+
+
+def build_trophy_pack(out_dir: Path, env: dict) -> Path:
+    """Generates `<out_dir>/TROPHY.TRP` via `tools/mrb_trophies.py build`."""
+    cmd = [sys.executable, "-I", str(REPO / "tools" / "mrb_trophies.py"), "build", "--out", str(out_dir)]
+    rc = subprocess.run(cmd, env=env).returncode
+    if rc != 0:
+        sys.exit(rc)
+    trp_path = out_dir / "TROPHY.TRP"
+    if not trp_path.is_file():
+        sys.exit(f"trophies build did not produce {trp_path}")
+    return trp_path
+
+
+def export_trophy_meta(out_dir: Path, env: dict) -> None:
+    """Exports `<out_dir>/trophies.json` and `<out_dir>/trophy_icons.zip` via `tools/mrb_trophies.py meta`."""
+    out_dir.mkdir(parents=True, exist_ok=True)
+    cmd = [
+        sys.executable,
+        "-I",
+        str(REPO / "tools" / "mrb_trophies.py"),
+        "meta",
+        "--out",
+        str(out_dir / "trophies.json"),
+        "--icons-zip",
+        str(out_dir / "trophy_icons.zip"),
+    ]
+    rc = subprocess.run(cmd, env=env).returncode
+    if rc != 0:
+        sys.exit(rc)
+
+
 def main(argv=None):
-    args = list(sys.argv[1:] if argv is None else argv)
+    raw_args = list(sys.argv[1:] if argv is None else argv)
+    args, pack_only, no_trophies, export_trophies = parse_wrapper_args(raw_args)
     bad = reserved(args)
     if bad:
         sys.exit(f"{', '.join(bad)}: set by this wrapper (work/radical, U0's player, dn2cpp)")
+    if no_trophies and has_vita_trophy(args):
+        sys.exit("--no-trophies conflicts with --vita-trophy")
+
+    if export_trophies is not None:
+        target_dir = Path(export_trophies).resolve() if export_trophies else trophies_dir()
+        export_trophy_meta(target_dir, dict(os.environ))
+        if not args and not pack_only:
+            return
+
     game = player()
     pack = write_pack(game)
-    if "--pack-only" in args:
+    if pack_only:
         print(pack / "game-pack.json")
         return
     if not any(a == "--arch" or a.startswith("--arch=") for a in args):
         args = ["--arch", "x64"] + args
-    is_armv7 = any(a == "--arch=armv7" for a in args) or any(
-        args[i] == "--arch" and i + 1 < len(args) and args[i + 1] == "armv7" for i in range(len(args))
-    )
+    is_armv7 = is_armv7_args(args)
     if is_armv7 and not any(a == "--vita-heap-mb" or a.startswith("--vita-heap-mb=") for a in args):
         args = args + ["--vita-heap-mb", "128"]
-    needs = ("pipeline", "port_helpers", "vita_target") if is_armv7 else ("pipeline", "port_helpers")
-    radical_root = locate.radical(needs=needs, exe=False)
-    env = dict(os.environ, MRB_RADICAL=str(HERE), MRB_CECIL=str(paths.cecil()))
+    auto_trophies = want_trophies(args, is_armv7=is_armv7, no_trophies=no_trophies)
+    needs = ["pipeline", "port_helpers"]
+    if is_armv7:
+        needs.append("vita_target")
+    if auto_trophies or has_vita_trophy(args):
+        needs.append("web_builder")
+    radical_root = locate.radical(needs=tuple(needs), exe=False)
+    env = dict(os.environ, MRB_RADICAL=str(HERE), MRB_CECIL=str(paths.cecil()), RADICAL_ROOT=str(radical_root))
     env.setdefault("RADICAL_BUILD_JOBS", "6")
+    if auto_trophies:
+        trp_path = build_trophy_pack(trophies_dir(), env)
+        args = args + ["--vita-trophy", f"{NP_COMM_ID}={trp_path}"]
     record = work() / "recovered" / "sources.json"
     record.parent.mkdir(parents=True, exist_ok=True)
     record.write_text(json.dumps(locate.sources(), indent=2) + "\n", encoding="utf-8")

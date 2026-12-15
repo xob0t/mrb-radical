@@ -14,7 +14,8 @@ RADICAL_ROOT=<radical> MRB_PLAYER=<u2 player> python -I tools/textures/build_pac
 RADICAL_ROOT=<radical> MRB_PLAYER=<u2 player> python -I scripts/vita/stage_data.py \
     --schemas <radical>/work/typetrees
 
-# 3. Build the ARMv7 VPK (the wrapper defaults --vita-heap-mb 128 for armv7)
+# 3. Build the ARMv7 VPK (the wrapper defaults --vita-heap-mb 128 and auto-builds TROPHY.TRP for vpk;
+#    pass --no-trophies to omit trophies or --vita-trophy MRBR00001_00=<trp> to supply your own)
 RADICAL_ROOT=<radical> MRB_PLAYER=<u2 player> python -I radical/build.py \
     --arch armv7 --dn2cpp-trim-reflection --precompile-shaders
 
@@ -81,6 +82,10 @@ MRB's own shaders live in `radical/cg/cg-programs.txt` (51 entries, 36 fresh `.c
 - Colorful camera image effects: `Brightness Contrast Gamma`, `Grayscale`, `RGB Split`, `Levels`, `LensDistortionBlur` (4-tap radial lens distortion blur), `Wiggle` (passes 0–1), `Lookup Filter 2D` (passes 0–7, used on Vita since `supports3DTextures = false`), plus passthroughs for `Lookup Filter 3D` (passes 0–3), `Glitch` (passes 0–4), and `Analog TV` (passes 0–3)
 
 All `190` Vita Cg variants precompile cleanly into `app0:shader-cache.bin` (`0.15 MiB`, `0` compile failures) so `libshacccg.suprx` is not loaded at run time (`0` runtime shader misses, `0` `drawn with no Cg program` warnings across the entire game).
+
+## Trophies
+
+Native PS Vita trophy support (`MRBR00001_00`, 1 Platinum + 33 trophies from Steam app `361300`) is wired through `tools/mrb_trophies.py`, `trophies.lock`, `radical/compat/MrbTrophies.cs`, and `radical/passes/Platform.cs`. On `--arch armv7` VPK builds, `radical/build.py` automatically builds `work/trophies/TROPHY.TRP` and passes `--vita-trophy MRBR00001_00=<trp>` (use `--no-trophies` to opt out, or `--export-trophies` to export `trophies.json` + `trophy_icons.zip`). Retail PS Vita consoles require the NoTrpDrm taiHEN plugin; see [docs/trophies.md](trophies.md).
 
 ## Input
 
