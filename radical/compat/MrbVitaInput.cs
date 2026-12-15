@@ -234,6 +234,8 @@ namespace MrbRadical
         {
             int frame = Time.frameCount;
             if (frame == s_BackTouchFrame) return;
+            if (s_BackTouchFrame >= 0 && frame != s_BackTouchFrame + 1)
+                s_ValidBackFingerMask = 0u;
             s_BackTouchFrame = frame;
 
             EnsureDeadzoneLoaded();

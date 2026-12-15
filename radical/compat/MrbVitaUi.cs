@@ -47,6 +47,7 @@ namespace MrbRadical
         static readonly bool s_Enabled = InitEnabled();
         static int s_LastMenuInstanceId;
         static int s_LastPauseInstanceId;
+        static int s_LastDeadzoneStepFrame = -1;
         static bool s_AllowBotJoin;
 
         static bool InitEnabled()
@@ -357,6 +358,9 @@ namespace MrbRadical
         static void StepMenuBackTouchDeadzone(Menu menu, int dir)
         {
             if (!s_Enabled || menu == null) return;
+            int frame = Time.frameCount;
+            if (frame == s_LastDeadzoneStepFrame) return;
+            s_LastDeadzoneStepFrame = frame;
             MrbVitaInput.StepBackTouchDeadzone(dir);
             menu.PlaySound(Soundbank.navigate_sound);
             SyncMenuBackTouchOption(menu);
@@ -365,6 +369,9 @@ namespace MrbRadical
         static void StepPauseBackTouchDeadzone(PauseMenu pm, int dir)
         {
             if (!s_Enabled || pm == null) return;
+            int frame = Time.frameCount;
+            if (frame == s_LastDeadzoneStepFrame) return;
+            s_LastDeadzoneStepFrame = frame;
             MrbVitaInput.StepBackTouchDeadzone(dir);
             pm.PlaySound(Soundbank.navigate_sound);
             SyncPauseBackTouchOption(pm);
