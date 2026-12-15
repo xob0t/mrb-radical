@@ -28,8 +28,11 @@
 //      - GameManager.GetButtonName normalizes non-keyboard player > 1 lookups to player 1 so hidden/bot slot
 //        InputSprites resolve cleanly via P1's Vita pad instead of missing keyboard keys.
 //      - Iconbank.CheckCategory forces Category.SONY; Iconbank.GetIcon translates Rewired's Xbox One template
-//        element names ("A", "B", "X", "Y", "Left Shoulder", "Right Shoulder", "Start"/"Menu", etc.) to
-//        Iconbank's Category.SONY keys ("Cross", "Circle", "Square", "Triangle", "L1", "R1", "Options", etc.).
+//        element names ("A", "B", "X", "Y", "Left Shoulder", "Right Shoulder", etc.) to Iconbank's Category.SONY
+//        keys ("Cross", "Circle", "Square", "Triangle", "L1", "R1", etc.), while routing "Start"/"Menu"/"Options"
+//        to Category.XBOX / "Start" (Start.png) instead of PS4's Options pill sprite (Options.png).
+//      - Language.GetData remaps "PRESS_OPTIONS" to "PRESS_START" so the loading screen prompt uses the PS Vita
+//        START button across all languages instead of PS4's OPTIONS label.
 using System;
 using System.Runtime.CompilerServices;
 using Rewired;
@@ -378,6 +381,12 @@ namespace MrbRadical
                 pm.event_system.SetSelectedGameObject(pm.controls);
         }
 
+        public static void TranslateLanguageKey(ref string key)
+        {
+            if (s_Enabled && string.Equals(key, "PRESS_OPTIONS", StringComparison.Ordinal))
+                key = "PRESS_START";
+        }
+
         public static void FixIconCategory(Iconbank bank)
         {
             if (!s_Enabled || bank == null) return;
@@ -386,7 +395,17 @@ namespace MrbRadical
 
         public static void TranslateIconArgs(ref string key, ref Iconbank.Category category)
         {
-            if (!s_Enabled || category != Iconbank.Category.NONE) return;
+            if (!s_Enabled) return;
+            if (category == Iconbank.Category.SONY)
+            {
+                if (key == "Options" || key == "Start" || key == "Menu")
+                {
+                    key = "Start";
+                    category = Iconbank.Category.XBOX;
+                }
+                return;
+            }
+            if (category != Iconbank.Category.NONE) return;
             category = Iconbank.Category.SONY;
             if (key == null) return;
             switch (key)
@@ -402,7 +421,11 @@ namespace MrbRadical
                 case "Right Trigger":
                 case "Right Trigger +": key = "R2 +"; break;
                 case "Start":
-                case "Menu": key = "Options"; break;
+                case "Menu":
+                case "Options":
+                    key = "Start";
+                    category = Iconbank.Category.XBOX;
+                    break;
                 case "View": key = "Right Stick Button"; break;
             }
         }
