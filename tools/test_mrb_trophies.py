@@ -6,6 +6,7 @@ import importlib.util
 import io
 import json
 import math
+import os
 import re
 import sys
 import tempfile
@@ -287,17 +288,17 @@ class TrpBuildVerifyDumpMetaTest(unittest.TestCase):
                 }
                 pcts[key] = float(tid)
                 if tid <= 16:
-                    (icons_dir / f"{key}.png").write_bytes(_make_png((64, 64), (tid * 7 % 256, 80, 120)))
+                    (icons_dir / f"{key}.png").write_bytes(_make_sample_png((64, 64), (tid * 7 % 256, 80, 120, 255)))
             (custom_cache / "steam_achievements.json").write_text(
                 json.dumps({"app_id": 361300, "achievements": achs, "percentages": pcts, "banner_urls": []}),
                 encoding="utf-8",
             )
-            (custom_cache / "store_banner.jpg").write_bytes(_make_png((320, 176), (50, 20, 20)))
+            (custom_cache / "store_banner.jpg").write_bytes(_make_sample_png((320, 176), (50, 20, 20, 255)))
 
             fetched_urls = []
             def fake_http_get(url: str) -> bytes:
                 fetched_urls.append(url)
-                return _make_png((64, 64), (200, 100, 50))
+                return _make_sample_png((64, 64), (200, 100, 50, 255))
 
             with mock.patch.object(mrb_trophies, "_http_get", side_effect=fake_http_get):
                 out_json = Path(td) / "meta" / "trophies.json"
