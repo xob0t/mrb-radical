@@ -398,7 +398,10 @@ def fetch_steam_cache(
         if dst.is_file() and dst.stat().st_size > 0 and not force:
             continue
         url = icon_file if icon_file.startswith("http") else f"{STEAM_ICON_BASE}/{icon_file}"
-        _atomic_write_bytes(dst, http_get(url))
+        icon_bytes = http_get(url)
+        if not icon_bytes:
+            raise ValueError(f"Steam returned empty icon response for {api_name} ({url})")
+        _atomic_write_bytes(dst, icon_bytes)
         downloaded_icons += 1
 
     banner_path = resolved_cache / "store_banner.jpg"
@@ -716,11 +719,11 @@ def _resolve_trophy_set(
     for item in trophies[1:]:
         tid = item["id"]
         icon_file = _find_cached_icon(icons_dir, item["key"])
-        if icon_file is None and not offline:
+        raw_icon = icon_file.read_bytes() if (icon_file is not None and icon_file.stat().st_size > 0) else None
+        if not raw_icon and not offline:
             raise ValueError(
-                f"missing cached icon for {item['key']} in {icons_dir}; re-run online fetch or pass --offline"
+                f"missing or empty cached icon for {item['key']} in {icons_dir}; re-run online fetch or pass --offline"
             )
-        raw_icon = icon_file.read_bytes() if icon_file is not None else None
         trophy_pngs[tid] = render_trophy_icon(raw_icon, tid=tid, grade=item["ttype"])
 
     grade_counts = {g: sum(1 for t in trophies if t["ttype"] == g) for g in ("P", "G", "S", "B")}

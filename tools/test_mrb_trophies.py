@@ -310,6 +310,14 @@ class TrpBuildVerifyDumpMetaTest(unittest.TestCase):
             for _, key in locked:
                 self.assertTrue((icons_dir / f"{key}.png").is_file())
 
+            # An empty HTTP icon response must fail instead of writing a 0-byte file and falling back to a placeholder.
+            missing_key = locked[-1][1]
+            (icons_dir / f"{missing_key}.png").unlink()
+            with mock.patch.object(mrb_trophies, "_http_get", return_value=b""):
+                with self.assertRaisesRegex(ValueError, "empty icon response"):
+                    mrb_trophies.export_meta(out_path=Path(td) / "meta" / "fail.json", cache_dir=custom_cache, offline=False)
+            self.assertFalse((icons_dir / f"{missing_key}.png").exists())
+
     def test_verify_rejects_inconsistent_sfm_and_abnormal_pubcmd_exit(self):
         from unittest import mock
         with tempfile.TemporaryDirectory() as td:

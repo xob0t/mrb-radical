@@ -43,17 +43,19 @@ Resolved PNGs are written under `work/trophies/resolved/` at build time (never c
 ## CLI usage
 
 ```powershell
+$env:RADICAL_ROOT = "<radical>"
+
 # 1. Fetch public Steam metadata, global unlock percentages, icons, and store banner
 python -I tools/mrb_trophies.py fetch
 
 # 2. Build work/trophies/TROPHY.TRP and work/trophies/trophies.tsv
-RADICAL_ROOT=<radical> python -I tools/mrb_trophies.py build
+python -I tools/mrb_trophies.py build
 
 # 3. Verify container, SFM/PNG integrity, and Sony psp2pubcmd (when installed)
-RADICAL_ROOT=<radical> python -I tools/mrb_trophies.py verify
+python -I tools/mrb_trophies.py verify
 
 # Inspect or extract a TRP archive
-RADICAL_ROOT=<radical> python -I tools/mrb_trophies.py dump work/trophies/TROPHY.TRP --extract work/trophies/dump
+python -I tools/mrb_trophies.py dump work/trophies/TROPHY.TRP --extract work/trophies/dump
 
 # Export trophies.json + same-origin trophy_icons.zip (for web-builder / inspection)
 python -I tools/mrb_trophies.py meta --out work/trophies/trophies.json --icons-zip work/trophies/trophy_icons.zip
