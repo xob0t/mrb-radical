@@ -125,6 +125,16 @@ namespace MrbRadical
         static bool s_UiGuards = true;
         static bool s_AudioIdle = true;
         static readonly bool s_VitaFastBerserk = InitVitaFastBerserk();
+        static GlitchEffect s_SuppressedGlitch;
+        static GlitchEffect s_LastGlitchInstance;
+        static bool s_SuppressedGlitchActive;
+        static bool s_SuppressedWasPaused;
+        static float s_GlitchUp;
+        static float s_GlitchDown;
+        static float s_Flicker;
+        static float s_GlitchUpTime = 0.05f;
+        static float s_GlitchDownTime = 0.05f;
+        static float s_FlickerTime = 0.5f;
 
         static bool InitVitaFastBerserk()
         {
@@ -541,6 +551,10 @@ namespace MrbRadical
             s_AudioPitchCache.Clear();
             s_AudioVolumeCache.Clear();
             ResetTimerTextCache();
+            s_SuppressedGlitch = null;
+            s_LastGlitchInstance = null;
+            s_SuppressedGlitchActive = false;
+            s_SuppressedWasPaused = false;
             if (scene == s_WallScene) s_Walls = null;
         }
 
@@ -1133,12 +1147,105 @@ namespace MrbRadical
         }
         // On Vita (MRB_VITA_FAST_BERSERK, default ON on Vita / OFF on PC), skip enabling GlitchEffect during
         // Berserk when displacementMap is null (true in all 45 MRB scenes), avoiding an extra full-resolution
-        // 960x540 render target pass (~2.83 ms GPU) while preserving ColorCorrectionRamp and LensDistortionBlur.
+        // 960x540 render target pass (~2.83 ms GPU) while preserving ColorCorrectionRamp, LensDistortionBlur,
+        // and GlitchEffect's exact shared UnityEngine.Random draws + timer progression.
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public static bool EnableBerserkGlitch(GlitchEffect g)
         {
-            if (!s_VitaFastBerserk) return true;
-            return g != null && g.displacementMap != null;
+            if (!s_VitaFastBerserk || (g != null && g.displacementMap != null))
+            {
+                s_SuppressedGlitchActive = false;
+                s_SuppressedWasPaused = false;
+                return true;
+            }
+            if (g != null)
+            {
+                if (!object.ReferenceEquals(s_LastGlitchInstance, g))
+                {
+                    s_LastGlitchInstance = g;
+                    s_GlitchUp = 0f;
+                    s_GlitchDown = 0f;
+                    s_Flicker = 0f;
+                    s_GlitchUpTime = 0.05f;
+                    s_GlitchDownTime = 0.05f;
+                    s_FlickerTime = 0.5f;
+                }
+                s_SuppressedGlitch = g;
+                s_SuppressedGlitchActive = true;
+                s_SuppressedWasPaused = false;
+            }
+            return false;
+        }
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public static void ClearBerserkGlitch(GlitchEffect g)
+        {
+            if (object.ReferenceEquals(g, s_SuppressedGlitch) || s_SuppressedGlitch == null)
+            {
+                s_SuppressedGlitchActive = false;
+                s_SuppressedWasPaused = false;
+            }
+        }
+
+        // Mirrors GlitchEffect.OnRenderImage's timer updates and UnityEngine.Random calls on CPU during
+        // LensDistortionBlur.OnRenderImage (same camera, same render pass) so AI/gameplay RNG stays bit-exact.
+        public static void StepSuppressedBerserkGlitch()
+        {
+            if (!s_SuppressedGlitchActive) return;
+            GlitchEffect g = s_SuppressedGlitch;
+            if (g == null || g.enabled)
+            {
+                s_SuppressedGlitchActive = false;
+                s_SuppressedWasPaused = false;
+                return;
+            }
+            if (GameManager.IsPaused())
+            {
+                s_SuppressedWasPaused = true;
+                return;
+            }
+            if (s_SuppressedWasPaused)
+            {
+                s_SuppressedWasPaused = false;
+                if (!GameManager.berserk_playing)
+                {
+                    s_SuppressedGlitchActive = false;
+                    return;
+                }
+            }
+            float intensity = g.intensity;
+            float delta = GameManager.delta;
+            s_GlitchUp += delta * intensity;
+            s_GlitchDown += delta * intensity;
+            s_Flicker += delta * intensity;
+            if (s_Flicker > s_FlickerTime)
+            {
+                UnityEngine.Random.Range(-3f, 3f);
+                s_Flicker = 0f;
+                s_FlickerTime = UnityEngine.Random.value;
+            }
+            if (s_GlitchUp > s_GlitchUpTime)
+            {
+                if (UnityEngine.Random.value < 0.1f * intensity)
+                    UnityEngine.Random.Range(0f, 1f);
+                s_GlitchUp = 0f;
+                s_GlitchUpTime = UnityEngine.Random.value / 10f;
+            }
+            if (s_GlitchDown > s_GlitchDownTime)
+            {
+                if (UnityEngine.Random.value < 0.1f * intensity)
+                    UnityEngine.Random.Range(0f, 1f);
+                s_GlitchDown = 0f;
+                s_GlitchDownTime = UnityEngine.Random.value / 10f;
+            }
+            if ((double)UnityEngine.Random.value < 0.05 * (double)intensity)
+            {
+                float r0 = UnityEngine.Random.value;
+                float r1 = UnityEngine.Random.value;
+                float r2 = UnityEngine.Random.value;
+                float r3 = UnityEngine.Random.value;
+                if (r0 + r1 + r2 + r3 < -1f) s_Flicker = 0f;
+            }
         }
     }
 }
