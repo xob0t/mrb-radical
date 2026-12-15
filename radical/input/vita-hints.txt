@@ -1,0 +1,26 @@
+# With -mrb-story 'Level 1-1' -mrb-skip -mrb-seed 1986, walk up to the first
+# door, punch through it and stop in the corridor for the Life hint at f890.
+# The same pad connection works for loading tips (capture before f550).
+frame -1 connect joystick1 "PS Vita"
+frame 550 axis joystick1 0 1.0
+frame 675 button joystick1 2 down
+frame 678 button joystick1 2 up
+frame 689 button joystick1 2 down
+frame 692 button joystick1 2 up
+frame 703 button joystick1 2 down
+frame 706 button joystick1 2 up
+frame 717 button joystick1 2 down
+frame 720 button joystick1 2 up
+frame 731 button joystick1 2 down
+frame 734 button joystick1 2 up
+frame 745 button joystick1 2 down
+frame 748 button joystick1 2 up
+frame 759 button joystick1 2 down
+frame 762 button joystick1 2 up
+frame 773 button joystick1 2 down
+frame 776 button joystick1 2 up
+frame 787 button joystick1 2 down
+frame 790 button joystick1 2 up
+frame 801 button joystick1 2 down
+frame 804 button joystick1 2 up
+frame 812 axis joystick1 0 0.0

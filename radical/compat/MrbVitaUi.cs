@@ -28,7 +28,7 @@
 //        InputSprites resolve cleanly via P1's Vita pad instead of missing keyboard keys.
 //      - Iconbank.CheckCategory forces Category.SONY; Iconbank.GetIcon translates Rewired's Xbox One template
 //        element names ("A", "B", "X", "Y", "Left Shoulder", "Right Shoulder", etc.) to Iconbank's Category.SONY
-//        keys ("Cross", "Circle", "Square", "Triangle", "L1", "R1", etc.), while routing "Start"/"Menu"/"Options"
+//        keys for face buttons and directions, supplies Vita shoulder and touch art, and routes "Start"/"Menu"/"Options"
 //        to Category.XBOX / "Start" (Start.png) instead of PS4's Options pill sprite (Options.png).
 //      - Language.GetData remaps "PRESS_OPTIONS" to "PRESS_START" so the loading screen prompt uses the PS Vita
 //        START button across all languages instead of PS4's OPTIONS label.
@@ -454,41 +454,44 @@ namespace MrbRadical
             bank.input_category = Iconbank.Category.SONY;
         }
 
-        public static void TranslateIconArgs(ref string key, ref Iconbank.Category category)
+        // A null result continues through the game's dictionary with the translated arguments.
+        public static Sprite TranslateIconArgs(ref string key, ref Iconbank.Category category)
         {
-            if (!s_Enabled) return;
-            if (category == Iconbank.Category.SONY)
-            {
-                if (key == "Options" || key == "Start" || key == "Menu")
-                {
-                    key = "Start";
-                    category = Iconbank.Category.XBOX;
-                }
-                return;
-            }
-            if (category != Iconbank.Category.NONE) return;
+            if (!s_Enabled || (category != Iconbank.Category.NONE && category != Iconbank.Category.SONY))
+                return null;
+
             category = Iconbank.Category.SONY;
-            if (key == null) return;
             switch (key)
             {
                 case "A": key = "Cross"; break;
                 case "B": key = "Circle"; break;
                 case "X": key = "Square"; break;
                 case "Y": key = "Triangle"; break;
-                case "Left Shoulder": key = "L1"; break;
-                case "Right Shoulder": key = "R1"; break;
+                case "Left Shoulder":
+                case "L1": return MrbVitaIcons.Get(MrbVitaIcons.Prompt.L);
+                case "Right Shoulder":
+                case "R1": return MrbVitaIcons.Get(MrbVitaIcons.Prompt.R);
                 case "Left Trigger":
-                case "Left Trigger +": key = "L2 +"; break;
+                case "Left Trigger +":
+                case "L2":
+                case "L2 +": return MrbVitaIcons.Get(MrbVitaIcons.Prompt.LeftTouch);
                 case "Right Trigger":
-                case "Right Trigger +": key = "R2 +"; break;
+                case "Right Trigger +":
+                case "R2":
+                case "R2 +": return MrbVitaIcons.Get(MrbVitaIcons.Prompt.RightTouch);
+                case "View":
+                case "Right Stick Button":
+                case "R3":
+                    return MrbVitaIcons.Get(MrbVitaInput.BackTouchDeadzonePercent < 0
+                        ? MrbVitaIcons.Prompt.Select : MrbVitaIcons.Prompt.BackTouch);
                 case "Start":
                 case "Menu":
                 case "Options":
                     key = "Start";
                     category = Iconbank.Category.XBOX;
                     break;
-                case "View": key = "Right Stick Button"; break;
             }
+            return null;
         }
     }
 }
