@@ -17,7 +17,7 @@
 //  16. PauseMenu::CancelControlsPanel(): redirects to MrbVitaUi.ClosePauseControls(this).
 //  17. Toolbox::ResizeScreen(): early-returns when Enabled.
 //  18. Iconbank::CheckCategory(): calls MrbVitaUi.FixIconCategory(this) at every return (forces Category.SONY).
-//  19. Iconbank::GetIcon(string, Iconbank.Category, int): calls MrbVitaUi.TranslateIconArgs(ref key, ref category).
+//  19. Iconbank::GetIcon(string, Iconbank.Category, int): returns a Vita sprite or continues with translated arguments.
 //  20. Language::GetData(string): calls MrbVitaUi.TranslateLanguageKey(ref key) (remaps PRESS_OPTIONS -> PRESS_START).
 //  21. Menu::Update(): calls MrbVitaUi.SyncMenuBackTouchOption(this) right after display_panel init (and language switch).
 //  22. Menu::SwitchOptions(GameObject, int): delegates display row to MrbVitaUi.TrySwitchMenuOption(this, go, dir).
@@ -382,13 +382,14 @@ static class VitaUi
             x.Name == "GetIcon" && x.Parameters.Count == 3 &&
             x.Parameters[0].ParameterType.FullName == "System.String" &&
             x.Parameters[1].ParameterType.Name == "Category" &&
-            x.Parameters[2].ParameterType.FullName == "System.Int32" && x.HasBody);
+            x.Parameters[2].ParameterType.FullName == "System.Int32" &&
+            x.ReturnType.FullName == "UnityEngine.Sprite" && x.HasBody);
         if (m == null || cat == null)
         {
             errors.Add("vita-ui: NO MATCH (Iconbank::GetIcon(string, Category, int))");
             return 0;
         }
-        var translate = new MethodReference("TranslateIconArgs", module.TypeSystem.Void, vitaUi) { HasThis = false };
+        var translate = new MethodReference("TranslateIconArgs", m.ReturnType, vitaUi) { HasThis = false };
         translate.Parameters.Add(new ParameterDefinition(new ByReferenceType(module.TypeSystem.String)));
         translate.Parameters.Add(new ParameterDefinition(new ByReferenceType(cat)));
 
@@ -397,8 +398,13 @@ static class VitaUi
         il.InsertBefore(first, il.Create(OpCodes.Ldarga, m.Parameters[0]));
         il.InsertBefore(first, il.Create(OpCodes.Ldarga, m.Parameters[1]));
         il.InsertBefore(first, il.Create(OpCodes.Call, translate));
+        Instruction fallback = il.Create(OpCodes.Pop);
+        il.InsertBefore(first, il.Create(OpCodes.Dup));
+        il.InsertBefore(first, il.Create(OpCodes.Brfalse, fallback));
+        il.InsertBefore(first, il.Create(OpCodes.Ret));
+        il.InsertBefore(first, fallback);
         changed.Add(m);
-        log.Add("vita-ui: " + m.FullName + " calls MrbVitaUi.TranslateIconArgs(ref key, ref category)");
+        log.Add("vita-ui: " + m.FullName + " returns MrbVitaUi.TranslateIconArgs when non-null");
         return 1;
     }
 

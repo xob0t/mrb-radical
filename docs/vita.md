@@ -100,6 +100,21 @@ Radical's Vita input backend exposes the built-in pad as joystick 1 named `"PS V
 
 `radical/passes/Platform.cs` redirects `UnityEngine.Input.GetJoystickNames()` calls inside `Rewired_Core` to `MrbRadical.MrbVitaInput.GetJoystickNames()` (`radical/compat/MrbVitaInput.cs`), which maps `"PS Vita"` to `"Controller (Xbox One For Windows)"` so every physical Vita control routes through Rewired's Xbox One Gamepad template (and stays testable on PC with input scripts).
 
+### Button prompts
+
+In Vita UI mode, `Iconbank.GetIcon` supplies the same sprites to the tutorial signs, floating hints, dialogue and loading tips. The port draws L and R for the shoulders, green left and red right front touch for Life and Berserk, and a dotted rear panel for Taunt. When back touch is off, Taunt shows SELECT. Face buttons, the D-pad and START still use the game's sprites.
+
+`MrbVitaIcons` uses the Sony sprite sizes (84×56 for shoulders, 84×92 for triggers, 84×88 for stick click), centered at 100 pixels per unit. Keep these dimensions when editing the art. `InputSprite` assigns world sprites directly, UI images call `SetNativeSize()`, and `PlayerHint` sizes the bubble from the sprite bounds.
+
+For a headless PC check, set `MRB_VITA_UI=1` and `RADICAL_FIXED_DISPLAY=960x544` and run
+
+```
+python -I radical/run.py --play "-mrb-story 'Level 1-1' -mrb-skip -mrb-seed 1986" --input radical/input/vita-hints.txt --frames 960 --shots-at 890,900
+python -I radical/run.py --play "-mrb-story 'Level 2-1' -mrb-no-press -mrb-seed 13" --input radical/input/vita-hints.txt --frames 200 --shots-at 190
+```
+
+The first run shows the syringe and left touch above Sergei. The second shows Taunt. Repeat it with `MRB_VITA_BACK_TOUCH_DEADZONE=OFF` for SELECT, or change the seed to 2 for L, 20 for R with Triangle, or 50 for right touch with Circle. Use `MRB_VITA_UI=0` to compare the original PC prompts.
+
 ## Verified Vita3K results
 
 Build (`radical` `8b7e6eac`, U2 player): `work/radical/recovered-build/armv7-dn2cpp/vpk/radical_vita_game.vpk` (`11.3 MiB`, `eboot.bin` `11.4 MiB`, `.text` `10.4 MiB`, `.rodata` `13.9 MiB`, `.data+.bss` `1.1 MiB`, `190` precompiled GXP blobs in `0.15 MiB` `shader-cache.bin`).
