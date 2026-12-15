@@ -15,7 +15,7 @@ REPO = Path(__file__).resolve().parents[1]
 
 # The Radical API versions this repo is written for (Radical's tools/api.json). port_helpers: this file loads
 # tools/port_locate.py, and the pack takes Radical's repair engine (no toolchain.engine).
-API = {"pipeline": 4, "run_harness": 3, "vita_target": 10, "texture_subst": 3, "port_helpers": 1}
+API = {"pipeline": 4, "run_harness": 3, "vita_target": 10, "texture_subst": 3, "web_builder": 6, "port_helpers": 1}
 
 
 def _radical_root():

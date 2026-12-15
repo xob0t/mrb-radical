@@ -15,6 +15,8 @@
 //     game's own folder would then read and overwrite the real game's save there. The File.Open calls go to
 //     MrbSaves.Open, which puts a relative path under Application.persistentDataPath (Radical's sandbox on PC, the
 //     app's data folder on the Vita), whatever the working directory.
+//   - Toolbox.SetAchievement and Toolbox.CheckAchievements forward unlocks and save-load syncs to
+//     MrbRadical.MrbTrophies (radical/compat/MrbTrophies.cs) -> Radical.Trophy.Unlock before any Steam guard.
 using System.Collections.Generic;
 using System.Linq;
 using Mono.Cecil;
@@ -32,7 +34,10 @@ static class Platform
             n += SteamLayouts(module, log, errors);
         }
         if (module.Assembly.Name.Name == "MRB.Game")
+        {
             n += Saves(module, changed, log, errors);
+            n += Trophies(module, changed, log, errors);
+        }
         if (module.Assembly.Name.Name == "Rewired_Core")
             n += VitaJoystickNames(module, changed, log, errors);
         PlatformStubs.CheckStacks(changed, "platform", errors);
@@ -125,6 +130,63 @@ static class Platform
             changed.Add(m);
             n += hits;
         }
+        return n;
+    }
+
+    static int Trophies(ModuleDefinition module, HashSet<MethodDefinition> changed, List<string> log, List<string> errors)
+    {
+        TypeDefinition toolbox = module.GetType("Toolbox");
+        if (toolbox == null) { errors.Add("platform trophies: NO MATCH (no Toolbox)"); return 0; }
+        AssemblyNameReference scope = module.AssemblyReferences.FirstOrDefault(a => a.Name == Compat);
+        if (scope == null)
+        {
+            scope = new AssemblyNameReference(Compat, new System.Version(0, 0, 0, 0));
+            module.AssemblyReferences.Add(scope);
+        }
+        var trophies = new TypeReference(Compat, "MrbTrophies", module, scope);
+        int n = 0;
+
+        MethodDefinition setAch = toolbox.Methods.SingleOrDefault(
+            x => x.Name == "SetAchievement" && x.IsStatic && x.Parameters.Count == 2
+                && x.Parameters[0].ParameterType.FullName == "GameAchievements/AchievementType"
+                && x.Parameters[1].ParameterType.FullName == "System.Boolean");
+        if (setAch == null || !setAch.HasBody)
+        {
+            errors.Add("platform trophies: NO MATCH (Toolbox.SetAchievement(GameAchievements.AchievementType, bool))");
+        }
+        else
+        {
+            var unlock = new MethodReference("Unlock", module.TypeSystem.Void, trophies) { HasThis = false };
+            unlock.Parameters.Add(new ParameterDefinition(setAch.Parameters[0].ParameterType));
+            ILProcessor il = setAch.Body.GetILProcessor();
+            Instruction first = setAch.Body.Instructions[0];
+            il.InsertBefore(first, il.Create(OpCodes.Ldarg_0));
+            il.InsertBefore(first, il.Create(OpCodes.Call, unlock));
+            changed.Add(setAch);
+            log.Add("platform trophies: Toolbox.SetAchievement -> " + Compat + ".MrbTrophies.Unlock");
+            n++;
+        }
+
+        MethodDefinition checkAch = toolbox.Methods.SingleOrDefault(
+            x => x.Name == "CheckAchievements" && !x.IsStatic && x.Parameters.Count == 1
+                && x.Parameters[0].ParameterType.FullName == "System.Collections.Generic.Dictionary`2<GameAchievements/AchievementType,System.Boolean>");
+        if (checkAch == null || !checkAch.HasBody)
+        {
+            errors.Add("platform trophies: NO MATCH (Toolbox.CheckAchievements(Dictionary<GameAchievements.AchievementType, bool>))");
+        }
+        else
+        {
+            var sync = new MethodReference("Sync", module.TypeSystem.Void, trophies) { HasThis = false };
+            sync.Parameters.Add(new ParameterDefinition(checkAch.Parameters[0].ParameterType));
+            ILProcessor il = checkAch.Body.GetILProcessor();
+            Instruction first = checkAch.Body.Instructions[0];
+            il.InsertBefore(first, il.Create(OpCodes.Ldarg_1));
+            il.InsertBefore(first, il.Create(OpCodes.Call, sync));
+            changed.Add(checkAch);
+            log.Add("platform trophies: Toolbox.CheckAchievements -> " + Compat + ".MrbTrophies.Sync");
+            n++;
+        }
+
         return n;
     }
 
