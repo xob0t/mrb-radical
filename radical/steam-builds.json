@@ -1,0 +1,26 @@
+{
+  "format": 1,
+  "app_id": 361300,
+  "exe": "Mother Russia Bleeds.exe",
+  "data_dir": "Mother Russia Bleeds_Data",
+  "managed_dir": "Mother Russia Bleeds_Data/Managed",
+  "key_files": [
+    "Mother Russia Bleeds_Data/Managed/Assembly-CSharp.dll",
+    "Mother Russia Bleeds_Data/Managed/Assembly-CSharp-firstpass.dll",
+    "Mother Russia Bleeds_Data/Managed/Rewired_Core.dll",
+    "Mother Russia Bleeds_Data/Managed/UnityEngine.UI.dll"
+  ],
+  "builds": [
+    {
+      "name": "Steam build 1390163",
+      "files": {
+        "Mother Russia Bleeds.exe": "23f33adf0ca79607ef103dcc7dcab9344aae41abb25d61deed0fd0722c1fc044",
+        "Mother Russia Bleeds_Data/globalgamemanagers": "5fcef9e375b84492879102d64c2d80ff9179d14777f7f0ed11ab7db37a979bd6",
+        "Mother Russia Bleeds_Data/Managed/Assembly-CSharp.dll": "903b5fb5378c6a09da97263436c344cd111b28511053698579367be62fb41390",
+        "Mother Russia Bleeds_Data/Managed/Assembly-CSharp-firstpass.dll": "16c424b236a03d73f38bd544b23c0e460d5840eca74ca1f7c90bd96ed0eedb55",
+        "Mother Russia Bleeds_Data/Managed/Rewired_Core.dll": "7860e2f0d0574caf5c1b4d64636971b7b304d3c5369eab5e076e09bda523d454",
+        "Mother Russia Bleeds_Data/Managed/UnityEngine.UI.dll": "4e269761fc9caca117eeb5afc9f4bf07bf0c60104574ee48815d5514353c0807"
+      }
+    }
+  ]
+}

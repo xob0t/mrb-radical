@@ -6,7 +6,8 @@ Adapted from xob0t/rubinite-radical (MIT, (c) 2026 xob0t) tools/textures/build_p
         [--game <player>] [--out work/textures/pack] [--jobs N] [--only REGEX] [--no-lz4]
 
 Reads every non-readable Texture2D in the Unity 6 player's Mother Russia Bleeds_Data, decodes mip 0, resamples and
-encodes to power-of-two GXM-native formats via tools/textures/rules.py, and writes:
+encodes to power-of-two GXM-native formats via tools/textures/rules.py and tools/textures/texture_build.py (shared with
+the browser builder, web/builder.py), and writes:
   - <out>/manifest.bin and <out>/textures.bin (installed as Data/radical-textures/ by scripts/vita/stage_data.py)
   - <out>/radical-textures.required (manifest SHA-256)
   - <out>/staging.json (skippable .resS stream files + source file SHA-256s for slim staging)
@@ -17,7 +18,6 @@ import argparse
 import hashlib
 import json
 import os
-import re
 import sys
 import time
 from concurrent.futures import ProcessPoolExecutor, ThreadPoolExecutor
@@ -33,17 +33,8 @@ import paths  # noqa: E402
 
 RADICAL = locate.radical_tools("texture-subst", exe=False, needs=("texture_subst",))
 import subst  # noqa: E402  (Radical's tools/texture-subst/subst.py)
-import rules  # noqa: E402
-
-FORMATS = {
-    "DXT1": subst.DXT1,
-    "DXT1A": subst.DXT1A,
-    "DXT5": subst.DXT5,
-    "RGBA4444": subst.RGBA4444,
-    "RGBA8": subst.RGBA8,
-    "A8": subst.A8,
-    "R8": subst.R8,
-}
+import texture_build  # noqa: E402
+from texture_build import FORMATS, decode_rgba, read_stream, texture_bytes  # noqa: E402,F401
 
 
 def default_player() -> Path:
@@ -58,119 +49,30 @@ def file_sha256(path: Path) -> str:
     return h.hexdigest()
 
 
-def read_stream(data_dir: Path, tex) -> bytes:
-    sd = tex.m_StreamData
-    with open(Path(data_dir) / sd.path, "rb") as f:
-        f.seek(sd.offset)
-        data = f.read(sd.size)
-    if len(data) != sd.size:
-        raise ValueError(f"{sd.path}: {len(data)} bytes at {sd.offset}, not {sd.size}")
-    return data
+def _worker_build_file(job):
+    """Multiprocessing worker wrapper: puts Radical's texture-subst and tools/textures on sys.path before calling
+    texture_build.build_file()."""
+    data_dir, name, only, path_ids, stream_dir, radical_root = job
+    subst_dir = str(Path(radical_root) / "tools" / "texture-subst")
+    if subst_dir not in sys.path:
+        sys.path.insert(0, subst_dir)
+    if str(HERE) not in sys.path:
+        sys.path.insert(0, str(HERE))
+    import texture_build as tb  # noqa: E402
 
-
-def texture_bytes(data_dir: Path, tex) -> bytes:
-    sd = tex.m_StreamData
-    if sd is not None and sd.size:
-        return read_stream(data_dir, tex)
-    return bytes(tex.image_data or b"")
-
-
-def decode_rgba(tex, raw: bytes):
-    import numpy as np
-    from UnityPy.enums import BuildTarget
-    from UnityPy.export.Texture2DConverter import parse_image_data
-
-    reader = tex.object_reader
-    image = parse_image_data(
-        raw, tex.m_Width, tex.m_Height, tex.m_TextureFormat,
-        getattr(reader, "version", (0, 0, 0, 0)),
-        getattr(reader, "platform", BuildTarget.UnknownPlatform),
-        getattr(tex, "m_PlatformBlob", None), True,
-    )
-    a = np.asarray(image.convert("RGBA"), dtype=np.uint8)
-    return np.ascontiguousarray(a[::-1])
+    return tb.build_file((data_dir, name, only, path_ids, stream_dir))
 
 
 def build_file(job):
-    """Worker: decode and encode a chunk of Texture2Ds from one serialized file."""
-    data_dir, name, only, path_ids, radical_root = job
-    sys.path.insert(0, str(Path(radical_root) / "tools" / "texture-subst"))
-    sys.path.insert(0, str(HERE))
-    import subst as w_subst  # noqa: E402
-    import rules as w_rules  # noqa: E402
-    import UnityPy  # noqa: E402
-
-    fmt_map = {
-        "DXT1": w_subst.DXT1, "DXT1A": w_subst.DXT1A, "DXT5": w_subst.DXT5,
-        "RGBA4444": w_subst.RGBA4444, "RGBA8": w_subst.RGBA8, "A8": w_subst.A8, "R8": w_subst.R8,
-    }
-    env = UnityPy.load(str(Path(data_dir) / name))
-    out = []
-    for obj in env.objects:
-        if obj.assets_file.name != name or obj.type.name != "Texture2D":
-            continue
-        if path_ids is not None and obj.path_id not in path_ids:
-            continue
-        tex = obj.read()
-        if only and not re.search(only, tex.m_Name):
-            continue
-        if tex.m_Width <= 0 or tex.m_Height <= 0 or tex.m_IsReadable:
-            continue
-        t0 = time.time()
-        try:
-            raw = texture_bytes(Path(data_dir), tex)
-            rgba = decode_rgba(tex, raw)
-        except Exception as e:  # noqa: BLE001
-            out.append(((name, obj.path_id), None, None, 0, 0, 0, None, {"name": tex.m_Name, "error": str(e)}))
-            continue
-        sha = hashlib.sha256(raw).digest()
-        info = w_subst.asset_info(tex, sha)
-        fmt, w, h, mips, why = w_rules.decide(
-            tex.m_Name, tex.m_Width, tex.m_Height, int(tex.m_TextureFormat),
-            tex.m_MipCount, tex.m_TextureSettings.m_FilterMode, rgba,
-        )
-        level = w_rules.resample(rgba, w, h)
-        texels = w_subst.mip_chain(level, fmt_map[fmt], mips)
-        decision = {
-            "name": tex.m_Name,
-            "logical": [tex.m_Width, tex.m_Height],
-            "source_format": int(tex.m_TextureFormat),
-            "filter": tex.m_TextureSettings.m_FilterMode,
-            "source_bytes": info.data_size,
-            "stored": [w, h],
-            "format": fmt,
-            "mips": mips,
-            "why": why,
-            "texel_bytes": len(texels),
-            "seconds": round(time.time() - t0, 3),
-        }
-        out.append(((name, obj.path_id), info.__dict__, fmt, w, h, mips, texels, decision))
-        del rgba, level, raw
-    return out
+    """Backward-compatible wrapper for callers passing 4-, 5-, or 6-element jobs."""
+    if len(job) == 6:
+        return _worker_build_file(job)
+    return texture_build.build_file(job)
 
 
 def plan_jobs(textures, data_dir: Path, only, radical_root: Path, chunk_bytes=64 << 20):
-    files = sorted({t["file"] for t in textures if not t["info"]["readable"]})
-    weight = {f: 0 for f in files}
-    sizes = {}
-    for t in textures:
-        if t["info"]["readable"]:
-            continue
-        weight[t["file"]] += t["info"]["data_size"]
-        sizes[(t["file"], t["path_id"])] = t["info"]["data_size"]
-    jobs = []
-    for f in sorted(files, key=lambda x: -weight[x]):
-        ids = sorted(t["path_id"] for t in textures if t["file"] == f and not t["info"]["readable"])
-        chunk, size = [], 0
-        for pid in ids:
-            chunk.append(pid)
-            size += sizes[(f, pid)]
-            if size > chunk_bytes:
-                jobs.append((str(data_dir), f, only, set(chunk), str(radical_root)))
-                chunk, size = [], 0
-        if chunk:
-            jobs.append((str(data_dir), f, only, set(chunk), str(radical_root)))
-    return jobs
+    base_jobs = texture_build.plan_jobs(textures, data_dir, only=only, chunk_bytes=chunk_bytes)
+    return [(*j, str(radical_root)) for j in base_jobs]
 
 
 def data_files(data_dir: Path):
@@ -188,7 +90,7 @@ def build_stamp(data_dir: Path) -> str:
 
 
 def main(argv=None):
-    ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
+    ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     ap.add_argument("--game", type=Path, default=default_player())
     ap.add_argument("--out", type=Path, default=REPO / "work" / "textures" / "pack")
     ap.add_argument("--jobs", type=int, default=6)
@@ -212,7 +114,7 @@ def main(argv=None):
     report, errors = [], []
     done = 0
     with ProcessPoolExecutor(max_workers=a.jobs) as pool:
-        for results in pool.map(build_file, jobs):
+        for results in pool.map(_worker_build_file, jobs):
             for key, info, fmt, w, h, mips, texels, decision in results:
                 decision.update({"file": key[0], "path_id": key[1]})
                 if info is None:
