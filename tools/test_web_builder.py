@@ -746,19 +746,15 @@ class TestBaseBundleAndPages(unittest.TestCase):
         la_cfg = json.loads(stage_web.LIVEAREA_JSON.read_text(encoding="utf-8"))
         for name, blob in store_blobs.items():
             la_cfg["sources"][name][1] = hashlib.sha256(blob).hexdigest()
-        trophies_doc = {
-            "np_comm_id": "MRBR00001_00",
-            "trophies": [{"id": 0, "ttype": "P", "name": "Platinum", "detail": "All trophies"}],
-        }
-        icons_buf = io.BytesIO()
-        with zipfile.ZipFile(icons_buf, "w", compression=zipfile.ZIP_STORED) as zf:
-            zf.writestr("ICON0.PNG", b"\x89PNG\r\n\x1a\n")
+        trophies_json, trophy_icons_zip = stage_web.trophy_assets(
+            root / "trophies-tmp", cache_dir=root / "trophies-empty-cache", offline=True,
+        )
 
         plain_payloads = {
             "steam-builds.json": stage_web.STEAM_BUILDS_PATH.read_bytes(),
             "livearea.json": (json.dumps(la_cfg) + "\n").encode("utf-8"),
-            "trophies.json": (json.dumps(trophies_doc) + "\n").encode("utf-8"),
-            "trophy_icons.zip": icons_buf.getvalue(),
+            "trophies.json": trophies_json,
+            "trophy_icons.zip": trophy_icons_zip,
         }
         for rel in stage_web.REQUIRED_PLAIN_BASE_FILES:
             add_file(rel, plain_payloads.get(rel, f"plain-{rel}".encode("ascii")))
@@ -920,6 +916,31 @@ class TestBaseBundleAndPages(unittest.TestCase):
                 stage_web.validate_base_dir(base)
             hero.write_bytes(saved_hero)
 
+            # Reordered encryption.key_files is rejected (browser derives key in manifest order).
+            m = json.loads(orig)
+            m["encryption"]["key_files"] = list(reversed(m["encryption"]["key_files"]))
+            mpath.write_text(json.dumps(m), encoding="utf-8")
+            with self.assertRaisesRegex(ValueError, "key_files"):
+                stage_web.validate_base_dir(base)
+
+            # Invalid trophies.json (rejected by mrb_trophies.build_trp_from_web_base) is rejected.
+            m = json.loads(orig)
+            tpath = base / "trophies.json"
+            saved_trophies = tpath.read_bytes()
+            bad_trophies = json.dumps({
+                "np_comm_id": "MRBR00001_00",
+                "trophies": [{"id": 0, "ttype": "P", "name": "Platinum", "detail": "Only plat"}],
+            }).encode("utf-8")
+            tpath.write_bytes(bad_trophies)
+            for e in m["files"]:
+                if e["path"] == "trophies.json":
+                    e["size"] = len(bad_trophies)
+                    e["sha256"] = hashlib.sha256(bad_trophies).hexdigest()
+            mpath.write_text(json.dumps(m), encoding="utf-8")
+            with self.assertRaisesRegex(ValueError, "invalid trophy assets"):
+                stage_web.validate_base_dir(base)
+            tpath.write_bytes(saved_trophies)
+
             # Stale Radical base is rejected by default (release validation) but allowed when opt-in.
             m = json.loads(orig)
             m["web"] = {"version": "test", "stale_radical": True}
@@ -998,6 +1019,31 @@ class TestBaseBundleAndPages(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "without expected markers"):
                 stage_web.verify_and_extract_base_bundle(bundle, unrelated)
             self.assertTrue(sentinel.is_file())
+
+            # Parent Windows junction or symlink redirecting to a staged directory must be refused.
+            real_parent = root / "real-parent"
+            real_site = real_parent / "site"
+            stage_web.assemble_site(real_site, radical_root=RADICAL)
+            link_parent = root / "link-parent"
+            created_link = False
+            if os.name == "nt":
+                r = subprocess.run(
+                    ["cmd", "/c", "mklink", "/J", str(link_parent), str(real_parent)],
+                    capture_output=True, text=True, check=False,
+                )
+                created_link = r.returncode == 0
+            else:
+                link_parent.symlink_to(real_parent, target_is_directory=True)
+                created_link = True
+            self.assertTrue(created_link, "failed to create parent directory link/junction for safeguard test")
+            try:
+                with self.assertRaisesRegex(ValueError, "symlink or reparse point"):
+                    stage_web.assemble_site(link_parent / "site", radical_root=RADICAL)
+                with self.assertRaisesRegex(ValueError, "symlink or reparse point"):
+                    stage_web.verify_and_extract_base_bundle(bundle, link_parent / "base")
+            finally:
+                if link_parent.exists() or link_parent.is_symlink():
+                    os.rmdir(link_parent) if os.name == "nt" else link_parent.unlink()
 
             # --bundle with --allow-stale-radical must fail immediately before staging touches disk.
             with self.assertRaises(SystemExit) as cm:

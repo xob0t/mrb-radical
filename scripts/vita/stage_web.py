@@ -547,12 +547,21 @@ def _is_allowed_plain_base_path(rel: str) -> bool:
     return False
 
 
+def _is_link_or_reparse(path: Path) -> bool:
+    try:
+        st = os.lstat(path)
+    except OSError:
+        return False
+    return stat.S_ISLNK(st.st_mode) or bool(getattr(st, "st_file_attributes", 0) & 0x400)
+
+
 def _ensure_safe_output_dir(dst_dir: Path, *, kind: str, marker_files: tuple[str, ...]) -> Path:
-    """Refuses to overwrite roots, cwd, repo ancestors, symlinks, or arbitrary non-empty directories."""
-    raw = Path(dst_dir)
-    if raw.is_symlink():
-        raise ValueError(f"refusing to write {kind} to symlink: {raw}")
-    dst = raw.resolve(strict=False)
+    """Refuses to overwrite roots, cwd, repo ancestors, symlinks/junctions, or arbitrary non-empty directories."""
+    abs_raw = Path(os.path.abspath(os.fspath(dst_dir)))
+    for cur in (abs_raw, *abs_raw.parents):
+        if _is_link_or_reparse(cur):
+            raise ValueError(f"refusing to write {kind} through symlink or reparse point: {cur}")
+    dst = abs_raw.resolve(strict=False)
     if dst.parent == dst:
         raise ValueError(f"refusing to write {kind} to filesystem root: {dst}")
     cwd = Path.cwd().resolve()
@@ -582,8 +591,10 @@ def _ensure_safe_output_dir(dst_dir: Path, *, kind: str, marker_files: tuple[str
 def _replace_dir_atomically(src_dir: Path, dst_dir: Path):
     """Atomically swaps `src_dir` into `dst_dir` with rollback on Windows/POSIX."""
     dst = Path(dst_dir)
-    had_dst = dst.exists() or dst.is_symlink()
-    if had_dst and (dst.is_symlink() or not dst.is_dir()):
+    if _is_link_or_reparse(dst):
+        raise ValueError(f"destination is a symlink or reparse point: {dst}")
+    had_dst = dst.exists()
+    if had_dst and not dst.is_dir():
         raise ValueError(f"destination exists and is not a directory: {dst}")
     backup = dst.parent / f".{dst.name}.bak-{secrets.token_hex(6)}"
     if had_dst:
@@ -622,7 +633,7 @@ def _validate_rweb_file(path: Path, rel: str, expected_plain_size: int, expected
 def validate_base_dir(base_dir: Path, *, allow_stale_radical: bool = False) -> dict:
     """Validates an encrypted MRB `web/base/` directory against `base-manifest.json`, browser and security invariants."""
     base = Path(base_dir)
-    if base.is_symlink() or not base.is_dir():
+    if _is_link_or_reparse(base) or not base.is_dir():
         raise ValueError(f"{base}: web base must be a real directory")
     manifest_path = base / "base-manifest.json"
     if not manifest_path.is_file():
@@ -741,8 +752,8 @@ def validate_base_dir(base_dir: Path, *, allow_stale_radical: bool = False) -> d
     actual_lower = set()
     for p in base.rglob("*"):
         st = os.lstat(p)
-        if stat.S_ISLNK(st.st_mode):
-            raise ValueError(f"{p}: symlinks are not allowed in web base")
+        if _is_link_or_reparse(p):
+            raise ValueError(f"{p}: symlinks and reparse points are not allowed in web base")
         if stat.S_ISDIR(st.st_mode):
             continue
         if not stat.S_ISREG(st.st_mode):
@@ -781,8 +792,8 @@ def validate_base_dir(base_dir: Path, *, allow_stale_radical: bool = False) -> d
         builds_doc = load_steam_builds(base / "steam-builds.json")
     except SystemExit as exc:
         raise ValueError(str(exc)) from None
-    if sorted(kfiles) != sorted(builds_doc["key_files"]):
-        raise ValueError(f"{manifest_path}: encryption.key_files does not match steam-builds.json key_files")
+    if kfiles != sorted(builds_doc["key_files"]):
+        raise ValueError(f"{manifest_path}: encryption.key_files must match canonical sorted steam-builds.json key_files")
     if not any(b.get("name") == build_name for b in builds_doc["builds"]):
         raise ValueError(f"{manifest_path}: build {build_name!r} is not present in steam-builds.json")
 
@@ -803,22 +814,14 @@ def validate_base_dir(base_dir: Path, *, allow_stale_radical: bool = False) -> d
         if got_sha != want_sha:
             raise ValueError(f"{base / store_rel}: sha256 {got_sha} != livearea.json pin {want_sha}")
 
-    trophies_doc = json.loads((base / "trophies.json").read_text(encoding="utf-8"))
-    if not isinstance(trophies_doc, dict) or trophies_doc.get("np_comm_id") != mrb_trophies.NP_COMM_ID:
-        raise ValueError(f"{base / 'trophies.json'}: invalid np_comm_id")
-    trophies_list = trophies_doc.get("trophies")
-    if not isinstance(trophies_list, list) or not trophies_list:
-        raise ValueError(f"{base / 'trophies.json'}: trophies list must be non-empty")
-    for item in trophies_list:
-        if not isinstance(item, dict) or not all(k in item for k in ("id", "ttype", "name", "detail")):
-            raise ValueError(f"{base / 'trophies.json'}: malformed trophy entry")
     try:
         with zipfile.ZipFile(base / "trophy_icons.zip", "r") as zf:
             bad_zip = zf.testzip()
             if bad_zip is not None:
                 raise ValueError(f"{base / 'trophy_icons.zip'}: corrupt archive member {bad_zip!r}")
-    except zipfile.BadZipFile as exc:
-        raise ValueError(f"{base / 'trophy_icons.zip'}: {exc}") from None
+        mrb_trophies.build_trp_from_web_base(base, log=None)
+    except (ValueError, KeyError, TypeError, OSError, zipfile.BadZipFile) as exc:
+        raise ValueError(f"{base / 'trophies.json'}: invalid trophy assets ({exc})") from None
 
     return manifest
 

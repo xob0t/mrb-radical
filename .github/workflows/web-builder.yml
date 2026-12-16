@@ -93,6 +93,7 @@ jobs:
           EVENT_NAME: ${{ github.event_name }}
           RELEASE_TAG: ${{ github.event.release.tag_name }}
           INPUT_TAG: ${{ inputs.base_release_tag }}
+          RADICAL_ROOT: ${{ github.workspace }}/radical
         run: |
           set -euo pipefail
           TAG="$INPUT_TAG"
