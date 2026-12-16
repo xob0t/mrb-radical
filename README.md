@@ -10,10 +10,11 @@ MRB shipped on **Unity 5.3.6p5 (Mono)**. Radical runs Unity 6 data, so this port
 
 ```
 # U2 (no Unity editor required; see docs/converter.md and docs/vita.md)
-python -I tools/upgrade/u2.py                # convert your installed 5.3 game to a 6000.3.23f1 player
-python -I radical/build.py                   # build PC GameAssembly.dll (or --arch armv7 for PS Vita VPK)
-python -I tools/textures/build_pack.py       # build the PS Vita texture substitution pack
-python -I scripts/vita/stage_data.py         # stage slim data and type-tree schema to Vita3K or --console <host>
+python -I tools/upgrade/convert/runtime.py work/unity-runtime              # fetch Unity 6000.3 player runtime files once
+MRB_UNITY_RUNTIME=work/unity-runtime python -I tools/upgrade/pipeline.py u2   # convert 5.3 game -> work/u2/player
+MRB_PLAYER=work/u2/player python -I radical/build.py                       # build PC GameAssembly.dll (or --arch armv7 for PS Vita VPK)
+MRB_PLAYER=work/u2/player python -I tools/textures/build_pack.py           # build the PS Vita texture substitution pack
+MRB_PLAYER=work/u2/player python -I scripts/vita/stage_data.py             # stage slim data and schema to Vita3K or --console <host>
 ```
 
 There are no game files in this repository. You bring your own copy of Mother Russia Bleeds, and the pipeline only reads it.
