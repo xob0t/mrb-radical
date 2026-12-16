@@ -79,6 +79,7 @@ STORE_DIR = "store"
 REQUIRED_PLAIN_BASE_FILES = (
     "param.sfo",
     "radical-game.txt",
+    "version.txt",
     "cg/cg-programs.txt",
     "typetrees/6000.3.23f1.bin",
     "livearea.json",
@@ -820,7 +821,7 @@ def validate_base_dir(base_dir: Path, *, allow_stale_radical: bool = False) -> d
             if bad_zip is not None:
                 raise ValueError(f"{base / 'trophy_icons.zip'}: corrupt archive member {bad_zip!r}")
         mrb_trophies.build_trp_from_web_base(base, log=None)
-    except (ValueError, KeyError, TypeError, OSError, zipfile.BadZipFile) as exc:
+    except (ValueError, KeyError, TypeError, AttributeError, OSError, zipfile.BadZipFile) as exc:
         raise ValueError(f"{base / 'trophies.json'}: invalid trophy assets ({exc})") from None
 
     return manifest
