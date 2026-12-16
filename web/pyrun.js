@@ -30,6 +30,10 @@ export const PY_PLAIN_BASE_FILES = [
   'trophy_icons.zip',
 ];
 
+// Game-derived base files that MUST be served encrypted and decrypted with the player's key.
+export const PY_ENCRYPTED_BASE_FILES = PY_BASE_FILES.filter((n) => !PY_PLAIN_BASE_FILES.includes(n));
+const PY_ENCRYPTED_SET = new Set(PY_ENCRYPTED_BASE_FILES);
+
 export const STORE_DIR = 'store/';
 
 export async function sha256Hex(bytes) {
@@ -83,6 +87,9 @@ export async function installBase(py, fetchBytes, pinned, { names = PY_BASE_FILE
   for (const rel of [...names, ...storeFiles]) {
     const spec = files[rel];
     if (!spec) throw new Error(`base-manifest.json doesn't list ${rel}; the site is incomplete.`);
+    if (PY_ENCRYPTED_SET.has(rel) && !spec.encrypted) {
+      throw new Error(`base-manifest.json serves ${rel} unencrypted; the site needs staging again.`);
+    }
     const bytes = spec.encrypted
       ? await readBaseFile((p) => fetchBytes(`base/${p}`), spec, master)
       : await checked(await fetchBytes(`base/${rel}`), spec, `base/${rel}`);
@@ -100,7 +107,7 @@ export async function checkInstall(py, { fetchBytes, pinned, gameDir, readKeyFil
   try {
     const key = await deriveBaseKey(pinned.encryption, readKeyFile);
     await installBase(py, fetchBytes, pinned, {
-      names: PY_BASE_FILES.filter((n) => !PY_PLAIN_BASE_FILES.includes(n)),
+      names: PY_ENCRYPTED_BASE_FILES,
       master: key,
     });
     return { ...verdict, key };

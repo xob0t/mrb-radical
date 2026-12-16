@@ -28,6 +28,7 @@ import collections
 import hashlib
 import json
 import os
+import re
 import sys
 import time
 from pathlib import Path
@@ -35,6 +36,7 @@ from pathlib import Path
 DATA_DIR = "Mother Russia Bleeds_Data"
 PLAN_FORMAT = 1
 STORE_DIR = "store"
+HEX64_RE = re.compile(r"^[0-9a-f]{64}$")
 
 
 class Refused(Exception):
@@ -72,6 +74,30 @@ def load_plan(base_dir):
     return plan
 
 
+def _index_game_files(root: Path) -> dict[str, Path]:
+    """Maps lowercased POSIX paths under `root` to their on-disk Paths, refusing case-folded duplicates."""
+    index = {}
+    root_path = Path(root)
+    if not root_path.is_dir():
+        return index
+    for p in sorted(root_path.rglob("*")):
+        if not p.is_file():
+            continue
+        rel = p.relative_to(root_path).as_posix()
+        low = rel.lower()
+        if low in index:
+            raise Refused(f"game folder contains case-colliding files: {index[low].relative_to(root_path).as_posix()!r} and {rel!r}")
+        index[low] = p
+    return index
+
+
+def _resolve_game_file(index: dict[str, Path], root: Path, rel: str) -> Path | None:
+    direct = Path(root) / rel
+    if direct.is_file():
+        return direct
+    return index.get(rel.replace("\\", "/").lower())
+
+
 def inspect(game_dir, steam_builds_path, site_build):
     """Checks the player's Steam install against the pinned build `site_build` in `steam-builds.json`.
 
@@ -79,18 +105,36 @@ def inspect(game_dir, steam_builds_path, site_build):
     """
     game = Path(game_dir)
     doc = json.loads(Path(steam_builds_path).read_text(encoding="utf-8"))
-    build = next((b for b in doc.get("builds", ()) if b.get("name") == site_build), None)
+    if not isinstance(doc, dict) or doc.get("format") != 1 or not isinstance(doc.get("builds"), list):
+        return {"ok": False, "error": "This site's steam-builds.json is malformed. Reload the page."}
+    keys = doc.get("key_files")
+    if not isinstance(keys, list) or not keys or not all(isinstance(k, str) and k for k in keys):
+        return {"ok": False, "error": "This site's steam-builds.json has no key_files. Reload the page."}
+    if not any(k.endswith("/Assembly-CSharp.dll") for k in keys):
+        return {"ok": False, "error": "This site's steam-builds.json key_files is incomplete. Reload the page."}
+    build = next((b for b in doc["builds"] if isinstance(b, dict) and b.get("name") == site_build), None)
     if build is None:
         return {"ok": False, "error": f"This site's files don't agree ({site_build} isn't in steam-builds.json). Reload the page."}
-    expected = dict(build.get("files") or {})
+    expected = build.get("files")
+    if not isinstance(expected, dict) or not expected:
+        return {"ok": False, "error": f"This site's steam-builds.json has no file pins for {site_build}. Reload the page."}
+    for rel, sha in expected.items():
+        if not isinstance(rel, str) or not rel or not isinstance(sha, str) or not HEX64_RE.fullmatch(sha):
+            return {"ok": False, "error": f"This site's steam-builds.json has a malformed pin for {rel!r}. Reload the page."}
+    if any(k not in expected for k in keys):
+        return {"ok": False, "error": f"This site's steam-builds.json does not pin every key file for {site_build}. Reload the page."}
+    try:
+        game_index = _index_game_files(game)
+    except Refused as e:
+        return {"ok": False, "error": str(e)}
     # Check the small identifying files first (Assembly-CSharp.dll, globalgamemanagers) before the 20 MB exe.
     order = sorted(
         expected,
         key=lambda rel: (not rel.endswith(("Assembly-CSharp.dll", "globalgamemanagers")), rel),
     )
     for rel in order:
-        target = game / rel
-        if not target.is_file():
+        target = _resolve_game_file(game_index, game, rel)
+        if target is None or not target.is_file():
             why = f"{rel} is missing"
         elif sha256_file(target) != expected[rel]:
             why = f"{rel} differs"
@@ -112,16 +156,30 @@ def _texture_records(plan):
     return {(r[0], r[1]): dict(zip(keys, r)) for r in plan["texture_pack"]["records"]}
 
 
-def _check_texture(key, rec, fmt, w, h, mips, texels, info):
+def _check_texture(key, rec, fmt, w, h, mips, texels, info, subst_mod):
     got = {
+        "name": info["name"],
         "format": fmt,
         "width": w,
         "height": h,
         "mips": mips,
         "texels_sha256": hashlib.sha256(texels).hexdigest(),
         "source_sha256": info["source_sha256"].hex(),
+        "data_size": info["data_size"],
+        "inline": info["data_kind"] == subst_mod.INLINE,
+        "asset_width": info["width"],
+        "asset_height": info["height"],
+        "texture_format": info["texture_format"],
+        "mip_count": info["mip_count"],
+        "complete_image_size": info["complete_image_size"],
+        "stream_path": info["stream_path"],
+        "data_offset": info["data_offset"],
+        "readable": bool(info["readable"]),
     }
-    diff = [f"{k} {got[k]} (want {rec[k]})" for k in got if got[k] != rec[k]]
+    diff = [f"{k} {got[k]!r} (want {rec.get(k)!r})" for k in got if k in rec and got[k] != rec[k]]
+    missing_fields = [k for k in got if k not in rec]
+    if missing_fields:
+        raise Refused(f"{key[0]} {key[1]} ({rec.get('name', '?')}): plan.json missing fields {missing_fields}")
     if diff:
         raise Refused(f"{key[0]} {key[1]} ({rec['name']}): " + ", ".join(diff))
 
@@ -161,6 +219,7 @@ def convert_data(steam_data_dir, base_dir, out_data_dir, entries, log, progress,
     out_root = Path(out_data_dir)
     out_root.mkdir(parents=True, exist_ok=True)
 
+    steam_index = _index_game_files(Path(steam_data_dir))
     total = sum(e["source_size"] for e in entries) or 1
     done = 0
     t0 = time.time()
@@ -168,8 +227,8 @@ def convert_data(steam_data_dir, base_dir, out_data_dir, entries, log, progress,
     converted = []
     for i, e in enumerate(entries):
         rel = e["path"]
-        src = Path(steam_data_dir) / rel
-        if not src.is_file():
+        src = _resolve_game_file(steam_index, Path(steam_data_dir), rel)
+        if src is None or not src.is_file():
             raise Refused(f"{DATA_DIR}/{rel} is missing")
         if src.stat().st_size != e["source_size"] or sha256_file(src) != e["source_sha256"]:
             raise Refused(f"{DATA_DIR}/{rel} isn't the expected Unity 5.3 source file")
@@ -216,7 +275,7 @@ def build_texture_pack(converted_data_dir, stream_dir, plan, out_dir, log, progr
                 raise Refused(f"{key[0]} {key[1]} ({decision['name']}): not decoded: {decision['error']}")
             if rec is None:
                 raise Refused(f"{key[0]} {key[1]} ({decision['name']}): not in the command-line pack")
-            _check_texture(key, rec, fmt, w, h, mips, texels, info)
+            _check_texture(key, rec, fmt, w, h, mips, texels, info, subst)
             asset = subst.AssetInfo(**info)
             writer.add(key[0], key[1], asset, texture_build.FORMATS[fmt], w, h, mips, texels, approved_readable=False)
             seen.add(key)
@@ -232,8 +291,15 @@ def build_texture_pack(converted_data_dir, stream_dir, plan, out_dir, log, progr
     writer.items.sort(key=lambda it: order[(it[0], it[1])])
     manifest = writer.write(out_dir)
     m, digests = subst.verify_pack(manifest)
+    if m.build != pack_build:
+        raise Refused(f"rebuilt pack build {m.build!r} != expected {pack_build!r}")
+    want_containers = plan["texture_pack"].get("containers")
+    got_containers = [cname for cname, _ in m.containers]
+    if only_files is None and want_containers is not None and got_containers != list(want_containers):
+        raise Refused(f"rebuilt pack containers {got_containers!r} != expected {want_containers!r}")
     return digests[manifest.name], {
         "textures": len(m.textures),
+        "containers": got_containers,
         "seconds": round(time.time() - t0, 1),
         "texel_bytes": dict(by_format),
         "stored": sum(s for _, s in m.containers),
@@ -307,25 +373,29 @@ def build(game_dir, base_dir, out_dir, log=print, progress=lambda f, t: None, on
 
     # 1. Verify untouched audio stream files (.resource) in place (streamed straight from player disk into VPK).
     progress(0.01, "Checking audio streams")
+    steam_index = _index_game_files(steam_data)
     copies = entries_by_how["game"]
     total = sum(e["size"] for e in copies) or 1
     done = 0
     t0 = time.time()
     for e in copies:
-        src = steam_data / e["path"]
-        if not src.is_file():
+        src = _resolve_game_file(steam_index, steam_data, e["path"])
+        if src is None or not src.is_file():
             raise Refused(f"{DATA_DIR}/{e['path']} is missing")
         if src.stat().st_size != e["size"] or sha256_file(src) != e["sha256"]:
             raise Refused(f"{DATA_DIR}/{e['path']} doesn't match {plan['build']}")
         done += e["size"]
         progress(0.01 + 0.07 * done / total, "Checking audio streams")
-        vpk.append([f"data/{e['path']}", "game", f"{DATA_DIR}/{e['path']}"])
+        rel_in_game = src.relative_to(game).as_posix()
+        vpk.append([f"data/{e['path']}", "game", rel_in_game])
     log(f"{len(copies)} audio/game files verified, {total / 2**20:.1f} MiB ({time.time() - t0:.0f} s)")
 
     # 2. Convert Unity 5.3 serialized files to Unity 6000.3.23f1 (U2 pure-Python converter).
     vpk += convert_data(steam_data, base, out_data, entries_by_how["convert"], log, progress, (0.08, 0.28))
 
     # 3. Copy U2 metadata & first-use list from decrypted base.
+    if not entries_by_how["base-data"] or not entries_by_how["first-use"]:
+        raise Refused("plan.json is missing required base-data or first-use entries; reload the page")
     for e in entries_by_how["base-data"]:
         src = base / e["path"]
         if not src.is_file():
@@ -347,9 +417,16 @@ def build(game_dir, base_dir, out_dir, log=print, progress=lambda f, t: None, on
     summary["texture_pack"] = stats | {"manifest_sha256": manifest_sha, "same_as_command_line": same_manifest}
     log(
         f"texture pack: {stats['textures']} textures, {stats['stored'] / 2**20:.1f} MiB stored, "
-        f"manifest {manifest_sha[:12]}... ({'exact match' if same_manifest else 'matching texels, different LZ4 framing'}; "
+        f"manifest {manifest_sha[:12]}... ({'exact match' if same_manifest else 'matching texels & metadata, different LZ4 framing'}; "
         f"{stats['seconds']:.0f} s)"
     )
+    expected_pack_paths = {"radical-textures/manifest.bin"} | {f"radical-textures/{c}" for c in stats["containers"]}
+    listed_pack_paths = {e["path"].lower() for e in entries_by_how["pack"]}
+    missing_pack_paths = sorted(p for p in expected_pack_paths if p.lower() not in listed_pack_paths)
+    if missing_pack_paths:
+        raise Refused(f"plan.json is missing texture pack entries: {', '.join(missing_pack_paths)}")
+    if not entries_by_how["required"]:
+        raise Refused("plan.json is missing radical-textures.required; reload the page")
     for e in entries_by_how["pack"]:
         p = out_data / e["path"]
         if not p.is_file():

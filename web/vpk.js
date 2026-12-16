@@ -11,6 +11,27 @@ const BASE_FIXED = [
   ['radical-game.txt', 'radical-game.txt'],
 ];
 
+// Game-derived base files that must always be present and served encrypted.
+const REQUIRED_ENCRYPTED_BASE = [
+  'eboot.bin',
+  'plan.json',
+  'first-use.txt',
+  'layouts-5.3.json',
+  'layouts-6000.3.json',
+  'RuntimeInitializeOnLoads.json',
+  'ScriptingAssemblies.json',
+  'app.info',
+];
+
+const REQUIRED_ENCRYPTED_BASE_LOWER = new Set(REQUIRED_ENCRYPTED_BASE.map((p) => p.toLowerCase()));
+
+function mustBeEncrypted(path) {
+  const low = path.toLowerCase();
+  return REQUIRED_ENCRYPTED_BASE_LOWER.has(low)
+    || low === 'shader-cache.bin'
+    || low.startsWith('shader-cache/');
+}
+
 export function readBaseManifest(manifest) {
   const prov = manifest && manifest.provenance;
   if (!manifest || manifest.format !== 2 || !manifest.encryption || !prov || !prov.vpk_sha256
@@ -22,15 +43,27 @@ export function readBaseManifest(manifest) {
     throw new Error('base/base-manifest.json is not a dn2cpp base with app0 data.');
   }
   const files = {};
+  const seenLower = new Set();
+  const seenServedLower = new Set();
   for (const e of manifest.files) {
     const served = e && (e.encrypted || e);
-    if (!e || typeof e.path !== 'string' || typeof e.size !== 'number' || typeof e.sha256 !== 'string'
-      || typeof served.path !== 'string' || typeof served.size !== 'number' || typeof served.sha256 !== 'string') {
+    if (!e || typeof e.path !== 'string' || !e.path || typeof e.size !== 'number' || typeof e.sha256 !== 'string'
+      || typeof served.path !== 'string' || !served.path || typeof served.size !== 'number' || typeof served.sha256 !== 'string') {
       throw new Error('base/base-manifest.json has a malformed file entry.');
     }
+    const low = e.path.toLowerCase();
+    if (seenLower.has(low)) {
+      throw new Error(`base/base-manifest.json has a duplicate entry for ${e.path}.`);
+    }
+    seenLower.add(low);
+    const servedLow = served.path.toLowerCase();
+    if (seenServedLower.has(servedLow)) {
+      throw new Error(`base/base-manifest.json has a duplicate served path ${served.path}.`);
+    }
+    seenServedLower.add(servedLow);
     files[e.path] = e;
   }
-  if (Object.keys(files).some((p) => p.startsWith('il2cpp_data/'))) {
+  if (Object.keys(files).some((p) => p.toLowerCase().startsWith('il2cpp_data/'))) {
     throw new Error('base/base-manifest.json for dn2cpp must not contain Unity il2cpp_data/ files.');
   }
   const extra = Object.keys(files)
@@ -42,8 +75,16 @@ export function readBaseManifest(manifest) {
   for (const [, rel] of vpkEntries) {
     if (!files[rel]) throw new Error(`base/base-manifest.json doesn't list ${rel}.`);
   }
-  if (!files['eboot.bin'].encrypted) {
-    throw new Error('the base serves eboot.bin unencrypted; it needs staging again.');
+  for (const rel of REQUIRED_ENCRYPTED_BASE) {
+    if (!files[rel]) throw new Error(`base/base-manifest.json doesn't list required ${rel}.`);
+    if (!files[rel].encrypted) {
+      throw new Error(`the base serves ${rel} unencrypted; it needs staging again.`);
+    }
+  }
+  for (const [rel, entry] of Object.entries(files)) {
+    if (mustBeEncrypted(rel) && !entry.encrypted) {
+      throw new Error(`the base serves ${rel} unencrypted; it needs staging again.`);
+    }
   }
   if (!files['cg/cg-programs.txt']) {
     throw new Error("the base has no cg/cg-programs.txt (MRB's shader programs).");
@@ -69,6 +110,19 @@ export function readBaseManifest(manifest) {
 // Streams the self-contained VPK: verified/decrypted base files, then browser-built data/LiveArea/trophies,
 // then untouched player audio streams (.resource) read directly from disk in 4 MiB chunks.
 export async function writeVpk(zip, { base, readBase, outputs, gameFiles, onStep = () => {} }) {
+  const seenVpkLower = new Set();
+  for (const list of [base.vpkEntries, outputs, gameFiles]) {
+    for (const [dst] of list) {
+      if (typeof dst !== 'string' || !dst) {
+        throw new Error('VPK entry has an empty path.');
+      }
+      const low = dst.toLowerCase();
+      if (seenVpkLower.has(low)) {
+        throw new Error(`Duplicate VPK entry path (case-insensitive collision): ${dst}`);
+      }
+      seenVpkLower.add(low);
+    }
+  }
   const total = base.vpkEntries.reduce((n, [, rel]) => n + base.files[rel].size, 0)
     + outputs.reduce((n, [, b]) => n + b.byteLength, 0)
     + gameFiles.reduce((n, [, f]) => n + f.size, 0);

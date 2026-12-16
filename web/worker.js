@@ -29,6 +29,14 @@ function python() {
 
 // files: [{ relPath, file }] inside the player's Mother Russia Bleeds folder ('/'-separated).
 function mountGame(py, files) {
+  const seenLower = new Set();
+  for (const { relPath } of files) {
+    const low = relPath.toLowerCase();
+    if (seenLower.has(low)) {
+      throw new Error(`Duplicate case-folded game file path: ${relPath}`);
+    }
+    seenLower.add(low);
+  }
   if (mounted) {
     try { py.FS.unmount('/game'); } catch { /* not mounted */ }
   }

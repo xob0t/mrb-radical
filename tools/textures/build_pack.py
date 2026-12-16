@@ -64,9 +64,13 @@ def _worker_build_file(job):
 
 
 def build_file(job):
-    """Backward-compatible wrapper for callers passing 4-, 5-, or 6-element jobs."""
+    """Backward-compatible wrapper supporting 4-tuple, legacy 5-tuple `(data_dir, name, only, path_ids, radical_root)`,
+    5-tuple `(data_dir, name, only, path_ids, stream_dir)`, and 6-tuple `(..., stream_dir, radical_root)` jobs."""
     if len(job) == 6:
         return _worker_build_file(job)
+    if len(job) == 5 and job[4] is not None and (Path(job[4]) / "tools" / "texture-subst" / "subst.py").is_file():
+        data_dir, name, only, path_ids, radical_root = job
+        return _worker_build_file((data_dir, name, only, path_ids, None, radical_root))
     return texture_build.build_file(job)
 
 

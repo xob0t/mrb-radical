@@ -24,9 +24,11 @@ import http.server
 import io
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
+import tempfile
 import zipfile
 from pathlib import Path
 
@@ -52,7 +54,11 @@ PLAN_FORMAT = 1
 TEXTURE_FIELDS = [
     "file", "path_id", "name", "format", "width", "height", "mips",
     "texels_sha256", "source_sha256", "data_size", "inline",
+    "asset_width", "asset_height", "texture_format", "mip_count",
+    "complete_image_size", "stream_path", "data_offset", "readable",
 ]
+HEX64_RE = re.compile(r"^[0-9a-f]{64}$")
+STREAM_SUFFIXES = (".ress", ".resource")
 BASE_DATA_FILES = ("RuntimeInitializeOnLoads.json", "ScriptingAssemblies.json", "app.info")
 STORE_DIR = "store"
 
@@ -121,18 +127,55 @@ class StoreImagesChanged(SystemExit):
 
 def load_steam_builds(path: Path = STEAM_BUILDS_PATH) -> dict:
     doc = json.loads(Path(path).read_text(encoding="utf-8"))
-    if doc.get("format") != 1 or not doc.get("builds"):
+    if not isinstance(doc, dict) or doc.get("format") != 1:
         raise SystemExit(f"{path}: malformed steam-builds.json")
+    builds = doc.get("builds")
+    if not isinstance(builds, list) or not builds:
+        raise SystemExit(f"{path}: steam-builds.json has no builds")
+    keys = doc.get("key_files")
+    if not isinstance(keys, list) or not keys or not all(isinstance(k, str) and k for k in keys):
+        raise SystemExit(f"{path}: key_files must be a non-empty list of paths")
+    if not any(k.endswith("/Assembly-CSharp.dll") for k in keys):
+        raise SystemExit(f"{path}: key_files must include Assembly-CSharp.dll")
+    for b in builds:
+        if not isinstance(b, dict) or not isinstance(b.get("name"), str) or not b["name"]:
+            raise SystemExit(f"{path}: malformed build entry in steam-builds.json")
+        files = b.get("files")
+        if not isinstance(files, dict) or not files:
+            raise SystemExit(f"{path}: build {b['name']!r} has an empty files map")
+        for rel, sha in files.items():
+            if not isinstance(rel, str) or not rel or not isinstance(sha, str) or not HEX64_RE.fullmatch(sha):
+                raise SystemExit(f"{path}: build {b['name']!r} has malformed pin for {rel!r}")
+        missing_keys = [k for k in keys if k not in files]
+        if missing_keys:
+            raise SystemExit(f"{path}: build {b['name']!r} is missing key_files pins: {missing_keys}")
     return doc
 
 
 def verify_steam_install(game_dir: Path, builds_doc: dict | None = None) -> str:
     """Verifies `game_dir` against the newest pinned Steam build in `radical/steam-builds.json`."""
-    doc = load_steam_builds() if builds_doc is None else builds_doc
+    if builds_doc is None:
+        doc = load_steam_builds()
+    else:
+        doc = builds_doc
+        if not isinstance(doc, dict) or doc.get("format") != 1 or not isinstance(doc.get("builds"), list) or not doc["builds"]:
+            raise SystemExit("malformed steam-builds document")
+        keys = doc.get("key_files")
+        if not isinstance(keys, list) or not keys or not any(isinstance(k, str) and k.endswith("/Assembly-CSharp.dll") for k in keys):
+            raise SystemExit("steam-builds document has invalid key_files")
     newest = doc["builds"][-1]
+    expected = newest.get("files") if isinstance(newest, dict) else None
+    if not isinstance(expected, dict) or not expected:
+        raise SystemExit("steam-builds newest build has an empty files map")
+    for k in doc["key_files"]:
+        if k not in expected:
+            raise SystemExit(f"steam-builds newest build is missing key_file pin {k!r}")
+    for rel, sha in expected.items():
+        if not isinstance(rel, str) or not rel or not isinstance(sha, str) or not HEX64_RE.fullmatch(sha):
+            raise SystemExit(f"steam-builds newest build has malformed pin for {rel!r}")
     game = Path(game_dir)
     mismatches = []
-    for rel, want in sorted(newest["files"].items()):
+    for rel, want in sorted(expected.items()):
         p = game / rel
         if not p.is_file():
             mismatches.append(f"{rel}: missing")
@@ -149,10 +192,7 @@ def verify_steam_install(game_dir: Path, builds_doc: dict | None = None) -> str:
 
 def key_files(builds_path: Path = STEAM_BUILDS_PATH) -> list[str]:
     doc = load_steam_builds(builds_path)
-    files = sorted(doc.get("key_files") or ())
-    if not any(f.endswith("/Assembly-CSharp.dll") for f in files):
-        raise SystemExit(f"{builds_path}: key_files must include Assembly-CSharp.dll")
-    return files
+    return sorted(doc["key_files"])
 
 
 def store_images(livearea_json: Path, from_dir=None, cache_dir=None, opener=None, log=print) -> dict[str, bytes]:
@@ -230,6 +270,9 @@ def texture_records(pack_dir: Path, subst):
             r.file, r.path_id, r.asset.name, subst.FORMAT_NAMES[r.fmt], r.width, r.height, r.mips,
             sha256_bytes(texels), r.asset.source_sha256.hex(), r.asset.data_size,
             r.asset.data_kind == subst.INLINE,
+            r.asset.width, r.asset.height, r.asset.texture_format, r.asset.mip_count,
+            r.asset.complete_image_size, r.asset.stream_path, r.asset.data_offset,
+            bool(r.asset.readable),
         ])
     return m, out
 
@@ -252,22 +295,59 @@ def make_plan(staged: Path, steam_game: Path, u2_dir: Path, pack_dir: Path, stea
 
     convertible = {f.relative_to(steam_data).as_posix().lower(): f for f in conv_inv.data_files(steam_data)}
     base_data_map = {n.lower(): n for n in BASE_DATA_FILES}
-    first_use_sha = sha256_file(first_use_path) if first_use_path.is_file() else None
-    first_use_size = first_use_path.stat().st_size if first_use_path.is_file() else None
+    if not first_use_path.is_file():
+        raise SystemExit(f"missing required first-use list {first_use_path}")
+    first_use_sha = sha256_file(first_use_path)
+    first_use_size = first_use_path.stat().st_size
+
+    expected_pack = {f"{subst.DEFAULT_FOLDER}/manifest.bin": pack_dir / "manifest.bin"}
+    for cname, _csize in m.containers:
+        cpath = pack_dir / cname
+        if not cpath.is_file():
+            raise SystemExit(f"texture pack {pack_dir} is missing container {cname}")
+        expected_pack[f"{subst.DEFAULT_FOLDER}/{cname}"] = cpath
+    expected_pack_lower = {k.lower(): (k, v) for k, v in expected_pack.items()}
+    expected_required_bytes = (manifest_sha + "\n").encode("ascii")
+
+    # Compute the complete expected untouched Steam stream files (matching convert/stage.py's copy_streams(), minus
+    # streams left out by the texture pack's staging.json).
+    skipped_streams = {s.lower() for s in (staging.get("streams") or ())} | {s.lower() for s in (staging.get("video") or ())}
+    expected_game = {}
+    for p in sorted(steam_data.iterdir()):
+        if not p.is_file():
+            continue
+        if p.suffix.lower() not in STREAM_SUFFIXES:
+            continue
+        low = p.name.lower()
+        if low in skipped_streams:
+            continue
+        expected_game[low] = p.name
 
     entries = []
+    seen_lower = set()
     for p in sorted(Path(staged).rglob("*")):
         if not p.is_file():
             continue
         rel = p.relative_to(staged).as_posix()
         low = rel.lower()
+        if low in seen_lower:
+            raise SystemExit(f"{staged}: duplicate case-folded staged path {rel!r}")
+        seen_lower.add(low)
         e = {"path": rel, "size": p.stat().st_size, "sha256": sha256_file(p)}
         if low.startswith(subst.DEFAULT_FOLDER + "/"):
+            if low not in expected_pack_lower:
+                raise SystemExit(f"{rel}: unexpected file inside staged {subst.DEFAULT_FOLDER}/")
+            _, src_pack = expected_pack_lower[low]
+            if e["size"] != src_pack.stat().st_size or e["sha256"] != sha256_file(src_pack):
+                raise SystemExit(f"{rel}: staged texture pack file doesn't match {src_pack}")
             e["how"] = "pack"
         elif low == subst.REQUIRED_NAME.lower():
+            got_bytes = p.read_bytes()
+            if got_bytes != expected_required_bytes:
+                raise SystemExit(f"{rel}: staged {subst.REQUIRED_NAME} doesn't match texture pack manifest {manifest_sha[:12]}...")
             e["how"] = "required"
         elif low == "radical-first-use.txt":
-            if first_use_sha is None or e["size"] != first_use_size or e["sha256"] != first_use_sha:
+            if e["size"] != first_use_size or e["sha256"] != first_use_sha:
                 raise SystemExit(f"{rel}: staged first-use list doesn't match {first_use_path}")
             e["how"] = "first-use"
         elif low in base_data_map:
@@ -285,9 +365,28 @@ def make_plan(staged: Path, steam_game: Path, u2_dir: Path, pack_dir: Path, stea
             e["how"] = "game"
         entries.append(e)
 
-    staged_manifest = next((e for e in entries if e["path"].lower() == f"{subst.DEFAULT_FOLDER}/manifest.bin"), None)
-    if staged_manifest is None or staged_manifest["sha256"] != manifest_sha:
-        raise SystemExit(f"{staged} doesn't hold the texture pack {pack_dir}")
+    # Verify completeness: nothing expected may be missing from `staged`.
+    missing = []
+    for low, (canonical, _) in sorted(expected_pack_lower.items()):
+        if low not in seen_lower:
+            missing.append(canonical)
+    if subst.REQUIRED_NAME.lower() not in seen_lower:
+        missing.append(subst.REQUIRED_NAME)
+    if "radical-first-use.txt" not in seen_lower:
+        missing.append("radical-first-use.txt")
+    for name in BASE_DATA_FILES:
+        if name.lower() not in seen_lower:
+            missing.append(name)
+    for low, src_53 in sorted(convertible.items()):
+        if low not in seen_lower:
+            missing.append(src_53.relative_to(steam_data).as_posix())
+    for low, rel in sorted(expected_game.items()):
+        if low not in seen_lower:
+            missing.append(rel)
+    if missing:
+        raise SystemExit(
+            f"{staged} is incomplete (missing {len(missing)} expected files, e.g. {', '.join(missing[:8])})"
+        )
 
     return {
         "format": PLAN_FORMAT,
@@ -295,6 +394,7 @@ def make_plan(staged: Path, steam_game: Path, u2_dir: Path, pack_dir: Path, stea
         "texture_pack": {
             "build": m.build,
             "manifest_sha256": manifest_sha,
+            "containers": [cname for cname, _ in m.containers],
             "fields": TEXTURE_FIELDS,
             "records": records,
         },
@@ -337,7 +437,15 @@ def encrypt_base(base: Path, manifest: dict, steam_game: Path, base_crypto,
         e["path"] for e in manifest["files"]
         if e["path"] in ENCRYPTED or e["path"].startswith(ENCRYPTED_DIRS)
     ]
-    for must in ("eboot.bin", "plan.json", "first-use.txt", "layouts-5.3.json", "layouts-6000.3.json"):
+    required_encrypted = (
+        "eboot.bin",
+        "plan.json",
+        "first-use.txt",
+        "layouts-5.3.json",
+        "layouts-6000.3.json",
+        *BASE_DATA_FILES,
+    )
+    for must in required_encrypted:
         if must not in paths:
             raise SystemExit(f"the base has no {must} to encrypt")
     plain = {p: sha256_file(base / p) for p in paths}
@@ -356,7 +464,7 @@ def stage_site(a) -> Path:
     import export_base
     import subst
 
-    steam_game = Path(a.game) if a.game else mrb_paths.game()
+    steam_game = (Path(a.game) if a.game else mrb_paths.game()).resolve()
     steam_build = verify_steam_install(steam_game)
     print(f"Steam build identity: {steam_build} ({steam_game})", flush=True)
 
@@ -381,93 +489,101 @@ def stage_site(a) -> Path:
     out_cand = Path(a.out).resolve()
     work_roots = [mrb_paths.work().resolve(), (REPO / "work").resolve()]
     work_root = next((r for r in work_roots if out_cand.is_relative_to(r)), work_roots[0])
-    out = export_base.strict_inside_work(
-        a.out, work_root, forbidden_roots=[vpk.parent, staged, pack_dir, schemas, u2_dir, game_pack_dir],
-    )
+    forbidden = [vpk.parent, staged, pack_dir, schemas, u2_dir, game_pack_dir, steam_game]
+    if a.store_images:
+        forbidden.append(Path(a.store_images).resolve())
+    if a.trophies_cache:
+        forbidden.append(Path(a.trophies_cache).resolve())
+    out = export_base.strict_inside_work(a.out, work_root, forbidden_roots=forbidden)
     version = git_version()
     env = dict(os.environ, MRB_RADICAL=str(REPO / "radical"), MRB_CECIL=str(mrb_paths.cecil()))
 
-    stage_tmp = out.parent / f".web-stage-tmp-{os.getpid()}"
-    if stage_tmp.exists():
-        shutil.rmtree(stage_tmp)
+    work_root.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(prefix=".web-stage-tmp-", dir=str(work_root)) as stage_tmp_str:
+        stage_tmp = Path(stage_tmp_str)
 
-    # 1. Verify Steam store images against radical/livearea.json pins before doing slow work.
-    art = store_images(LIVEAREA_JSON, from_dir=a.store_images, cache_dir=stage_tmp / "store")
-    print(f"store images: {len(art)} checked against radical/livearea.json", flush=True)
+        # 1. Verify Steam store images against radical/livearea.json pins before doing slow work.
+        art = store_images(LIVEAREA_JSON, from_dir=a.store_images, cache_dir=stage_tmp / "store")
+        print(f"store images: {len(art)} checked against radical/livearea.json", flush=True)
 
-    # 2. Export trophy metadata + icons zip.
-    trophies_json, trophy_icons_zip = trophy_assets(
-        stage_tmp / "trophies", cache_dir=a.trophies_cache, offline=a.offline_trophies,
-    )
-
-    # 3. Build plan.json + pure-Python UnityPy/tpk_ar bundle.
-    plan = make_plan(staged, steam_game, u2_dir, pack_dir, steam_build, subst)
-    player_build = plan["texture_pack"]["build"]
-    bundle, versions = python_bundle()
-
-    def populate(tmp: Path):
-        web = tmp / "web"
-        web.mkdir(parents=True)
-        for name in WEB_FILES:
-            shutil.copy2(REPO / "web" / name, web / name)
-        for name in RADICAL_JS:
-            shutil.copy2(radical / "tools" / "web-builder" / name, web / name)
-
-        py = web / "py"
-        py.mkdir()
-        listing = []
-        for site_rel, src_rel in list(PORT_PY.items()) + [(k, None) for k in RADICAL_PY]:
-            data = (REPO / src_rel).read_bytes() if src_rel else (radical / RADICAL_PY[site_rel]).read_bytes()
-            dst_f = py / site_rel
-            dst_f.parent.mkdir(parents=True, exist_ok=True)
-            dst_f.write_bytes(data)
-            listing.append({"path": site_rel, "size": len(data), "sha256": sha256_bytes(data)})
-        (py / "packages.zip").write_bytes(bundle)
-        listing.append({"path": "packages.zip", "size": len(bundle), "sha256": sha256_bytes(bundle)})
-        (py / "files.json").write_text(json.dumps({"files": listing, "packages": versions}, indent=1) + "\n",
-                                       encoding="utf-8")
-
-        base = web / "base"
-        manifest = export_base.export_web_base(
-            game_pack_dir, vpk, player_build, schemas, SCHEMAS, base, radical_root=radical, version=version,
-            require_current_radical=not a.allow_stale_radical, layout="app0", env=env,
+        # 2. Export trophy metadata + icons zip.
+        trophies_json, trophy_icons_zip = trophy_assets(
+            stage_tmp / "trophies", cache_dir=a.trophies_cache, offline=a.offline_trophies,
         )
-        manifest["player_build"] = player_build
-        manifest["build"] = steam_build
 
-        def record(rel: str, data: bytes):
-            (base / rel).parent.mkdir(parents=True, exist_ok=True)
-            (base / rel).write_bytes(data)
-            manifest["files"].append({"path": rel, "size": len(data), "sha256": sha256_bytes(data)})
+        # 3. Build plan.json + pure-Python UnityPy/tpk_ar bundle.
+        plan = make_plan(staged, steam_game, u2_dir, pack_dir, steam_build, subst)
+        player_build = plan["texture_pack"]["build"]
+        bundle, versions = python_bundle()
 
-        record("plan.json", (json.dumps(plan, separators=(",", ":")) + "\n").encode("utf-8"))
-        record("first-use.txt", FIRST_USE_PATH.read_bytes())
-        record("livearea.json", LIVEAREA_JSON.read_bytes())
-        record("steam-builds.json", STEAM_BUILDS_PATH.read_bytes())
-        record("layouts-5.3.json", (u2_dir / "layouts-5.3.json").read_bytes())
-        record("layouts-6000.3.json", (u2_dir / "layouts-6000.3.json").read_bytes())
-        for name in BASE_DATA_FILES:
-            record(name, (u2_player_data / name).read_bytes())
-        record("trophies.json", trophies_json)
-        record("trophy_icons.zip", trophy_icons_zip)
-        for name, data in sorted(art.items()):
-            record(f"{STORE_DIR}/{name}", data)
+        def populate(tmp: Path):
+            web = tmp / "web"
+            web.mkdir(parents=True)
+            for name in WEB_FILES:
+                shutil.copy2(REPO / "web" / name, web / name)
+            for name in RADICAL_JS:
+                shutil.copy2(radical / "tools" / "web-builder" / name, web / name)
 
-        manifest["web"] = {"version": version, "python": versions, "stale_radical": bool(a.allow_stale_radical)}
-        encrypted = encrypt_base(base, manifest, steam_game, base_crypto)
-        print(
-            f"encrypted {len(encrypted)} base files ({', '.join(encrypted)}) with key of "
-            f"{len(manifest['encryption']['key_files'])} Steam Managed DLLs",
-            flush=True,
-        )
-        (base / "base-manifest.json").write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
-        (tmp / "index.html").write_text('<!doctype html><meta http-equiv="refresh" content="0; url=web/">\n',
-                                        encoding="utf-8")
-        (tmp / ".nojekyll").write_text("", encoding="utf-8")
-        return manifest
+            py = web / "py"
+            py.mkdir()
+            listing = []
+            for site_rel, src_rel in list(PORT_PY.items()) + [(k, None) for k in RADICAL_PY]:
+                data = (REPO / src_rel).read_bytes() if src_rel else (radical / RADICAL_PY[site_rel]).read_bytes()
+                dst_f = py / site_rel
+                dst_f.parent.mkdir(parents=True, exist_ok=True)
+                dst_f.write_bytes(data)
+                listing.append({"path": site_rel, "size": len(data), "sha256": sha256_bytes(data)})
+            (py / "packages.zip").write_bytes(bundle)
+            listing.append({"path": "packages.zip", "size": len(bundle), "sha256": sha256_bytes(bundle)})
+            (py / "files.json").write_text(json.dumps({"files": listing, "packages": versions}, indent=1) + "\n",
+                                           encoding="utf-8")
 
-    manifest = export_base.stage_into_temp_and_swap(out, populate)
-    shutil.rmtree(stage_tmp, ignore_errors=True)
+            base = web / "base"
+            manifest = export_base.export_web_base(
+                game_pack_dir, vpk, player_build, schemas, SCHEMAS, base, radical_root=radical, version=version,
+                require_current_radical=not a.allow_stale_radical, layout="app0", env=env,
+            )
+            if manifest.get("aot_backend") != "dn2cpp" or manifest.get("layout") != "app0":
+                raise SystemExit(
+                    f"exported base must be dn2cpp/app0, got {manifest.get('aot_backend')!r}/{manifest.get('layout')!r}"
+                )
+            if any(e["path"].lower().startswith("il2cpp_data/") for e in manifest.get("files", ())):
+                raise SystemExit("exported dn2cpp base must not contain Unity il2cpp_data/ files")
+            manifest["player_build"] = player_build
+            manifest["build"] = steam_build
+
+            def record(rel: str, data: bytes):
+                (base / rel).parent.mkdir(parents=True, exist_ok=True)
+                (base / rel).write_bytes(data)
+                manifest["files"].append({"path": rel, "size": len(data), "sha256": sha256_bytes(data)})
+
+            record("plan.json", (json.dumps(plan, separators=(",", ":")) + "\n").encode("utf-8"))
+            record("first-use.txt", FIRST_USE_PATH.read_bytes())
+            record("livearea.json", LIVEAREA_JSON.read_bytes())
+            record("steam-builds.json", STEAM_BUILDS_PATH.read_bytes())
+            record("layouts-5.3.json", (u2_dir / "layouts-5.3.json").read_bytes())
+            record("layouts-6000.3.json", (u2_dir / "layouts-6000.3.json").read_bytes())
+            for name in BASE_DATA_FILES:
+                record(name, (u2_player_data / name).read_bytes())
+            record("trophies.json", trophies_json)
+            record("trophy_icons.zip", trophy_icons_zip)
+            for name, data in sorted(art.items()):
+                record(f"{STORE_DIR}/{name}", data)
+
+            manifest["web"] = {"version": version, "python": versions, "stale_radical": bool(a.allow_stale_radical)}
+            encrypted = encrypt_base(base, manifest, steam_game, base_crypto)
+            print(
+                f"encrypted {len(encrypted)} base files ({', '.join(encrypted)}) with key of "
+                f"{len(manifest['encryption']['key_files'])} Steam Managed DLLs",
+                flush=True,
+            )
+            (base / "base-manifest.json").write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
+            (tmp / "index.html").write_text('<!doctype html><meta http-equiv="refresh" content="0; url=web/">\n',
+                                            encoding="utf-8")
+            (tmp / ".nojekyll").write_text("", encoding="utf-8")
+            return manifest
+
+        manifest = export_base.stage_into_temp_and_swap(out, populate)
     files = [f for f in out.rglob("*") if f.is_file()]
     hows = {}
     for e in plan["data"]:

@@ -159,10 +159,25 @@ function call(fn, ...args) {
 // --- folder scanning (webkitdirectory FileList + drag-and-drop FileSystemEntry) ----------------------------------
 // Both APIs work on C:\Program Files (x86)\Steam\... without hitting showDirectoryPicker()'s system-files block.
 
+function canonicalDataInner(inner) {
+  const slash = inner.indexOf('/');
+  if (slash < 0) return inner;
+  const head = inner.slice(0, slash);
+  const rest = inner.slice(slash + 1);
+  const low = head.toLowerCase();
+  if (low === 'managed') return `Managed/${rest}`;
+  if (low === 'resources') return `Resources/${rest}`;
+  return inner;
+}
+
 function scanFileEntries(rootName, fileEntries) {
   const byLower = new Map();
   for (const entry of fileEntries) {
-    byLower.set(entry.relPath.toLowerCase(), entry);
+    const low = entry.relPath.toLowerCase();
+    if (byLower.has(low)) {
+      throw new Error(`Folder "${rootName}" contains case-colliding files: ${byLower.get(low).relPath} and ${entry.relPath}.`);
+    }
+    byLower.set(low, entry);
   }
 
   if (!byLower.has(EXE_NAME.toLowerCase())) {
@@ -192,7 +207,7 @@ function scanFileEntries(rootName, fileEntries) {
       const inner = relPath.slice(dataPrefixLower.length);
       const firstSeg = inner.split('/', 1)[0].toLowerCase();
       if (EXCLUDED_DATA_DIRS.has(firstSeg)) continue;
-      picked.push({ relPath: `${DATA_DIR}/${inner}`, file });
+      picked.push({ relPath: `${DATA_DIR}/${canonicalDataInner(inner)}`, file });
     }
   }
   return picked;
