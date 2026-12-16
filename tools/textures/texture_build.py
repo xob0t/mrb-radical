@@ -46,19 +46,21 @@ def read_stream(stream_dir: Path, tex) -> bytes:
     sd = tex.m_StreamData
     rel = sd.path.replace("\\", "/")
     root = Path(stream_dir)
+    base = rel.rsplit("/", 1)[-1]
+    if root.is_dir():
+        matches = [p for p in root.iterdir() if p.is_file() and p.name.lower() == base.lower()]
+        if len(matches) > 1:
+            raise ValueError(f"{sd.path}: ambiguous case-folded stream files in {root}")
+    else:
+        matches = []
     target = root / rel
     if not target.is_file():
         # Unity 5.3 / 6000.3 stream paths may carry archive:/ prefixes; resolve by basename when present.
-        base = rel.rsplit("/", 1)[-1]
         cand = root / base
         if cand.is_file():
             target = cand
-        elif root.is_dir():
-            matches = [p for p in root.iterdir() if p.is_file() and p.name.lower() == base.lower()]
-            if len(matches) == 1:
-                target = matches[0]
-            elif len(matches) > 1:
-                raise ValueError(f"{sd.path}: ambiguous case-folded stream files in {root}")
+        elif len(matches) == 1:
+            target = matches[0]
     with open(target, "rb") as f:
         f.seek(sd.offset)
         data = f.read(sd.size)

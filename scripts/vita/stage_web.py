@@ -433,10 +433,12 @@ def encrypt_base(base: Path, manifest: dict, steam_game: Path, base_crypto,
     """Encrypts all game-derived files in `base/` under the key derived from `steam_game`'s pinned Managed DLLs."""
     files = key_files(builds_path)
     master, check = base_crypto.derive_key_from_files(steam_game, files)
+    encrypted_lower = {p.lower() for p in ENCRYPTED}
     paths = [
         e["path"] for e in manifest["files"]
-        if e["path"] in ENCRYPTED or e["path"].startswith(ENCRYPTED_DIRS)
+        if e["path"].lower() in encrypted_lower or e["path"].lower().startswith("shader-cache")
     ]
+    paths_lower = {p.lower() for p in paths}
     required_encrypted = (
         "eboot.bin",
         "plan.json",
@@ -446,7 +448,7 @@ def encrypt_base(base: Path, manifest: dict, steam_game: Path, base_crypto,
         *BASE_DATA_FILES,
     )
     for must in required_encrypted:
-        if must not in paths:
+        if must.lower() not in paths_lower:
             raise SystemExit(f"the base has no {must} to encrypt")
     plain = {p: sha256_file(base / p) for p in paths}
     base_crypto.encrypt_base(base, manifest, paths, master, check, files)

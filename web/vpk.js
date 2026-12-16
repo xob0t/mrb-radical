@@ -28,8 +28,7 @@ const REQUIRED_ENCRYPTED_BASE_LOWER = new Set(REQUIRED_ENCRYPTED_BASE.map((p) =>
 function mustBeEncrypted(path) {
   const low = path.toLowerCase();
   return REQUIRED_ENCRYPTED_BASE_LOWER.has(low)
-    || low === 'shader-cache.bin'
-    || low.startsWith('shader-cache/');
+    || low.startsWith('shader-cache');
 }
 
 export function readBaseManifest(manifest) {

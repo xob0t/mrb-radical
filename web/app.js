@@ -161,7 +161,11 @@ function call(fn, ...args) {
 
 function canonicalDataInner(inner) {
   const slash = inner.indexOf('/');
-  if (slash < 0) return inner;
+  if (slash < 0) {
+    const low = inner.toLowerCase();
+    if (low === 'globalgamemanagers' || low === 'globalgamemanagers.assets') return low;
+    return inner;
+  }
   const head = inner.slice(0, slash);
   const rest = inner.slice(slash + 1);
   const low = head.toLowerCase();

@@ -37,6 +37,9 @@ DATA_DIR = "Mother Russia Bleeds_Data"
 PLAN_FORMAT = 1
 STORE_DIR = "store"
 HEX64_RE = re.compile(r"^[0-9a-f]{64}$")
+REQUIRED_BASE_DATA = ("RuntimeInitializeOnLoads.json", "ScriptingAssemblies.json", "app.info")
+FIRST_USE_NAME = "radical-first-use.txt"
+REQUIRED_PACK_MARKER = "radical-textures.required"
 
 
 class Refused(Exception):
@@ -215,11 +218,32 @@ def convert_data(steam_data_dir, base_dir, out_data_dir, entries, log, progress,
         (base / "layouts-6000.3.json").read_text(encoding="utf-8"),
         u2_scripts.ASSEMBLY_RENAMES,
     )
-    ctx = u2_stage.Context(Path(steam_data_dir), defaults, sl)
+    steam_root = Path(steam_data_dir)
+    steam_index = _index_game_files(steam_root)
     out_root = Path(out_data_dir)
     out_root.mkdir(parents=True, exist_ok=True)
 
-    steam_index = _index_game_files(Path(steam_data_dir))
+    # Context reads globalgamemanagers and globalgamemanagers.assets by exact lowercase name; resolve via steam_index
+    # so mixed-case mounts work on case-sensitive filesystems (Emscripten WORKERFS, Linux).
+    ctx_dir = steam_root
+    ctx_tmp = None
+    if not (steam_root / "globalgamemanagers").is_file() or not (steam_root / "globalgamemanagers.assets").is_file():
+        ctx_tmp = out_root / ".u2-ctx-tmp"
+        ctx_tmp.mkdir(parents=True, exist_ok=True)
+        for req_name in ("globalgamemanagers", "globalgamemanagers.assets"):
+            found = _resolve_game_file(steam_index, steam_root, req_name)
+            if found is None or not found.is_file():
+                raise Refused(f"{DATA_DIR}/{req_name} is missing")
+            (ctx_tmp / req_name).write_bytes(found.read_bytes())
+        ctx_dir = ctx_tmp
+    try:
+        ctx = u2_stage.Context(ctx_dir, defaults, sl)
+    finally:
+        if ctx_tmp is not None:
+            for child in ctx_tmp.iterdir():
+                child.unlink(missing_ok=True)
+            ctx_tmp.rmdir()
+
     total = sum(e["source_size"] for e in entries) or 1
     done = 0
     t0 = time.time()
@@ -260,7 +284,13 @@ def build_texture_pack(converted_data_dir, stream_dir, plan, out_dir, log, progr
         if only_files is None or f in only_files
     ]
     jobs = texture_build.plan_jobs(textures, converted_data_dir, only=None, stream_dir=stream_dir)
-    pack_build = plan["texture_pack"].get("build") or plan["build"]
+    pack_spec = plan.get("texture_pack") or {}
+    pack_build = pack_spec.get("build")
+    if not isinstance(pack_build, str) or not pack_build:
+        raise Refused("plan.json is missing texture_pack.build; reload the page")
+    want_containers = pack_spec.get("containers")
+    if not isinstance(want_containers, list) or not want_containers or not all(isinstance(c, str) and c for c in want_containers):
+        raise Refused("plan.json is missing texture_pack.containers; reload the page")
     writer = subst.Writer(pack_build, lz4=True)
     total = sum(t["info"]["data_size"] for t in textures) or 1
     done_bytes = 0
@@ -293,9 +323,8 @@ def build_texture_pack(converted_data_dir, stream_dir, plan, out_dir, log, progr
     m, digests = subst.verify_pack(manifest)
     if m.build != pack_build:
         raise Refused(f"rebuilt pack build {m.build!r} != expected {pack_build!r}")
-    want_containers = plan["texture_pack"].get("containers")
     got_containers = [cname for cname, _ in m.containers]
-    if only_files is None and want_containers is not None and got_containers != list(want_containers):
+    if only_files is None and got_containers != want_containers:
         raise Refused(f"rebuilt pack containers {got_containers!r} != expected {want_containers!r}")
     return digests[manifest.name], {
         "textures": len(m.textures),
@@ -375,6 +404,22 @@ def build(game_dir, base_dir, out_dir, log=print, progress=lambda f, t: None, on
     progress(0.01, "Checking audio streams")
     steam_index = _index_game_files(steam_data)
     copies = entries_by_how["game"]
+    if not copies:
+        raise Refused("plan.json has no game audio stream entries; reload the page")
+    if not entries_by_how["convert"]:
+        raise Refused("plan.json has no convertible Unity 5.3 entries; reload the page")
+    base_data_paths = {e["path"].lower() for e in entries_by_how["base-data"]}
+    want_base_data = {n.lower() for n in REQUIRED_BASE_DATA}
+    if base_data_paths != want_base_data:
+        raise Refused(
+            f"plan.json base-data entries {sorted(base_data_paths)!r} != required {sorted(want_base_data)!r}; reload the page"
+        )
+    first_use_paths = [e["path"].lower() for e in entries_by_how["first-use"]]
+    if first_use_paths != [FIRST_USE_NAME]:
+        raise Refused(f"plan.json must list exactly [{FIRST_USE_NAME!r}] for first-use, got {first_use_paths!r}")
+    req_paths = [e["path"].lower() for e in entries_by_how["required"]]
+    if req_paths != [REQUIRED_PACK_MARKER]:
+        raise Refused(f"plan.json must list exactly [{REQUIRED_PACK_MARKER!r}] for required, got {req_paths!r}")
     total = sum(e["size"] for e in copies) or 1
     done = 0
     t0 = time.time()
@@ -394,8 +439,6 @@ def build(game_dir, base_dir, out_dir, log=print, progress=lambda f, t: None, on
     vpk += convert_data(steam_data, base, out_data, entries_by_how["convert"], log, progress, (0.08, 0.28))
 
     # 3. Copy U2 metadata & first-use list from decrypted base.
-    if not entries_by_how["base-data"] or not entries_by_how["first-use"]:
-        raise Refused("plan.json is missing required base-data or first-use entries; reload the page")
     for e in entries_by_how["base-data"]:
         src = base / e["path"]
         if not src.is_file():
@@ -420,13 +463,12 @@ def build(game_dir, base_dir, out_dir, log=print, progress=lambda f, t: None, on
         f"manifest {manifest_sha[:12]}... ({'exact match' if same_manifest else 'matching texels & metadata, different LZ4 framing'}; "
         f"{stats['seconds']:.0f} s)"
     )
-    expected_pack_paths = {"radical-textures/manifest.bin"} | {f"radical-textures/{c}" for c in stats["containers"]}
+    expected_pack_paths = {"radical-textures/manifest.bin"} | {f"radical-textures/{c}".lower() for c in stats["containers"]}
     listed_pack_paths = {e["path"].lower() for e in entries_by_how["pack"]}
-    missing_pack_paths = sorted(p for p in expected_pack_paths if p.lower() not in listed_pack_paths)
-    if missing_pack_paths:
-        raise Refused(f"plan.json is missing texture pack entries: {', '.join(missing_pack_paths)}")
-    if not entries_by_how["required"]:
-        raise Refused("plan.json is missing radical-textures.required; reload the page")
+    if listed_pack_paths != expected_pack_paths:
+        raise Refused(
+            f"plan.json texture pack entries {sorted(listed_pack_paths)!r} != expected {sorted(expected_pack_paths)!r}"
+        )
     for e in entries_by_how["pack"]:
         p = out_data / e["path"]
         if not p.is_file():

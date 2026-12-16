@@ -138,15 +138,57 @@ class TestBuilderRefusals(unittest.TestCase):
                 builder.build(game, base, out, log=lambda *_: None)
 
             # Tampered `game` audio file must fail closed on SHA-256 check.
+            base_entries = [
+                {"path": "audio.resource", "size": 10, "sha256": "f" * 64, "how": "game"},
+                {"path": "level0", "size": 1, "sha256": "0" * 64, "source_size": 1, "source_sha256": "0" * 64, "how": "convert"},
+                {"path": "RuntimeInitializeOnLoads.json", "size": 1, "sha256": "0" * 64, "how": "base-data"},
+                {"path": "ScriptingAssemblies.json", "size": 1, "sha256": "0" * 64, "how": "base-data"},
+                {"path": "app.info", "size": 1, "sha256": "0" * 64, "how": "base-data"},
+                {"path": "radical-first-use.txt", "size": 1, "sha256": "0" * 64, "how": "first-use"},
+                {"path": "radical-textures.required", "size": 1, "sha256": "0" * 64, "how": "required"},
+            ]
             tampered_plan = {
                 "format": 1,
                 "build": "Steam build 1390163",
-                "texture_pack": {"build": "player 000", "manifest_sha256": "0" * 64, "fields": [], "records": []},
-                "data": [{"path": "audio.resource", "size": 10, "sha256": "f" * 64, "how": "game"}],
+                "texture_pack": {"build": "player 000", "manifest_sha256": "0" * 64, "containers": ["textures.bin"], "fields": [], "records": []},
+                "data": base_entries,
             }
             (base / "plan.json").write_text(json.dumps(tampered_plan), encoding="utf-8")
             with self.assertRaisesRegex(builder.Refused, "audio.resource"):
                 builder.build(game, base, out, log=lambda *_: None)
+
+            # Partial base-data (only 1 of 3) must fail closed.
+            partial_base = dict(tampered_plan, data=[e for e in base_entries if e["path"] not in ("ScriptingAssemblies.json", "app.info")])
+            (base / "plan.json").write_text(json.dumps(partial_base), encoding="utf-8")
+            with self.assertRaisesRegex(builder.Refused, "base-data"):
+                builder.build(game, base, out, log=lambda *_: None)
+
+            # Wrong first-use marker name must fail closed.
+            bad_first_use = dict(tampered_plan, data=[
+                dict(e, path="wrong-first-use.txt") if e["how"] == "first-use" else e for e in base_entries
+            ])
+            (base / "plan.json").write_text(json.dumps(bad_first_use), encoding="utf-8")
+            with self.assertRaisesRegex(builder.Refused, "first-use"):
+                builder.build(game, base, out, log=lambda *_: None)
+
+            # Wrong required marker name must fail closed.
+            bad_req = dict(tampered_plan, data=[
+                dict(e, path="wrong.required") if e["how"] == "required" else e for e in base_entries
+            ])
+            (base / "plan.json").write_text(json.dumps(bad_req), encoding="utf-8")
+            with self.assertRaisesRegex(builder.Refused, "required"):
+                builder.build(game, base, out, log=lambda *_: None)
+
+    def test_build_texture_pack_requires_build_and_containers(self):
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            base_tp = {"manifest_sha256": "0" * 64, "fields": stage_web.TEXTURE_FIELDS, "records": []}
+            # Missing texture_pack.build
+            with self.assertRaisesRegex(builder.Refused, "texture_pack.build"):
+                builder.build_texture_pack(root, root, {"build": "Steam build 1390163", "texture_pack": dict(base_tp, containers=["textures.bin"])}, root / "out", lambda *_: None, lambda *_: None)
+            # Missing texture_pack.containers
+            with self.assertRaisesRegex(builder.Refused, "texture_pack.containers"):
+                builder.build_texture_pack(root, root, {"build": "Steam build 1390163", "texture_pack": dict(base_tp, build="player 000")}, root / "out", lambda *_: None, lambda *_: None)
 
     def test_empty_and_incomplete_steam_pins_refused(self):
         with tempfile.TemporaryDirectory() as td:
@@ -495,6 +537,7 @@ class TestStageWebHelpers(unittest.TestCase):
             plain_files = {
                 "eboot.bin": b"ELF-fake",
                 "shader-cache.bin": b"GXP-cache",
+                "Shader-Cache.extra.bin": b"GXP-extra",
                 "plan.json": b'{"format":1}\n',
                 "first-use.txt": b"Menu\n",
                 "layouts-5.3.json": b"{}\n",
@@ -513,6 +556,7 @@ class TestStageWebHelpers(unittest.TestCase):
             encrypted = stage_web.encrypt_base(base, manifest, game, base_crypto, builds_path=builds_path)
             self.assertEqual(manifest["format"], 2)
             self.assertIn("eboot.bin", encrypted)
+            self.assertIn("Shader-Cache.extra.bin", encrypted)
             self.assertIn("layouts-5.3.json", encrypted)
             self.assertIn("layouts-6000.3.json", encrypted)
             self.assertNotIn("param.sfo", encrypted)
@@ -589,6 +633,11 @@ for (const target of ['eboot.bin', 'plan.json', 'shader-cache.bin', 'app.info'])
   delete ent.encrypted;
   assert.throws(() => readBaseManifest(m), /unencrypted/, 'accepted unencrypted ' + target);
 }}
+
+// Reject plaintext Shader-Cache.extra.bin
+const mSc = validManifest();
+mSc.files.push({{ path: 'Shader-Cache.extra.bin', size: 10, sha256: '9'.repeat(64) }});
+assert.throws(() => readBaseManifest(mSc), /unencrypted/);
 
 // Reject duplicate case-folded manifest paths
 const mDup = validManifest();
