@@ -30,6 +30,7 @@ import json
 import os
 import re
 import sys
+import tempfile
 import time
 from pathlib import Path
 
@@ -225,24 +226,17 @@ def convert_data(steam_data_dir, base_dir, out_data_dir, entries, log, progress,
 
     # Context reads globalgamemanagers and globalgamemanagers.assets by exact lowercase name; resolve via steam_index
     # so mixed-case mounts work on case-sensitive filesystems (Emscripten WORKERFS, Linux).
-    ctx_dir = steam_root
-    ctx_tmp = None
-    if not (steam_root / "globalgamemanagers").is_file() or not (steam_root / "globalgamemanagers.assets").is_file():
-        ctx_tmp = out_root / ".u2-ctx-tmp"
-        ctx_tmp.mkdir(parents=True, exist_ok=True)
-        for req_name in ("globalgamemanagers", "globalgamemanagers.assets"):
-            found = _resolve_game_file(steam_index, steam_root, req_name)
-            if found is None or not found.is_file():
-                raise Refused(f"{DATA_DIR}/{req_name} is missing")
-            (ctx_tmp / req_name).write_bytes(found.read_bytes())
-        ctx_dir = ctx_tmp
-    try:
-        ctx = u2_stage.Context(ctx_dir, defaults, sl)
-    finally:
-        if ctx_tmp is not None:
-            for child in ctx_tmp.iterdir():
-                child.unlink(missing_ok=True)
-            ctx_tmp.rmdir()
+    if (steam_root / "globalgamemanagers").is_file() and (steam_root / "globalgamemanagers.assets").is_file():
+        ctx = u2_stage.Context(steam_root, defaults, sl)
+    else:
+        with tempfile.TemporaryDirectory(prefix=".u2-ctx-", dir=str(out_root)) as ctx_tmp_str:
+            ctx_dir = Path(ctx_tmp_str)
+            for req_name in ("globalgamemanagers", "globalgamemanagers.assets"):
+                found = _resolve_game_file(steam_index, steam_root, req_name)
+                if found is None or not found.is_file():
+                    raise Refused(f"{DATA_DIR}/{req_name} is missing")
+                (ctx_dir / req_name).write_bytes(found.read_bytes())
+            ctx = u2_stage.Context(ctx_dir, defaults, sl)
 
     total = sum(e["source_size"] for e in entries) or 1
     done = 0
@@ -324,7 +318,7 @@ def build_texture_pack(converted_data_dir, stream_dir, plan, out_dir, log, progr
     if m.build != pack_build:
         raise Refused(f"rebuilt pack build {m.build!r} != expected {pack_build!r}")
     got_containers = [cname for cname, _ in m.containers]
-    if only_files is None and got_containers != want_containers:
+    if got_containers != want_containers:
         raise Refused(f"rebuilt pack containers {got_containers!r} != expected {want_containers!r}")
     return digests[manifest.name], {
         "textures": len(m.textures),
