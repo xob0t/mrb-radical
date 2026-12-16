@@ -44,7 +44,7 @@ On real hardware `app0:` is read-only, so pass `--arg=-mrb-out --arg=ux0:data/ra
 ## Pack configuration (`radical/pack.json`)
 
 The `vita` block configures:
-- `title_id`: `MRBR00001` (`title`: `"Mother Russia Bleeds"`, `short_title`: `"MRB"`)
+- `title_id`: `MRBR00001` (`title`: `"Mother Russia Bleeds"`)
 - `data`: `ux0:radical-data/mrb/Data`
 - `platform`: `WindowsPlayer` (matches U2's player data and Rewired's Windows fallback hardware definitions)
 - `cg_programs`: `cg/cg-programs.txt`
