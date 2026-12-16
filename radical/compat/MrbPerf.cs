@@ -6,7 +6,10 @@
 //     Default ON on all targets (pixel-identical); override with MRB_PERF_SKIP_BCG=0|1.
 //   - P2b: ApplyScenePolicies sets Level 8-1 / Level 8-5 wide point fire lights (range > 20) and Level 4-4's wide train
 //     spotlights (range >= 50) to LightRenderMode.ForceVertex on Vita ONLY (leaving PC 100% unchanged).
-//     Override with MRB_VITA_8_1_VERTEX_LIGHTS=0|1, MRB_VITA_8_5_VERTEX_LIGHTS=0|1, and MRB_VITA_4_4_VERTEX_SPOTLIGHTS=0|1.
+//     On Level 8-1 it also simplifies the 8 Anime_PluieVitres_* rain-window tight meshes (~3,000 tris each, with
+//     100% transparent cell borders) to 2-triangle quads via standard Unity Sprite.OverrideGeometry.
+//     Override with MRB_VITA_8_1_VERTEX_LIGHTS=0|1, MRB_VITA_8_1_RAIN_QUAD=0|1, MRB_VITA_8_5_VERTEX_LIGHTS=0|1,
+//     and MRB_VITA_4_4_VERTEX_SPOTLIGHTS=0|1.
 //   - P7a: StateIsHash matches AnimatorStateInfo.IsName(string) using a precomputed CRC-32 hash with zero icalls;
 //     CachedNameToLayer caches LayerMask.NameToLayer(string) by compile-time slot.
 //   - P7b: ShouldSkipParticleCheck early-returns ParticleCheck.LateUpdate when particleCount == 0.
@@ -117,6 +120,7 @@ namespace MrbRadical
         static bool s_IsVita;
         static bool s_SkipNeutralBcg = true;
         static bool s_Level81VertexLights;
+        static bool s_Level81RainQuad;
         static bool s_Level85VertexLights;
         static bool s_Level44VertexSpotlights;
         static float s_MaxDeltaTime;
@@ -469,6 +473,7 @@ namespace MrbRadical
 
             s_SkipNeutralBcg = ReadBoolEnv("MRB_PERF_SKIP_BCG", true);
             s_Level81VertexLights = ReadBoolEnv("MRB_VITA_8_1_VERTEX_LIGHTS", s_IsVita);
+            s_Level81RainQuad = ReadBoolEnv("MRB_VITA_8_1_RAIN_QUAD", s_IsVita);
             s_Level85VertexLights = ReadBoolEnv("MRB_VITA_8_5_VERTEX_LIGHTS", s_IsVita);
             s_Level44VertexSpotlights = ReadBoolEnv("MRB_VITA_4_4_VERTEX_SPOTLIGHTS", s_IsVita);
             s_MaxDeltaTime = ReadFloatEnv("MRB_MAX_DELTA_TIME", s_IsVita ? 0.06f : 0f);
@@ -558,7 +563,11 @@ namespace MrbRadical
         static void ApplyScenePolicies(Scene scene)
         {
             PrepareWalls(scene);
-            bool is81 = s_Level81VertexLights && string.Equals(scene.name, "Level 8-1", StringComparison.Ordinal);
+            bool isLevel81Scene = string.Equals(scene.name, "Level 8-1", StringComparison.Ordinal);
+            if (s_Level81RainQuad && isLevel81Scene)
+                SimplifyLevel81RainSprites();
+
+            bool is81 = s_Level81VertexLights && isLevel81Scene;
             bool is85 = s_Level85VertexLights && string.Equals(scene.name, "Level 8-5", StringComparison.Ordinal);
             bool is44 = s_Level44VertexSpotlights && string.Equals(scene.name, "Level 4-4", StringComparison.Ordinal);
             bool widePoint = is81 || is85;
@@ -590,6 +599,40 @@ namespace MrbRadical
                 else
                     Debug.Log("MRB_PERF Level 4-4: set " + changed + " wide spotlights (range>=50) to ForceVertex");
             }
+        }
+
+        // Level 8-1's Anime_PluieVitres_* rain-window sprites have ~3,000-triangle tight meshes drawn
+        // across up to four lit windows at once (~42k-50k tris/frame on SGX543). Their 4x2 sprite sheet
+        // has verified 100% transparent cell borders, so overriding them to 2-triangle quads matches
+        // the rendered pixels while collapsing their geometry and unlocking fused single-pass lighting.
+        static readonly ushort[] s_QuadTriangles = new ushort[] { 0, 1, 2, 0, 2, 3 };
+
+        static void SimplifyLevel81RainSprites()
+        {
+            Sprite[] sprites = Resources.FindObjectsOfTypeAll<Sprite>();
+            Vector2[] quad = null;
+            int simplified = 0;
+            for (int i = 0; i < sprites.Length; i++)
+            {
+                Sprite sp = sprites[i];
+                if (sp == null) continue;
+                string name = sp.name;
+                if (string.IsNullOrEmpty(name) || !name.StartsWith("Anime_PluieVitres_", StringComparison.Ordinal))
+                    continue;
+                Rect r = sp.rect;
+                if (r.width <= 0f || r.height <= 0f) continue;
+                Vector2[] verts = sp.vertices;
+                if (verts == null || verts.Length <= 4) continue;
+                if (quad == null) quad = new Vector2[4];
+                quad[0] = new Vector2(0f, 0f);
+                quad[1] = new Vector2(0f, r.height);
+                quad[2] = new Vector2(r.width, r.height);
+                quad[3] = new Vector2(r.width, 0f);
+                sp.OverrideGeometry(quad, s_QuadTriangles);
+                simplified++;
+            }
+            if (simplified > 0)
+                Debug.Log("MRB_PERF Level 8-1: simplified " + simplified + " Anime_PluieVitres sprites to 2-tri quads");
         }
 
         // P9-BCG: disable neutral Colorful.BrightnessContrastGamma so it does not allocate an offscreen RT
