@@ -19,7 +19,7 @@ MRB_PLAYER=work/u2/player python -I scripts/vita/stage_data.py             # sta
 
 There are no game files in this repository. You bring your own copy of Mother Russia Bleeds, and the pipeline only reads it.
 
-PS Vita packaging, LiveArea artwork (`tools/mrb_livearea.py`), and runtime notes live in [docs/vita.md](docs/vita.md); native PS Vita trophy support (`MRBR00001_00`, fetched at build time from public Steam metadata) is documented in [docs/trophies.md](docs/trophies.md). See [docs/plan.md](docs/plan.md) for the broader port plan.
+PS Vita packaging, LiveArea artwork (`tools/mrb_livearea.py`), and runtime notes live in [docs/vita.md](docs/vita.md); native PS Vita trophy support (`MRBR00001_00`, fetched at build time from public Steam metadata) is documented in [docs/trophies.md](docs/trophies.md); the static browser VPK builder (`web/` + `scripts/vita/stage_web.py`) is documented in [docs/web-builder.md](docs/web-builder.md). See [docs/plan.md](docs/plan.md) for the broader port plan.
 
 ## Licence
 

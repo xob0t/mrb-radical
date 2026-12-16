@@ -1,0 +1,696 @@
+"""Unit tests for Mother Russia Bleeds' browser VPK builder (web/, scripts/vita/stage_web.py,
+tools/textures/texture_build.py, tools/textures/texture_codecs.py, and tools/mrb_trophies.py).
+
+Run with:
+    python -I tools/test_web_builder.py
+"""
+
+import hashlib
+import io
+import json
+import os
+import shutil
+import subprocess
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+import numpy as np
+from PIL import Image
+
+REPO = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(REPO / "scripts"))
+sys.path.insert(0, str(REPO / "scripts" / "vita"))
+sys.path.insert(0, str(REPO / "tools"))
+sys.path.insert(0, str(REPO / "tools" / "textures"))
+sys.path.insert(0, str(REPO / "web"))
+
+import locate  # noqa: E402
+
+RADICAL = locate.radical(needs=("texture_subst", "web_builder"), exe=False)
+sys.path.insert(0, str(RADICAL / "tools" / "texture-subst"))
+sys.path.insert(0, str(RADICAL / "tools" / "web-builder"))
+
+import base_crypto  # noqa: E402
+import builder  # noqa: E402
+import livearea  # noqa: E402
+import mrb_livearea  # noqa: E402
+import mrb_trophies  # noqa: E402
+import stage_web  # noqa: E402
+import subst  # noqa: E402
+import texture_build  # noqa: E402
+import texture_codecs  # noqa: E402
+import trp  # noqa: E402
+
+
+def sha256_bytes(data: bytes) -> str:
+    return hashlib.sha256(data).hexdigest()
+
+
+def make_png_bytes(size, color) -> bytes:
+    buf = io.BytesIO()
+    Image.new("RGB", size, color).save(buf, format="PNG")
+    return buf.getvalue()
+
+
+class TestSteamBuildsPin(unittest.TestCase):
+    def test_steam_builds_schema_and_key_files(self):
+        doc = stage_web.load_steam_builds()
+        self.assertEqual(doc["format"], 1)
+        self.assertEqual(doc["app_id"], 361300)
+        newest = doc["builds"][-1]
+        self.assertTrue(newest["name"].startswith("Steam build "))
+        files = newest["files"]
+        for rel, sha in files.items():
+            self.assertEqual(len(sha), 64, rel)
+            int(sha, 16)
+        keys = stage_web.key_files()
+        self.assertTrue(any(k.endswith("/Assembly-CSharp.dll") for k in keys))
+        for k in keys:
+            self.assertIn(k, files, f"key_file {k} missing from newest build files")
+
+
+class TestTextureCodecs(unittest.TestCase):
+    def test_bc1_and_bc3_parity_and_stand_in(self):
+        rng = np.random.default_rng(1986)
+        samples = [
+            np.full((8, 8, 4), (120, 40, 200, 255), dtype=np.uint8),
+            rng.integers(0, 256, size=(16, 16, 4), dtype=np.uint8),
+            np.zeros((4, 4, 4), dtype=np.uint8),
+        ]
+        try:
+            import etcpak as real_etcpak  # type: ignore
+        except ImportError:
+            real_etcpak = None
+
+        for arr in samples:
+            h, w, _ = arr.shape
+            bc1 = texture_codecs.compress_bc1(arr.tobytes(), w, h)
+            bc3 = texture_codecs.compress_bc3(arr.tobytes(), w, h)
+            self.assertEqual(len(bc1), (w // 4) * (h // 4) * 8)
+            self.assertEqual(len(bc3), (w // 4) * (h // 4) * 16)
+            if real_etcpak is not None and not (getattr(real_etcpak, "__doc__", None) or "").startswith("tools/textures/texture_codecs.py"):
+                self.assertEqual(bc1, real_etcpak.compress_bc1(arr.tobytes(), w, h))
+                self.assertEqual(bc3, real_etcpak.compress_bc3(arr.tobytes(), w, h))
+
+    def test_setup_stand_ins(self):
+        installed = builder.setup(stand_ins=True)
+        self.assertIn("etcpak", installed)
+        self.assertIn("texture2ddecoder", installed)
+
+    def test_texture_build_rules_not_shadowed_by_upgrade_rules(self):
+        """Importing texture_build with tools/upgrade first on sys.path must still bind tools/textures/rules.py."""
+        code = (
+            f"import sys; sys.path.insert(0, {str(REPO / 'tools' / 'upgrade')!r}); "
+            f"sys.path.insert(1, {str(REPO / 'tools' / 'textures')!r}); "
+            f"sys.path.insert(2, {str(RADICAL / 'tools' / 'texture-subst')!r}); "
+            "import rules as upgrade_rules, texture_build; "
+            "assert not hasattr(upgrade_rules, 'decide'); "
+            "assert callable(texture_build.rules.decide); "
+            "print('OK')"
+        )
+        r = subprocess.run([sys.executable, "-I", "-c", code], capture_output=True, text=True, check=False)
+        self.assertEqual(r.returncode, 0, f"stdout={r.stdout}\nstderr={r.stderr}")
+        self.assertEqual(r.stdout.strip(), "OK")
+
+
+class TestBuilderRefusals(unittest.TestCase):
+    def test_unknown_how_and_tampered_game_file_refused(self):
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            game = root / "game"
+            (game / builder.DATA_DIR).mkdir(parents=True)
+            (game / builder.DATA_DIR / "audio.resource").write_bytes(b"real-audio")
+            base = root / "base"
+            base.mkdir()
+            out = root / "out"
+
+            # Unknown `how` must fail closed before reading anything.
+            bad_plan = {
+                "format": 1,
+                "build": "Steam build 1390163",
+                "texture_pack": {"build": "player 000", "manifest_sha256": "0" * 64, "fields": [], "records": []},
+                "data": [{"path": "x", "size": 1, "sha256": "0" * 64, "how": "mystery"}],
+            }
+            (base / "plan.json").write_text(json.dumps(bad_plan), encoding="utf-8")
+            with self.assertRaisesRegex(builder.Refused, "mystery"):
+                builder.build(game, base, out, log=lambda *_: None)
+
+            # Tampered `game` audio file must fail closed on SHA-256 check.
+            base_entries = [
+                {"path": "audio.resource", "size": 10, "sha256": "f" * 64, "how": "game"},
+                {"path": "level0", "size": 1, "sha256": "0" * 64, "source_size": 1, "source_sha256": "0" * 64, "how": "convert"},
+                {"path": "RuntimeInitializeOnLoads.json", "size": 1, "sha256": "0" * 64, "how": "base-data"},
+                {"path": "ScriptingAssemblies.json", "size": 1, "sha256": "0" * 64, "how": "base-data"},
+                {"path": "app.info", "size": 1, "sha256": "0" * 64, "how": "base-data"},
+                {"path": "radical-first-use.txt", "size": 1, "sha256": "0" * 64, "how": "first-use"},
+                {"path": "radical-textures.required", "size": 1, "sha256": "0" * 64, "how": "required"},
+            ]
+            tampered_plan = {
+                "format": 1,
+                "build": "Steam build 1390163",
+                "texture_pack": {"build": "player 000", "manifest_sha256": "0" * 64, "containers": ["textures.bin"], "fields": [], "records": []},
+                "data": base_entries,
+            }
+            (base / "plan.json").write_text(json.dumps(tampered_plan), encoding="utf-8")
+            with self.assertRaisesRegex(builder.Refused, "audio.resource"):
+                builder.build(game, base, out, log=lambda *_: None)
+
+            # Partial base-data (only 1 of 3) must fail closed.
+            partial_base = dict(tampered_plan, data=[e for e in base_entries if e["path"] not in ("ScriptingAssemblies.json", "app.info")])
+            (base / "plan.json").write_text(json.dumps(partial_base), encoding="utf-8")
+            with self.assertRaisesRegex(builder.Refused, "base-data"):
+                builder.build(game, base, out, log=lambda *_: None)
+
+            # Wrong first-use marker name must fail closed.
+            bad_first_use = dict(tampered_plan, data=[
+                dict(e, path="wrong-first-use.txt") if e["how"] == "first-use" else e for e in base_entries
+            ])
+            (base / "plan.json").write_text(json.dumps(bad_first_use), encoding="utf-8")
+            with self.assertRaisesRegex(builder.Refused, "first-use"):
+                builder.build(game, base, out, log=lambda *_: None)
+
+            # Wrong required marker name must fail closed.
+            bad_req = dict(tampered_plan, data=[
+                dict(e, path="wrong.required") if e["how"] == "required" else e for e in base_entries
+            ])
+            (base / "plan.json").write_text(json.dumps(bad_req), encoding="utf-8")
+            with self.assertRaisesRegex(builder.Refused, "required"):
+                builder.build(game, base, out, log=lambda *_: None)
+
+    def test_build_texture_pack_requires_build_and_containers(self):
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            base_tp = {"manifest_sha256": "0" * 64, "fields": stage_web.TEXTURE_FIELDS, "records": []}
+            # Missing texture_pack.build
+            with self.assertRaisesRegex(builder.Refused, "texture_pack.build"):
+                builder.build_texture_pack(root, root, {"build": "Steam build 1390163", "texture_pack": dict(base_tp, containers=["textures.bin"])}, root / "out", lambda *_: None, lambda *_: None)
+            # Missing texture_pack.containers
+            with self.assertRaisesRegex(builder.Refused, "texture_pack.containers"):
+                builder.build_texture_pack(root, root, {"build": "Steam build 1390163", "texture_pack": dict(base_tp, build="player 000")}, root / "out", lambda *_: None, lambda *_: None)
+
+    def test_empty_and_incomplete_steam_pins_refused(self):
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            game = root / "game"
+            (game / builder.DATA_DIR / "Managed").mkdir(parents=True)
+            key_rel = f"{builder.DATA_DIR}/Managed/Assembly-CSharp.dll"
+            (game / key_rel).write_bytes(b"asm")
+
+            bad_docs = [
+                # Empty files map
+                {"format": 1, "key_files": [key_rel], "builds": [{"name": "Steam build 1", "files": {}}]},
+                # key_file missing from files
+                {"format": 1, "key_files": [key_rel], "builds": [{"name": "Steam build 1", "files": {"Mother Russia Bleeds.exe": "a" * 64}}]},
+                # Malformed SHA-256
+                {"format": 1, "key_files": [key_rel], "builds": [{"name": "Steam build 1", "files": {key_rel: "not-hex"}}]},
+                # Empty key_files
+                {"format": 1, "key_files": [], "builds": [{"name": "Steam build 1", "files": {key_rel: "a" * 64}}]},
+            ]
+            for i, doc in enumerate(bad_docs):
+                p = root / f"bad-{i}.json"
+                p.write_text(json.dumps(doc), encoding="utf-8")
+                with self.assertRaises(SystemExit, msg=f"load_steam_builds accepted bad doc {i}"):
+                    stage_web.load_steam_builds(p)
+                with self.assertRaises(SystemExit, msg=f"verify_steam_install accepted bad doc {i}"):
+                    stage_web.verify_steam_install(game, doc)
+                res = builder.inspect(game, p, "Steam build 1")
+                self.assertFalse(res["ok"], f"builder.inspect accepted bad doc {i}: {res}")
+
+    def test_check_texture_validates_all_asset_identity_fields(self):
+        texels = b"\x00" * 16
+        src_sha = bytes.fromhex("ab" * 32)
+        info = {
+            "name": "hero_sheet",
+            "width": 128,
+            "height": 64,
+            "texture_format": 4,
+            "mip_count": 1,
+            "complete_image_size": 32768,
+            "data_kind": subst.STREAM,
+            "stream_path": "sharedassets0.assets.resS",
+            "data_offset": 4096,
+            "data_size": 32768,
+            "source_sha256": src_sha,
+            "readable": False,
+        }
+        rec = {
+            "file": "sharedassets0.assets",
+            "path_id": 42,
+            "name": "hero_sheet",
+            "format": "DXT5",
+            "width": 128,
+            "height": 64,
+            "mips": 1,
+            "texels_sha256": sha256_bytes(texels),
+            "source_sha256": src_sha.hex(),
+            "data_size": 32768,
+            "inline": False,
+            "asset_width": 128,
+            "asset_height": 64,
+            "texture_format": 4,
+            "mip_count": 1,
+            "complete_image_size": 32768,
+            "stream_path": "sharedassets0.assets.resS",
+            "data_offset": 4096,
+            "readable": False,
+        }
+        builder._check_texture(("sharedassets0.assets", 42), rec, "DXT5", 128, 64, 1, texels, info, subst)
+        # Mutating any non-compression asset metadata field must fail closed.
+        for field, bad_val in (
+            ("data_offset", 8192),
+            ("stream_path", "other.resS"),
+            ("asset_width", 256),
+            ("texture_format", 3),
+            ("complete_image_size", 1024),
+            ("readable", True),
+        ):
+            bad_rec = dict(rec, **{field: bad_val})
+            with self.assertRaisesRegex(builder.Refused, field):
+                builder._check_texture(("sharedassets0.assets", 42), bad_rec, "DXT5", 128, 64, 1, texels, info, subst)
+
+    def test_make_plan_rejects_incomplete_staged_data(self):
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            steam_game = root / "steam"
+            steam_data = steam_game / builder.DATA_DIR
+            steam_data.mkdir(parents=True)
+            (steam_data / "audio.resource").write_bytes(b"audio-1234")
+            (steam_data / "level0.resS").write_bytes(b"stream-ignored")
+
+            u2_dir = root / "u2"
+            u2_data = u2_dir / "player" / builder.DATA_DIR
+            u2_data.mkdir(parents=True)
+            for name in stage_web.BASE_DATA_FILES:
+                (u2_data / name).write_bytes(f"{name}-bytes".encode())
+
+            first_use = root / "first-use.txt"
+            first_use.write_bytes(b"Menu\n")
+
+            # Build a minimal real 1-texture pack via subst.Writer
+            pack_dir = root / "pack"
+            pack_dir.mkdir()
+            w = subst.Writer("player test1234", lz4=True)
+            rgba = np.full((4, 4, 4), (200, 10, 20, 255), dtype=np.uint8)
+            texels = subst.mip_chain(rgba, subst.DXT1, 1)
+            asset = subst.AssetInfo(
+                name="t0", width=4, height=4, texture_format=4, mip_count=1, complete_image_size=64,
+                data_kind=subst.STREAM, stream_path="level0.resS", data_offset=0, data_size=14,
+                source_sha256=hashlib.sha256(b"stream-ignored").digest(), readable=False,
+            )
+            w.add("sharedassets0.assets", 1, asset, subst.DXT1, 4, 4, 1, texels, approved_readable=False)
+            manifest_path = w.write(pack_dir)
+            msha = sha256_bytes(manifest_path.read_bytes())
+            (pack_dir / "staging.json").write_text(json.dumps({
+                "build": "player test1234",
+                "manifest_sha256": msha,
+                "streams": ["level0.resS"],
+                "video": [],
+            }), encoding="utf-8")
+
+            def make_complete_staged(dst: Path):
+                dst.mkdir(parents=True)
+                shutil.copy2(steam_data / "audio.resource", dst / "audio.resource")
+                for name in stage_web.BASE_DATA_FILES:
+                    shutil.copy2(u2_data / name, dst / name)
+                shutil.copy2(first_use, dst / "radical-first-use.txt")
+                (dst / subst.DEFAULT_FOLDER).mkdir()
+                shutil.copy2(pack_dir / "manifest.bin", dst / subst.DEFAULT_FOLDER / "manifest.bin")
+                shutil.copy2(pack_dir / "textures.bin", dst / subst.DEFAULT_FOLDER / "textures.bin")
+                (dst / subst.REQUIRED_NAME).write_bytes((msha + "\n").encode("ascii"))
+
+            complete = root / "staged-ok"
+            make_complete_staged(complete)
+            plan = stage_web.make_plan(complete, steam_game, u2_dir, pack_dir, "Steam build 1390163", subst, first_use_path=first_use)
+            self.assertEqual(plan["texture_pack"]["containers"], ["textures.bin"])
+
+            # Removing any required piece must fail closed.
+            for drop_rel in (
+                f"{subst.DEFAULT_FOLDER}/textures.bin",
+                subst.REQUIRED_NAME,
+                "radical-first-use.txt",
+                "app.info",
+                "audio.resource",
+            ):
+                incomplete = root / f"staged-miss-{drop_rel.replace('/', '_')}"
+                make_complete_staged(incomplete)
+                (incomplete / drop_rel).unlink()
+                with self.assertRaises(SystemExit, msg=f"make_plan accepted staged missing {drop_rel}"):
+                    stage_web.make_plan(incomplete, steam_game, u2_dir, pack_dir, "Steam build 1390163", subst, first_use_path=first_use)
+
+    def test_legacy_five_tuple_build_pack_job_dispatches_radical_root(self):
+        import build_pack
+        calls = []
+        orig = build_pack._worker_build_file
+        try:
+            build_pack._worker_build_file = lambda job: calls.append(job) or []
+            res = build_pack.build_file(("data_dir", "sharedassets0.assets", None, {1}, str(RADICAL)))
+            self.assertEqual(res, [])
+            self.assertEqual(calls, [("data_dir", "sharedassets0.assets", None, {1}, None, str(RADICAL))])
+        finally:
+            build_pack._worker_build_file = orig
+
+    def test_read_stream_case_insensitive_fallback(self):
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            (root / "SharedAssets0.Assets.ResS").write_bytes(b"0123456789abcdef")
+
+            class _SD:
+                path = "archive:/sharedassets0.assets.resS"
+                offset = 4
+                size = 6
+
+            class _Tex:
+                m_StreamData = _SD()
+
+            self.assertEqual(texture_build.read_stream(root, _Tex()), b"456789")
+
+
+class TestStageWebHelpers(unittest.TestCase):
+    def test_stage_web_file_manifests_exist(self):
+        for site_rel, repo_rel in stage_web.PORT_PY.items():
+            self.assertTrue((REPO / repo_rel).is_file(), f"missing PORT_PY {site_rel} -> {repo_rel}")
+        for site_rel, rad_rel in stage_web.RADICAL_PY.items():
+            self.assertTrue((RADICAL / rad_rel).is_file(), f"missing RADICAL_PY {site_rel} -> {rad_rel}")
+        for name in stage_web.WEB_FILES:
+            self.assertTrue((REPO / "web" / name).is_file(), f"missing WEB_FILES {name}")
+        for name in stage_web.RADICAL_JS:
+            self.assertTrue((RADICAL / "tools" / "web-builder" / name).is_file(), f"missing RADICAL_JS {name}")
+
+    def test_isolated_pyodide_layout_imports(self):
+        """Copies PORT_PY + RADICAL_PY into an isolated temp dir matching Pyodide's /py and verifies imports."""
+        with tempfile.TemporaryDirectory() as td:
+            py_dir = Path(td) / "py"
+            for site_rel, repo_rel in stage_web.PORT_PY.items():
+                dst = py_dir / site_rel
+                dst.parent.mkdir(parents=True, exist_ok=True)
+                shutil.copy2(REPO / repo_rel, dst)
+            for site_rel, rad_rel in stage_web.RADICAL_PY.items():
+                dst = py_dir / site_rel
+                dst.parent.mkdir(parents=True, exist_ok=True)
+                shutil.copy2(RADICAL / rad_rel, dst)
+
+            code = (
+                f"import sys; sys.path.insert(0, {str(py_dir)!r}); "
+                "import builder, texture_build, rules, texture_codecs, mrb_livearea, mrb_trophies, subst, livearea, trp; "
+                "builder.setup(stand_ins=True); "
+                f"sys.path.insert(0, {str(py_dir / 'convert')!r}); "
+                "import stage, scripts, values, migrate, layouts, inventory, sfile, shaderlab; "
+                "assert (stage.HERE / 'defaults.json').is_file(); "
+                "print('OK')"
+            )
+            r = subprocess.run([sys.executable, "-I", "-c", code], capture_output=True, text=True, check=False)
+            self.assertEqual(r.returncode, 0, f"stdout={r.stdout}\nstderr={r.stderr}")
+            self.assertEqual(r.stdout.strip(), "OK")
+
+    def test_verify_steam_install_and_builder_inspect(self):
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            game = root / "game"
+            (game / builder.DATA_DIR / "Managed").mkdir(parents=True)
+            files = {
+                "Mother Russia Bleeds.exe": b"exe-bytes",
+                f"{builder.DATA_DIR}/globalgamemanagers": b"ggm-bytes",
+                f"{builder.DATA_DIR}/Managed/Assembly-CSharp.dll": b"asm-bytes",
+            }
+            for rel, data in files.items():
+                (game / rel).write_bytes(data)
+            builds_doc = {
+                "format": 1,
+                "steam_app_id": 361300,
+                "key_files": [f"{builder.DATA_DIR}/Managed/Assembly-CSharp.dll"],
+                "builds": [{"name": "Steam build 999", "files": {k: sha256_bytes(v) for k, v in files.items()}}],
+            }
+            builds_path = root / "steam-builds.json"
+            builds_path.write_text(json.dumps(builds_doc), encoding="utf-8")
+
+            self.assertEqual(stage_web.verify_steam_install(game, builds_doc), "Steam build 999")
+            self.assertEqual(builder.inspect(game, builds_path, "Steam build 999"), {"ok": True, "build": "Steam build 999"})
+
+            bad_site = builder.inspect(game, builds_path, "Steam build 000")
+            self.assertFalse(bad_site["ok"])
+
+            (game / f"{builder.DATA_DIR}/Managed/Assembly-CSharp.dll").write_bytes(b"tampered")
+            with self.assertRaises(SystemExit):
+                stage_web.verify_steam_install(game, builds_doc)
+            bad_copy = builder.inspect(game, builds_path, "Steam build 999")
+            self.assertFalse(bad_copy["ok"])
+            self.assertIn("Assembly-CSharp.dll differs", bad_copy["error"])
+
+    def test_store_images_and_make_livearea(self):
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            hero = make_png_bytes((1920, 640), (140, 20, 24))
+            logo = make_png_bytes((320, 120), (240, 220, 60))
+            capsule = make_png_bytes((616, 353), (80, 10, 14))
+            store_dir = root / "store-in"
+            store_dir.mkdir()
+            (store_dir / "hero.jpg").write_bytes(hero)
+            (store_dir / "logo_2x.png").write_bytes(logo)
+            (store_dir / "capsule.jpg").write_bytes(capsule)
+
+            cfg = json.loads((REPO / "radical" / "livearea.json").read_text(encoding="utf-8"))
+            cfg["sources"] = {
+                "hero.jpg": ["library_hero.jpg", sha256_bytes(hero)],
+                "logo_2x.png": ["logo_2x.png", sha256_bytes(logo)],
+                "capsule.jpg": ["capsule_616x353.jpg", sha256_bytes(capsule)],
+            }
+            cfg["kmeans"] = 1
+            cfg_path = root / "livearea.json"
+            cfg_path.write_text(json.dumps(cfg), encoding="utf-8")
+
+            art = stage_web.store_images(cfg_path, from_dir=store_dir)
+            self.assertEqual(set(art), {"hero.jpg", "logo_2x.png", "capsule.jpg"})
+
+            # Populate base/ and run builder.make_livearea()
+            base = root / "base"
+            (base / "store").mkdir(parents=True)
+            (base / "livearea.json").write_bytes(cfg_path.read_bytes())
+            for name, blob in art.items():
+                (base / "store" / name).write_bytes(blob)
+
+            out = root / "out"
+            entries = builder.make_livearea(base, out, log=lambda *_: None)
+            vpk_names = {e[0] for e in entries}
+            self.assertEqual(vpk_names, {
+                "sce_sys/icon0.png",
+                "sce_sys/pic0.png",
+                "sce_sys/livearea/contents/bg0.png",
+                "sce_sys/livearea/contents/startup.png",
+                "sce_sys/livearea/contents/template.xml",
+            })
+            for _vpk_name, kind, path in entries:
+                self.assertEqual(kind, "out")
+                self.assertTrue(Path(path).is_file())
+
+            # Tampered store image must fail closed.
+            (base / "store" / "hero.jpg").write_bytes(hero + b"x")
+            with self.assertRaises(builder.Refused):
+                builder.make_livearea(base, out, log=lambda *_: None)
+
+            # Tampered store input to stage_web.store_images() must raise StoreImagesChanged.
+            (store_dir / "hero.jpg").write_bytes(hero + b"x")
+            with self.assertRaises(stage_web.StoreImagesChanged):
+                stage_web.store_images(cfg_path, from_dir=store_dir)
+
+    def test_trophies_round_trip(self):
+        with tempfile.TemporaryDirectory() as td:
+            base = Path(td) / "base"
+            out = Path(td) / "out"
+            meta_bytes, zip_bytes = stage_web.trophy_assets(base, offline=True)
+            self.assertTrue(len(meta_bytes) > 100)
+            self.assertTrue(len(zip_bytes) > 100)
+
+            entries = builder.make_trophies(base, out, log=lambda *_: None)
+            self.assertEqual(len(entries), 1)
+            vpk_name, kind, trp_path = entries[0]
+            self.assertEqual(vpk_name, f"sce_sys/trophy/{mrb_trophies.NP_COMM_ID}/TROPHY.TRP")
+            self.assertEqual(kind, "out")
+            trp_bytes = Path(trp_path).read_bytes()
+            parsed = trp.unpack_trp(trp_bytes)
+            names = set(parsed.keys()) if isinstance(parsed, dict) else {name for name, _ in parsed}
+            self.assertIn("TROPCONF.SFM", names)
+            self.assertIn("TROP.SFM", names)
+            self.assertIn("ICON0.PNG", names)
+            self.assertIn("TROP000.PNG", names)
+            self.assertIn("TROP033.PNG", names)
+
+    def test_encrypt_base_round_trip(self):
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            game = root / "game"
+            managed = game / builder.DATA_DIR / "Managed"
+            managed.mkdir(parents=True)
+            key_rel = f"{builder.DATA_DIR}/Managed/Assembly-CSharp.dll"
+            (game / key_rel).write_bytes(b"fake-managed-assembly-bytes")
+            builds_path = root / "steam-builds.json"
+            builds_path.write_text(json.dumps({
+                "format": 1,
+                "steam_app_id": 361300,
+                "key_files": [key_rel],
+                "builds": [{"name": "Steam build 1", "files": {key_rel: sha256_bytes(b"fake-managed-assembly-bytes")}}],
+            }), encoding="utf-8")
+
+            base = root / "base"
+            base.mkdir()
+            plain_files = {
+                "eboot.bin": b"ELF-fake",
+                "shader-cache.bin": b"GXP-cache",
+                "Shader-Cache.extra.bin": b"GXP-extra",
+                "plan.json": b'{"format":1}\n',
+                "first-use.txt": b"Menu\n",
+                "layouts-5.3.json": b"{}\n",
+                "layouts-6000.3.json": b"{}\n",
+                "RuntimeInitializeOnLoads.json": b"{}\n",
+                "ScriptingAssemblies.json": b"{}\n",
+                "app.info": b"Le Cartel\nMother Russia Bleeds\n",
+                "param.sfo": b"PSF-plain",
+                "steam-builds.json": builds_path.read_bytes(),
+            }
+            manifest = {"format": 1, "files": []}
+            for rel, data in plain_files.items():
+                (base / rel).write_bytes(data)
+                manifest["files"].append({"path": rel, "size": len(data), "sha256": sha256_bytes(data)})
+
+            encrypted = stage_web.encrypt_base(base, manifest, game, base_crypto, builds_path=builds_path)
+            self.assertEqual(manifest["format"], 2)
+            self.assertIn("eboot.bin", encrypted)
+            self.assertIn("Shader-Cache.extra.bin", encrypted)
+            self.assertIn("layouts-5.3.json", encrypted)
+            self.assertIn("layouts-6000.3.json", encrypted)
+            self.assertNotIn("param.sfo", encrypted)
+            self.assertTrue((base / "param.sfo").is_file())
+            for rel in encrypted:
+                self.assertFalse((base / rel).exists(), f"plaintext {rel} survived encryption")
+
+            master, _ = base_crypto.derive_key_from_files(game, [key_rel])
+            for rel in encrypted:
+                dec = base_crypto.decrypt_base_file(base, manifest, rel, master)
+                self.assertEqual(dec, plain_files[rel])
+
+
+class TestJsModules(unittest.TestCase):
+    def test_node_syntax_and_vpk_manifest_validation(self):
+        node = shutil.which("node")
+        if not node:
+            self.skipTest("node not installed")
+        js_files = [str(REPO / "web" / f) for f in ("app.js", "worker.js", "pyrun.js", "vpk.js")]
+        for f in js_files:
+            r = subprocess.run([node, "--check", f], capture_output=True, text=True, check=False)
+            self.assertEqual(r.returncode, 0, f"{f}: {r.stderr}")
+
+        vpk_url = (REPO / "web" / "vpk.js").as_uri()
+        script = f"""
+import assert from 'node:assert/strict';
+import {{ readBaseManifest, writeVpk }} from {json.dumps(vpk_url)};
+
+function encEntry(path, ch = '1') {{
+  return {{
+    path,
+    size: 10,
+    sha256: ch.repeat(64),
+    encrypted: {{ path: path + '.enc', size: 38, sha256: 'e'.repeat(64), nonce: '00'.repeat(12) }},
+  }};
+}}
+
+function validManifest() {{
+  return {{
+    format: 2,
+    aot_backend: 'dn2cpp',
+    layout: 'app0',
+    title_id: 'MRBR00001',
+    build: 'Steam build 1390163',
+    player_build: 'player deadbeef',
+    provenance: {{ vpk_sha256: 'a'.repeat(64), radical_sources: 'b'.repeat(64) }},
+    encryption: {{ kdf: 'sha256', key_files: ['Mother Russia Bleeds_Data/Managed/Assembly-CSharp.dll'], check: {{}} }},
+    files: [
+      encEntry('eboot.bin', '1'),
+      encEntry('plan.json', '2'),
+      encEntry('first-use.txt', '3'),
+      encEntry('layouts-5.3.json', '4'),
+      encEntry('layouts-6000.3.json', '5'),
+      encEntry('RuntimeInitializeOnLoads.json', '6'),
+      encEntry('ScriptingAssemblies.json', '7'),
+      encEntry('app.info', '8'),
+      encEntry('shader-cache.bin', '9'),
+      {{ path: 'param.sfo', size: 10, sha256: 'a'.repeat(64) }},
+      {{ path: 'radical-game.txt', size: 10, sha256: 'b'.repeat(64) }},
+      {{ path: 'cg/cg-programs.txt', size: 10, sha256: 'c'.repeat(64) }},
+      {{ path: 'typetrees/6000.3.23f1.bin', size: 10, sha256: 'd'.repeat(64) }},
+    ],
+  }};
+}}
+
+const ok = readBaseManifest(validManifest());
+assert.equal(ok.titleId, 'MRBR00001');
+assert.equal(ok.vpkEntries.length, 6);
+
+// Reject unencrypted eboot.bin, plan.json, shader-cache.bin, or app.info
+for (const target of ['eboot.bin', 'plan.json', 'shader-cache.bin', 'app.info']) {{
+  const m = validManifest();
+  const ent = m.files.find((f) => f.path === target);
+  delete ent.encrypted;
+  assert.throws(() => readBaseManifest(m), /unencrypted/, 'accepted unencrypted ' + target);
+}}
+
+// Reject plaintext Shader-Cache.extra.bin
+const mSc = validManifest();
+mSc.files.push({{ path: 'Shader-Cache.extra.bin', size: 10, sha256: '9'.repeat(64) }});
+assert.throws(() => readBaseManifest(mSc), /unencrypted/);
+
+// Reject duplicate case-folded manifest paths
+const mDup = validManifest();
+mDup.files.push({{ path: 'PARAM.SFO', size: 10, sha256: 'a'.repeat(64) }});
+assert.throws(() => readBaseManifest(mDup), /duplicate/);
+
+// Reject il2cpp_data/ in dn2cpp base
+const m2 = validManifest();
+m2.files.push({{ path: 'il2cpp_data/Metadata/global-metadata.dat', size: 1, sha256: '9'.repeat(64) }});
+assert.throws(() => readBaseManifest(m2), /il2cpp_data/);
+
+// Reject missing cg-programs.txt
+const m3 = validManifest();
+m3.files = m3.files.filter((f) => f.path !== 'cg/cg-programs.txt');
+assert.throws(() => readBaseManifest(m3), /cg-programs\\.txt/);
+
+// Reject missing typetrees/
+const m4 = validManifest();
+m4.files = m4.files.filter((f) => !f.path.startsWith('typetrees/'));
+assert.throws(() => readBaseManifest(m4), /type-tree schema/);
+
+// Reject non-format-2
+const m5 = validManifest();
+m5.format = 1;
+assert.throws(() => readBaseManifest(m5), /incomplete or not encrypted/);
+
+// Reject case-insensitive VPK entry collision across base + outputs + gameFiles in writeVpk
+const fakeZip = {{ addBytes: async () => {{}}, addBlob: async () => {{}}, finish: async () => 0 }};
+await assert.rejects(
+  () => writeVpk(fakeZip, {{
+    base: ok,
+    readBase: async () => new Uint8Array(1),
+    outputs: [['EBOOT.BIN', new Uint8Array(1)]],
+    gameFiles: [],
+  }}),
+  /Duplicate VPK entry path/,
+);
+await assert.rejects(
+  () => writeVpk(fakeZip, {{
+    base: ok,
+    readBase: async () => new Uint8Array(1),
+    outputs: [['data/audio.resource', new Uint8Array(1)]],
+    gameFiles: [['data/AUDIO.RESOURCE', {{ size: 1 }}]],
+  }}),
+  /Duplicate VPK entry path/,
+);
+
+console.log('JS_OK');
+"""
+        r = subprocess.run([node, "--input-type=module", "-e", script], capture_output=True, text=True, check=False)
+        self.assertEqual(r.returncode, 0, f"stdout={r.stdout}\nstderr={r.stderr}")
+        self.assertEqual(r.stdout.strip(), "JS_OK")
+
+
+if __name__ == "__main__":
+    unittest.main()

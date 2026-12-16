@@ -94,6 +94,10 @@ PS Vita LiveArea artwork (`icon0.png` 128×128, `bg0.png` 840×500, `startup.png
 
 Native PS Vita trophy support (`MRBR00001_00`, 1 Platinum + 33 trophies from Steam app `361300`) is wired through `tools/mrb_trophies.py`, `trophies.lock`, `radical/compat/MrbTrophies.cs`, and `radical/passes/Platform.cs`. On `--arch armv7` VPK builds, `radical/build.py` automatically builds `work/trophies/TROPHY.TRP` and passes `--vita-trophy MRBR00001_00=<trp>` (use `--no-trophies` to opt out, or `--export-trophies` to export `trophies.json` + `trophy_icons.zip`). Retail PS Vita consoles require the NoTrpDrm taiHEN plugin; see [docs/trophies.md](trophies.md).
 
+## Browser VPK builder
+
+A static Chromium web builder (`web/` + `scripts/vita/stage_web.py`) lets players build a self-contained `MotherRussiaBleeds.vpk` directly in their browser from their Steam copy (`build 1390163`), converting Unity 5.3 data via U2's pure-Python converter, packing textures with `tools/textures/texture_build.py`, and decrypting the prebuilt Vita base with their shipped `Managed/*.dll` files. See [docs/web-builder.md](web-builder.md).
+
 ## Input
 
 Radical's Vita input backend exposes the built-in pad as joystick 1 named `"PS Vita"` with Unity's standard button/axis indices. Because MRB runs as `WindowsPlayer`, Rewired uses its `fallback_Windows` hardware definitions, which do not include `"PS Vita"`.

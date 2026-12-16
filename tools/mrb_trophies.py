@@ -76,10 +76,16 @@ _TRP_MOD = None
 
 
 def _load_trp():
-    """Lazily loads Radical's MIT `tools/web-builder/trp.py` via `scripts/locate.py`."""
+    """Lazily loads Radical's MIT `tools/web-builder/trp.py` (directly in Pyodide, else via `scripts/locate.py`)."""
     global _TRP_MOD
     if _TRP_MOD is not None:
         return _TRP_MOD
+    try:
+        import trp as mod  # noqa: E402
+        _TRP_MOD = mod
+        return mod
+    except ImportError:
+        pass
     import locate  # noqa: E402
 
     radical_root = locate.radical(needs=("web_builder",), exe=False)
@@ -869,6 +875,76 @@ def export_meta(
     else:
         print(f"[mrb_trophies] wrote {out_file}")
     return out_file
+
+
+def build_trp_from_web_base(base_dir: Path, *, log=print) -> bytes:
+    """Pyodide-safe browser builder entry point: packs `TROPHY.TRP` from staged `base/trophies.json` +
+    `base/trophy_icons.zip` (falling back to generated icons only if an entry is absent)."""
+    trp = _load_trp()
+    base = Path(base_dir)
+    meta_path = base / "trophies.json"
+    if not meta_path.is_file():
+        raise FileNotFoundError(f"missing {meta_path}")
+    meta = json.loads(meta_path.read_text(encoding="utf-8"))
+    if meta.get("np_comm_id") != NP_COMM_ID:
+        raise ValueError(f"trophies.json np_comm_id {meta.get('np_comm_id')!r} != {NP_COMM_ID!r}")
+    trophies = meta.get("trophies")
+    if not isinstance(trophies, list) or not trophies:
+        raise ValueError("trophies.json contains no trophies")
+
+    icons: dict[str, bytes] = {}
+    icons_zip = base / "trophy_icons.zip"
+    if icons_zip.is_file():
+        with zipfile.ZipFile(icons_zip, "r") as zf:
+            for info in zf.infolist():
+                if info.is_dir():
+                    continue
+                icons[Path(info.filename).name] = zf.read(info)
+
+    icon0_name = meta.get("icon0") or "ICON0.PNG"
+    icon0_png = icons.get(icon0_name)
+    if icon0_png is None:
+        banner = None
+        store_dir = base / "store"
+        for cand in ("capsule.jpg", "hero.jpg"):
+            p = store_dir / cand
+            if p.is_file():
+                banner = p.read_bytes()
+                break
+        icon0_png = render_icon0(banner)
+
+    trp_trophies = []
+    trophy_pngs: dict[int, bytes] = {}
+    for t in trophies:
+        tid = int(t["id"])
+        ttype = str(t["ttype"])
+        trp_trophies.append({
+            "id": tid,
+            "ttype": ttype,
+            "hidden": bool(t.get("hidden", False)),
+            "name": str(t["name"]),
+            "detail": str(t["detail"]),
+        })
+        icon_name = t.get("icon") or f"TROP{tid:03d}.PNG"
+        png = icons.get(icon_name)
+        if png is None:
+            png = render_platinum_icon() if tid == 0 else render_trophy_icon(None, tid=tid, grade=ttype)
+        trophy_pngs[tid] = png
+
+    trp_bytes = trp.build_trp_pack(
+        NP_COMM_ID,
+        str(meta.get("title") or TITLE),
+        str(meta.get("detail") or DETAIL),
+        trp_trophies,
+        icon0_png,
+        trophy_pngs,
+        policy=str(meta.get("policy") or POLICY),
+        trophies_version=str(meta.get("version") or VERSION),
+    )
+    trp.verify_trp_comm_id(trp_bytes, NP_COMM_ID)
+    if log:
+        log(f"[mrb_trophies] packed TROPHY.TRP ({len(trp_bytes):,} bytes, {len(trp_trophies)} trophies)")
+    return trp_bytes
 
 
 def find_psp2pubcmd() -> Path | None:
