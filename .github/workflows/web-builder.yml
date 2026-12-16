@@ -7,16 +7,16 @@ on:
   push:
     branches: ['main']
     paths: ['web/**', 'scripts/vita/stage_web.py', 'scripts/locate.py',
-            'tools/paths.py', 'tools/textures/**', 'tools/upgrade/convert/**',
+            'tools/upgrade/paths.py', 'tools/textures/**', 'tools/upgrade/convert/**',
             'tools/mrb_livearea.py', 'tools/mrb_trophies.py', 'tools/test_web_builder.py',
-            'radical/livearea.json', 'radical/steam-builds.json', 'trophies.lock',
-            '.github/workflows/web-builder.yml']
+            'radical/livearea.json', 'radical/steam-builds.json', 'radical/vita/radical-first-use.txt',
+            'trophies.lock', '.github/workflows/web-builder.yml']
   pull_request:
     paths: ['web/**', 'scripts/vita/stage_web.py', 'scripts/locate.py',
-            'tools/paths.py', 'tools/textures/**', 'tools/upgrade/convert/**',
+            'tools/upgrade/paths.py', 'tools/textures/**', 'tools/upgrade/convert/**',
             'tools/mrb_livearea.py', 'tools/mrb_trophies.py', 'tools/test_web_builder.py',
-            'radical/livearea.json', 'radical/steam-builds.json', 'trophies.lock',
-            '.github/workflows/web-builder.yml']
+            'radical/livearea.json', 'radical/steam-builds.json', 'radical/vita/radical-first-use.txt',
+            'trophies.lock', '.github/workflows/web-builder.yml']
   release:
     types: [published]
   workflow_dispatch:

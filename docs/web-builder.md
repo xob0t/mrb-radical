@@ -77,5 +77,8 @@ To ship a new base release: upload `mrb-web-base.tar.gz` and `mrb-web-base.tar.g
 
 ```
 python -I tools/test_web_builder.py
-node --check web/app.js web/worker.js web/pyrun.js web/vpk.js
+node --check web/app.js
+node --check web/worker.js
+node --check web/pyrun.js
+node --check web/vpk.js
 ```

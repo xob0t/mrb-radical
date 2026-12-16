@@ -30,6 +30,7 @@ import re
 import secrets
 import shutil
 import stat
+import struct
 import subprocess
 import sys
 import tarfile
@@ -65,6 +66,13 @@ TEXTURE_FIELDS = [
 ]
 HEX32_RE = re.compile(r"^[0-9a-f]{32}$")
 HEX64_RE = re.compile(r"^[0-9a-f]{64}$")
+RWEB_HEADER = struct.Struct("<4sB3xIQ16s")
+RWEB_MAGIC = b"RWEB"
+RWEB_VERSION = 1
+RWEB_TAG = 16
+RWEB_MAX_CHUNK = 64 << 20
+SITE_MARKERS = ("index.html", ".nojekyll", "web/index.html", "web/py/files.json")
+BASE_MARKERS = ("base-manifest.json",)
 STREAM_SUFFIXES = (".ress", ".resource")
 BASE_DATA_FILES = ("RuntimeInitializeOnLoads.json", "ScriptingAssemblies.json", "app.info")
 STORE_DIR = "store"
@@ -528,6 +536,49 @@ def _is_nonneg_int(val) -> bool:
     return isinstance(val, int) and not isinstance(val, bool) and val >= 0
 
 
+def _is_allowed_plain_base_path(rel: str) -> bool:
+    """Explicit plaintext allowlist for `web/base/`: everything else must be encrypted."""
+    if rel in REQUIRED_PLAIN_BASE_FILES:
+        return True
+    if rel.startswith("cg/") or rel.startswith("typetrees/"):
+        return True
+    if rel.startswith(f"{STORE_DIR}/") and "/" not in rel[len(STORE_DIR) + 1:]:
+        return True
+    return False
+
+
+def _ensure_safe_output_dir(dst_dir: Path, *, kind: str, marker_files: tuple[str, ...]) -> Path:
+    """Refuses to overwrite roots, cwd, repo ancestors, symlinks, or arbitrary non-empty directories."""
+    raw = Path(dst_dir)
+    if raw.is_symlink():
+        raise ValueError(f"refusing to write {kind} to symlink: {raw}")
+    dst = raw.resolve(strict=False)
+    if dst.parent == dst:
+        raise ValueError(f"refusing to write {kind} to filesystem root: {dst}")
+    cwd = Path.cwd().resolve()
+    repo = REPO.resolve()
+    try:
+        home = Path.home().resolve()
+    except RuntimeError:
+        home = None
+    for protected in (cwd, repo, home):
+        if protected is not None and (dst == protected or protected.is_relative_to(dst)):
+            raise ValueError(f"refusing to overwrite protected directory {dst} for {kind}")
+    if dst.exists():
+        if not dst.is_dir():
+            raise ValueError(f"destination exists and is not a directory: {dst}")
+        if (dst / ".git").exists():
+            raise ValueError(f"refusing to overwrite git checkout {dst} for {kind}")
+        if any(dst.iterdir()):
+            missing = [m for m in marker_files if not (dst / m).is_file()]
+            if missing:
+                raise ValueError(
+                    f"refusing to overwrite non-empty {kind} directory {dst} without expected markers "
+                    f"(missing {', '.join(missing)})"
+                )
+    return dst
+
+
 def _replace_dir_atomically(src_dir: Path, dst_dir: Path):
     """Atomically swaps `src_dir` into `dst_dir` with rollback on Windows/POSIX."""
     dst = Path(dst_dir)
@@ -547,8 +598,29 @@ def _replace_dir_atomically(src_dir: Path, dst_dir: Path):
         shutil.rmtree(backup, ignore_errors=True)
 
 
+def _validate_rweb_file(path: Path, rel: str, expected_plain_size: int, expected_enc_size: int):
+    """Verifies a served `.enc` file matches Radical's RWEB v1 header and exact chunk-authenticated length."""
+    if expected_enc_size < RWEB_HEADER.size + RWEB_TAG:
+        raise ValueError(f"{path}: encrypted size {expected_enc_size} too small for RWEB v1")
+    with open(path, "rb") as fh:
+        hdr = fh.read(RWEB_HEADER.size)
+    if len(hdr) != RWEB_HEADER.size:
+        raise ValueError(f"{path}: truncated RWEB header")
+    magic, version, chunk_size, plain_size, _salt = RWEB_HEADER.unpack(hdr)
+    if magic != RWEB_MAGIC or version != RWEB_VERSION or hdr[5:8] != b"\x00\x00\x00":
+        raise ValueError(f"{path}: not a valid RWEB v{RWEB_VERSION} encrypted file for {rel!r}")
+    if not 1 <= chunk_size <= RWEB_MAX_CHUNK:
+        raise ValueError(f"{path}: RWEB chunk size {chunk_size} out of range for {rel!r}")
+    if plain_size != expected_plain_size:
+        raise ValueError(f"{path}: RWEB plaintext size {plain_size} != manifest {expected_plain_size} for {rel!r}")
+    chunks = max(1, -(-plain_size // chunk_size))
+    want_enc = RWEB_HEADER.size + plain_size + chunks * RWEB_TAG
+    if expected_enc_size != want_enc:
+        raise ValueError(f"{path}: encrypted size {expected_enc_size} != RWEB expected {want_enc} for {rel!r}")
+
+
 def validate_base_dir(base_dir: Path, *, allow_stale_radical: bool = False) -> dict:
-    """Validates an encrypted MRB `web/base/` directory against `base-manifest.json` and security invariants."""
+    """Validates an encrypted MRB `web/base/` directory against `base-manifest.json`, browser and security invariants."""
     base = Path(base_dir)
     if base.is_symlink() or not base.is_dir():
         raise ValueError(f"{base}: web base must be a real directory")
@@ -566,6 +638,18 @@ def validate_base_dir(base_dir: Path, *, allow_stale_radical: bool = False) -> d
         raise ValueError(
             f"{manifest_path}: expected dn2cpp/app0 base, got {manifest.get('aot_backend')!r}/{manifest.get('layout')!r}"
         )
+    build_name = manifest.get("build")
+    if not isinstance(build_name, str) or not build_name.strip():
+        raise ValueError(f"{manifest_path}: missing or empty build identity")
+    prov = manifest.get("provenance")
+    if not isinstance(prov, dict):
+        raise ValueError(f"{manifest_path}: missing provenance metadata")
+    vpk_sha = prov.get("vpk_sha256")
+    rad_src = prov.get("radical_sources")
+    if not isinstance(vpk_sha, str) or not HEX64_RE.fullmatch(vpk_sha):
+        raise ValueError(f"{manifest_path}: invalid provenance.vpk_sha256")
+    if not isinstance(rad_src, str) or not rad_src.strip():
+        raise ValueError(f"{manifest_path}: invalid provenance.radical_sources")
     web_meta = manifest.get("web")
     if not allow_stale_radical and isinstance(web_meta, dict) and web_meta.get("stale_radical"):
         raise ValueError(f"{manifest_path}: refusing base built with stale Radical sources")
@@ -589,10 +673,12 @@ def validate_base_dir(base_dir: Path, *, allow_stale_radical: bool = False) -> d
         raise ValueError(f"{manifest_path}: files list must be non-empty")
 
     required_enc_lower = {p.lower() for p in REQUIRED_ENCRYPTED_BASE_FILES}
+    seen_logical = set()
     seen_logical_lower = set()
     served_by_lower = {}
     served_specs = {}
-    encrypted_logical_lower = set()
+    encrypted_logical = set()
+    encrypted_served = {}
 
     for entry in files_list:
         if not isinstance(entry, dict):
@@ -611,6 +697,7 @@ def validate_base_dir(base_dir: Path, *, allow_stale_radical: bool = False) -> d
             raise ValueError(f"{manifest_path}: dn2cpp base must not contain {rel!r}")
         if low in seen_logical_lower:
             raise ValueError(f"{manifest_path}: duplicate manifest path {rel!r}")
+        seen_logical.add(rel)
         seen_logical_lower.add(low)
 
         must_encrypt = low in required_enc_lower or low.startswith("shader-cache")
@@ -623,16 +710,17 @@ def validate_base_dir(base_dir: Path, *, allow_stale_radical: bool = False) -> d
             enc_sha = enc.get("sha256")
             if not _is_safe_rel_path(enc_rel) or enc_rel.lower() == "base-manifest.json":
                 raise ValueError(f"{manifest_path}: unsafe encrypted path {enc_rel!r} for {rel!r}")
-            if enc_rel.lower() == low:
-                raise ValueError(f"{manifest_path}: encrypted path for {rel!r} must differ from plaintext path")
+            if enc_rel != f"{rel}.enc":
+                raise ValueError(f"{manifest_path}: encrypted path {enc_rel!r} must be {rel + '.enc'!r}")
             if enc_rel.lower().startswith("il2cpp_data/"):
                 raise ValueError(f"{manifest_path}: dn2cpp base must not contain {enc_rel!r}")
-            if not _is_nonneg_int(enc_size) or enc_size < 28 or not isinstance(enc_sha, str) or not HEX64_RE.fullmatch(enc_sha):
+            if not _is_nonneg_int(enc_size) or enc_size < RWEB_HEADER.size + RWEB_TAG or not isinstance(enc_sha, str) or not HEX64_RE.fullmatch(enc_sha):
                 raise ValueError(f"{manifest_path}: invalid encrypted size/sha256 for {rel!r}")
-            encrypted_logical_lower.add(low)
+            encrypted_logical.add(rel)
+            encrypted_served[enc_rel] = (rel, size, enc_size)
             served_rel, served_size, served_sha = enc_rel, enc_size, enc_sha
         else:
-            if must_encrypt:
+            if must_encrypt or not _is_allowed_plain_base_path(rel):
                 raise ValueError(f"{manifest_path}: {rel!r} must be encrypted in base")
             served_rel, served_size, served_sha = rel, size, sha
 
@@ -642,10 +730,10 @@ def validate_base_dir(base_dir: Path, *, allow_stale_radical: bool = False) -> d
         served_by_lower[served_low] = served_rel
         served_specs[served_rel] = (served_size, served_sha)
 
-    missing_enc = sorted(p for p in REQUIRED_ENCRYPTED_BASE_FILES if p.lower() not in encrypted_logical_lower)
+    missing_enc = sorted(p for p in REQUIRED_ENCRYPTED_BASE_FILES if p not in encrypted_logical)
     if missing_enc:
         raise ValueError(f"{manifest_path}: missing required encrypted base files: {', '.join(missing_enc)}")
-    missing_plain = sorted(p for p in REQUIRED_PLAIN_BASE_FILES if p.lower() not in seen_logical_lower)
+    missing_plain = sorted(p for p in REQUIRED_PLAIN_BASE_FILES if p not in seen_logical)
     if missing_plain:
         raise ValueError(f"{manifest_path}: missing required base files: {', '.join(missing_plain)}")
 
@@ -681,9 +769,56 @@ def validate_base_dir(base_dir: Path, *, allow_stale_radical: bool = False) -> d
         raw_size = p.stat().st_size
         if raw_size != want_size:
             raise ValueError(f"{p}: size {raw_size} != manifest {want_size}")
-        got_sha = sha256_file(p)
+        got_sha = _file_sha256(p)
         if got_sha != want_sha:
             raise ValueError(f"{p}: sha256 {got_sha} != manifest {want_sha}")
+        if rel in encrypted_served:
+            logical_rel, plain_size, enc_size = encrypted_served[rel]
+            _validate_rweb_file(p, logical_rel, plain_size, enc_size)
+
+    # Validate pre-decryption plaintext inputs consumed by the browser.
+    try:
+        builds_doc = load_steam_builds(base / "steam-builds.json")
+    except SystemExit as exc:
+        raise ValueError(str(exc)) from None
+    if sorted(kfiles) != sorted(builds_doc["key_files"]):
+        raise ValueError(f"{manifest_path}: encryption.key_files does not match steam-builds.json key_files")
+    if not any(b.get("name") == build_name for b in builds_doc["builds"]):
+        raise ValueError(f"{manifest_path}: build {build_name!r} is not present in steam-builds.json")
+
+    try:
+        la_cfg = mrb_livearea.load_config(base / "livearea.json")
+    except SystemExit as exc:
+        raise ValueError(str(exc)) from None
+    want_store = {f"{STORE_DIR}/{name}": sha for name, (_remote, sha) in la_cfg["sources"].items()}
+    actual_store = {rel for rel in seen_logical if rel.startswith(f"{STORE_DIR}/")}
+    missing_store = sorted(set(want_store) - actual_store)
+    if missing_store:
+        raise ValueError(f"{base}: missing required LiveArea store images: {', '.join(missing_store)}")
+    extra_store = sorted(actual_store - set(want_store))
+    if extra_store:
+        raise ValueError(f"{base}: unreferenced LiveArea store images: {', '.join(extra_store)}")
+    for store_rel, want_sha in sorted(want_store.items()):
+        got_sha = served_specs[store_rel][1]
+        if got_sha != want_sha:
+            raise ValueError(f"{base / store_rel}: sha256 {got_sha} != livearea.json pin {want_sha}")
+
+    trophies_doc = json.loads((base / "trophies.json").read_text(encoding="utf-8"))
+    if not isinstance(trophies_doc, dict) or trophies_doc.get("np_comm_id") != mrb_trophies.NP_COMM_ID:
+        raise ValueError(f"{base / 'trophies.json'}: invalid np_comm_id")
+    trophies_list = trophies_doc.get("trophies")
+    if not isinstance(trophies_list, list) or not trophies_list:
+        raise ValueError(f"{base / 'trophies.json'}: trophies list must be non-empty")
+    for item in trophies_list:
+        if not isinstance(item, dict) or not all(k in item for k in ("id", "ttype", "name", "detail")):
+            raise ValueError(f"{base / 'trophies.json'}: malformed trophy entry")
+    try:
+        with zipfile.ZipFile(base / "trophy_icons.zip", "r") as zf:
+            bad_zip = zf.testzip()
+            if bad_zip is not None:
+                raise ValueError(f"{base / 'trophy_icons.zip'}: corrupt archive member {bad_zip!r}")
+    except zipfile.BadZipFile as exc:
+        raise ValueError(f"{base / 'trophy_icons.zip'}: {exc}") from None
 
     return manifest
 
@@ -770,7 +905,7 @@ def verify_and_extract_base_bundle(bundle_path: Path, dest_dir: Path, *,
         if got_sha != want_sha:
             raise ValueError(f"{bundle}: sha256 {got_sha} != expected {want_sha}")
 
-    dest = Path(dest_dir)
+    dest = _ensure_safe_output_dir(Path(dest_dir), kind="web base", marker_files=BASE_MARKERS)
     dest.parent.mkdir(parents=True, exist_ok=True)
     tmp_dir = dest.parent / f".{dest.name}.tmp-{secrets.token_hex(6)}"
     try:
@@ -816,9 +951,9 @@ def verify_and_extract_base_bundle(bundle_path: Path, dest_dir: Path, *,
 
 def assemble_site(out_dir: Path, radical_root: Path | None = None) -> Path:
     """Assembles the clean static site UI + web/py/ bundle (without web/base/) into `out_dir`."""
+    out = _ensure_safe_output_dir(Path(out_dir), kind="static site", marker_files=SITE_MARKERS)
     radical = Path(radical_root).resolve() if radical_root else locate.radical(needs=("web_builder",), exe=False)
     bundle, versions = python_bundle()
-    out = Path(out_dir).resolve()
     out.parent.mkdir(parents=True, exist_ok=True)
     tmp = out.parent / f".{out.name}.tmp-{secrets.token_hex(6)}"
     try:
@@ -1010,6 +1145,9 @@ def main(argv=None) -> int:
                     help="serve the staged site on 127.0.0.1:PORT after staging")
     a = ap.parse_args(argv)
 
+    if a.bundle and a.allow_stale_radical:
+        sys.exit("refusing --bundle with --allow-stale-radical (release bundles must use current Radical sources)")
+
     if a.verify_bundle:
         if not a.extract_to:
             sys.exit("--verify-bundle requires --extract-to <dir>")
@@ -1028,7 +1166,10 @@ def main(argv=None) -> int:
         return 0
 
     if a.assemble_site:
-        out = assemble_site(Path(a.assemble_site), radical_root=Path(a.radical) if a.radical else None)
+        try:
+            out = assemble_site(Path(a.assemble_site), radical_root=Path(a.radical) if a.radical else None)
+        except (OSError, ValueError) as exc:
+            sys.exit(f"refusing --assemble-site {a.assemble_site}: {exc}")
         print(f"assembled static site into {out}", flush=True)
         return 0
 
@@ -1037,8 +1178,6 @@ def main(argv=None) -> int:
 
     out = stage_site(a)
     if a.bundle:
-        if a.allow_stale_radical:
-            sys.exit("refusing --bundle with --allow-stale-radical (release bundles must use current Radical sources)")
         bundle_path = Path(a.bundle).resolve()
         info = pack_base_bundle(out / "web" / "base", bundle_path)
         print(
