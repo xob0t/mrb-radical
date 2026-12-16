@@ -52,13 +52,26 @@ RADICAL_ROOT=<radical> MRB_PLAYER=work/u2/player python -I scripts/vita/stage_da
     --local work/stage-local --schemas <radical>/work/typetrees
 
 # 2. Stage the static site into work/web-site (requires the `cryptography` Python package)
+#    Add `--bundle` to also write a deterministic work/web-base/mrb-web-base.tar.gz (+ .sha256)
+#    for GitHub Releases / GitHub Pages deployment.
 RADICAL_ROOT=<radical> python -I scripts/vita/stage_web.py \
-    --staged work/stage-local --schemas <radical>/work/typetrees [--serve 8080]
+    --staged work/stage-local --schemas <radical>/work/typetrees [--bundle] [--serve 8080]
 ```
 
 Open `http://127.0.0.1:8080/web/` in desktop Chrome or Edge to test locally.
 Pass `--store-images <dir>` / `--trophies-cache <dir>` to reuse cached Steam store artwork and trophy assets offline.
-Pass `--allow-stale-radical` only for local test staging when the VPK was built from an older Radical revision.
+Pass `--allow-stale-radical` only for local test staging when the VPK was built from an older Radical revision (refused with `--bundle`).
+
+## GitHub Pages deployment
+
+The Pages workflow (`.github/workflows/web-builder.yml`) publishes **[https://xob0t.github.io/mrb-radical/](https://xob0t.github.io/mrb-radical/)** without storing any binaries or game-derived files in git:
+
+1. Runs Radical's `tools/web-builder/tests` and MRB's `tools/test_web_builder.py` + `node --check`.
+2. Runs `scripts/vita/stage_web.py --assemble-site site` to assemble the clean static UI and `web/py/` bundle.
+3. Reads the pinned release tag from `web/base-release.txt` (semantic version `vMAJOR.MINOR.PATCH`), downloads `mrb-web-base.tar.gz` and `mrb-web-base.tar.gz.sha256` from that GitHub Release, and verifies and extracts them into `site/web/base` via `scripts/vita/stage_web.py --verify-bundle ... --sha256-file ... --extract-to site/web/base`.
+4. Uploads and deploys `site/` to GitHub Pages.
+
+To ship a new base release: upload `mrb-web-base.tar.gz` and `mrb-web-base.tar.gz.sha256` to the next `vX.Y.Z` GitHub Release (keep it a draft if it requires a `web/` change not yet on `main`), update `web/base-release.txt` on `main`, and publish the release. Publishing triggers the workflow to verify and deploy the pinned base.
 
 ## Tests
 

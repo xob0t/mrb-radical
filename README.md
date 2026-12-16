@@ -2,7 +2,24 @@
 
 [Mother Russia Bleeds](https://store.steampowered.com/app/361300/) on [Radical](https://github.com/xob0t/radical), for PC and the PS Vita.
 
+> **Play on PS Vita — [Open the Browser VPK Builder](https://xob0t.github.io/mrb-radical/)**
+>
+> Build a self-contained `MotherRussiaBleeds.vpk` directly in your browser from your own Steam PC copy — no compiler, no Unity editor, and no uploads.
+
 Mother Russia Bleeds shipped on **Unity 5.3.6p5 (Mono)**. Radical runs Unity 6 data, so this port upgrades your own copy of the game to **Unity 6000.3.23f1** — either through **U2**, a direct 5.3 → 6000.3 data and assembly converter that needs no Unity editor ([docs/converter.md](docs/converter.md)), or through **U0**, the Unity 6 editor reference pipeline ([docs/upgrade.md](docs/upgrade.md)). Radical then compiles the game's Mono assemblies to C++17 with its clean-room zero-Unity `dn2cpp` AOT backend and open `vitasdk` — **no Unity `libil2cpp`, no Sony SDK, and no game files** are in this repository.
+
+## Browser VPK Builder (PS Vita)
+
+**[https://xob0t.github.io/mrb-radical/](https://xob0t.github.io/mrb-radical/)**
+
+Build a self-contained `MotherRussiaBleeds.vpk` directly in desktop Chrome, Edge, or another Chromium browser from your own Steam PC copy (Steam build `1390163`, app `361300`) — no compiler, no Unity editor, and no uploads:
+
+- Everything runs locally in your browser via Pyodide Web Workers, `WORKERFS`, and the File System Access API. **Nothing leaves your computer.**
+- Game-derived base files (`eboot.bin`, `shader-cache.bin`, and U2 metadata) are served encrypted and decrypted locally with a key derived from your shipped Steam `Managed/*.dll` files (`radical/steam-builds.json`).
+- Converts Unity 5.3 data to 6000.3, repacks the 2.7 GiB of textures into a Vita texture substitution pack, streams audio directly from disk, composes LiveArea art and `TROPHY.TRP`, and writes `MotherRussiaBleeds.vpk`.
+- Copy `MotherRussiaBleeds.vpk` to `ux0:VPK/` over USB or FTP and install it in VitaShell (~1.6 GB free while installing, ~770 MB installed).
+
+GitHub Pages fetches and SHA-256/manifest-verifies `mrb-web-base.tar.gz` from [GitHub Releases](https://github.com/xob0t/mrb-radical/releases) at deploy time (pinned by `web/base-release.txt`). See [docs/web-builder.md](docs/web-builder.md) to stage a local site (`python -I scripts/vita/stage_web.py --serve`) or produce a release base bundle (`--bundle`).
 
 ## Status
 
@@ -15,27 +32,17 @@ Mother Russia Bleeds shipped on **Unity 5.3.6p5 (Mono)**. Radical runs Unity 6 d
 - **PS Vita requirements:** HENkaku or Ensō and VitaShell. Precompiled Cg shaders ship inside the VPK (`shader-cache.bin`), so **`libshacccg.suprx`, `kubridge`, and `FdFix` are not required**. On retail firmware, install **NoTrpDrm** under `*main` in `ur0:tai/config.txt` if you want native PS Vita trophy popups (without it, gameplay continues unaffected).
 - **PS Vita performance:** Runs at **mostly 60 fps** on real PS Vita hardware, with dips in some heavy scenes (spotlight-dense rooms and large crowds). See [docs/vita-perf.md](docs/vita-perf.md) for hardware measurements and optimization notes.
 
-## Browser VPK Builder (PS Vita)
-
-This repo includes a static browser VPK builder (`web/` + `scripts/vita/stage_web.py`, documented in [docs/web-builder.md](docs/web-builder.md)) that builds a self-contained `MotherRussiaBleeds.vpk` directly in desktop Chromium from your own Steam PC copy (Steam build `1390163`, app `361300`) — no compiler, no Unity editor, and no uploads:
-
-- Everything runs locally in your browser via Pyodide Web Workers, `WORKERFS`, and the File System Access API. **Nothing leaves your computer.**
-- Game-derived base files (`eboot.bin`, `shader-cache.bin`, and U2 metadata) are served encrypted and decrypted locally with a key derived from your shipped Steam `Managed/*.dll` files (`radical/steam-builds.json`).
-- Converts Unity 5.3 data to 6000.3, repacks the 2.7 GiB of textures into a Vita texture substitution pack, streams audio directly from disk, composes LiveArea art and `TROPHY.TRP`, and writes `MotherRussiaBleeds.vpk`.
-
-See [docs/web-builder.md](docs/web-builder.md) to stage a local site (`python -I scripts/vita/stage_web.py --serve`) or produce a release base bundle (`--bundle`).
-
 ## Building from source
 
-There are no game files in this repository. You bring your own copy of Mother Russia Bleeds, and the pipeline only reads it.
+If you only want to play on PS Vita, use the **[Browser VPK Builder](https://xob0t.github.io/mrb-radical/)** above — you do not need to build anything from source.
 
-You need a built checkout of [xob0t/radical](https://github.com/xob0t/radical) next to this repo (`../radical`) or pointed to by `RADICAL_ROOT`.
+There are no game files in this repository. You bring your own copy of Mother Russia Bleeds, and the pipeline only reads it. You need a built checkout of [xob0t/radical](https://github.com/xob0t/radical) next to this repo (`../radical`) or pointed to by `RADICAL_ROOT`.
 
 ```sh
 # U2 (no Unity editor required; see docs/converter.md and docs/vita.md)
 python -I tools/upgrade/convert/runtime.py work/unity-runtime              # fetch Unity 6000.3 player runtime files once
 MRB_UNITY_RUNTIME=work/unity-runtime python -I tools/upgrade/pipeline.py u2   # convert 5.3 game -> work/u2/player
-MRB_PLAYER=work/u2/player python -I radical/build.py                       # build PC GameAssembly.dll (or --arch armv7 --precompile-shaders for PS Vita VPK)
+MRB_PLAYER=work/u2/player python -I radical/build.py                       # build PC GameAssembly.dll (or --arch armv7 --dn2cpp-trim-reflection --precompile-shaders for PS Vita VPK)
 MRB_PLAYER=work/u2/player python -I tools/textures/build_pack.py           # build the PS Vita texture substitution pack
 MRB_PLAYER=work/u2/player python -I scripts/vita/stage_data.py             # stage slim data and schema to Vita3K or --console <host>
 ```
@@ -46,7 +53,7 @@ MRB_PLAYER=work/u2/player python -I scripts/vita/stage_data.py             # sta
 - `radical/`: game pack (`pack.json`), Steam build pin (`steam-builds.json`), IL passes (`passes/`), runtime compat/perf/Vita-UI helpers (`compat/`), Vita Cg shaders (`cg/`), and build wrapper (`build.py`).
 - `tools/textures/`, `tools/mrb_livearea.py`, `tools/mrb_trophies.py`: PS Vita texture substitution pack builder, LiveArea art generator, and native `TROPHY.TRP` packager.
 - `scripts/vita/`: Vita3K / console data stager (`stage_data.py`), runner (`run.py`), and browser builder stager/bundler (`stage_web.py`).
-- `web/`: static browser VPK builder ([docs/web-builder.md](docs/web-builder.md)).
+- `web/`: static [browser VPK builder](https://xob0t.github.io/mrb-radical/) ([docs/web-builder.md](docs/web-builder.md)).
 - `docs/`: converter, upgrade, gameplay coverage, Vita packaging/performance, trophy, and web-builder documentation ([docs/plan.md](docs/plan.md), [docs/vita.md](docs/vita.md), [docs/vita-perf.md](docs/vita-perf.md), [docs/trophies.md](docs/trophies.md), [docs/web-builder.md](docs/web-builder.md)).
 
 ## Licence

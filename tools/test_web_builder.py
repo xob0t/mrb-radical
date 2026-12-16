@@ -5,6 +5,7 @@ Run with:
     python -I tools/test_web_builder.py
 """
 
+import gzip
 import hashlib
 import io
 import json
@@ -12,6 +13,7 @@ import os
 import shutil
 import subprocess
 import sys
+import tarfile
 import tempfile
 import unittest
 from pathlib import Path
@@ -690,6 +692,188 @@ console.log('JS_OK');
         r = subprocess.run([node, "--input-type=module", "-e", script], capture_output=True, text=True, check=False)
         self.assertEqual(r.returncode, 0, f"stdout={r.stdout}\nstderr={r.stderr}")
         self.assertEqual(r.stdout.strip(), "JS_OK")
+
+
+class TestBaseBundleAndPages(unittest.TestCase):
+    def _make_encrypted_base(self, root: Path) -> Path:
+        base = root / "base"
+        base.mkdir(parents=True, exist_ok=True)
+        game = root / "steam"
+        kfiles = stage_web.key_files()
+        for idx, rel in enumerate(kfiles):
+            p = game / rel
+            p.parent.mkdir(parents=True, exist_ok=True)
+            p.write_bytes(f"managed-dll-{idx}".encode("ascii"))
+
+        manifest = {
+            "format": 1,
+            "title_id": "MRBR00001",
+            "aot_backend": "dn2cpp",
+            "layout": "app0",
+            "files": [],
+        }
+
+        def add_file(rel: str, data: bytes):
+            p = base / rel
+            p.parent.mkdir(parents=True, exist_ok=True)
+            p.write_bytes(data)
+            manifest["files"].append({
+                "path": rel,
+                "size": len(data),
+                "sha256": hashlib.sha256(data).hexdigest(),
+            })
+
+        for rel in stage_web.REQUIRED_ENCRYPTED_BASE_FILES:
+            add_file(rel, f"secret-{rel}".encode("ascii"))
+        add_file("shader-cache.bin", b"shader-blob-bytes")
+        for rel in stage_web.REQUIRED_PLAIN_BASE_FILES:
+            add_file(rel, f"plain-{rel}".encode("ascii"))
+        add_file("store/capsule.jpg", b"jpeg-bytes")
+
+        stage_web.encrypt_base(base, manifest, game, base_crypto)
+        (base / "base-manifest.json").write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
+        return base
+
+    def test_pack_verify_and_extract_round_trip(self):
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            base = self._make_encrypted_base(root)
+            bundle = root / "out" / "mrb-web-base.tar.gz"
+            info1 = stage_web.pack_base_bundle(base, bundle)
+            digest1 = info1["sha256"]
+            self.assertTrue(bundle.is_file())
+            sha_file = Path(info1["sha256_file"])
+            self.assertTrue(sha_file.is_file())
+
+            # Packing twice produces byte-identical archives (deterministic mtime/order).
+            bundle2 = root / "out" / "mrb-web-base-2.tar.gz"
+            info2 = stage_web.pack_base_bundle(base, bundle2)
+            self.assertEqual(digest1, info2["sha256"])
+
+            # Verify and extract with .sha256 sidecar.
+            dest = root / "site" / "web" / "base"
+            manifest = stage_web.verify_and_extract_base_bundle(bundle, dest, sha256_file=sha_file)
+            self.assertEqual(manifest["title_id"], "MRBR00001")
+            self.assertEqual(manifest["aot_backend"], "dn2cpp")
+            self.assertTrue((dest / "eboot.bin.enc").is_file())
+            self.assertFalse((dest / "eboot.bin").exists())
+
+            # Bad sidecar hash is rejected and leaves existing dest intact.
+            bad_sha = root / "bad.sha256"
+            bad_sha.write_text("0" * 64 + "  mrb-web-base.tar.gz\n", encoding="utf-8")
+            with self.assertRaises(ValueError):
+                stage_web.verify_and_extract_base_bundle(bundle, dest, sha256_file=bad_sha)
+            self.assertTrue((dest / "base-manifest.json").is_file())
+
+    def test_validate_base_rejects_unencrypted_extra_missing_and_il2cpp(self):
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            base = self._make_encrypted_base(root)
+            stage_web.validate_base_dir(base)
+
+            # Extra unmanifested file on disk is rejected.
+            extra = base / "stray.txt"
+            extra.write_bytes(b"oops")
+            with self.assertRaisesRegex(ValueError, "unexpected files"):
+                stage_web.validate_base_dir(base)
+            extra.unlink()
+
+            # Unencrypted Shader-Cache variant in manifest is rejected.
+            mpath = base / "base-manifest.json"
+            orig = mpath.read_text(encoding="utf-8")
+            m = json.loads(orig)
+            sc = base / "Shader-Cache.extra.bin"
+            sc.write_bytes(b"plain")
+            m["files"].append({"path": "Shader-Cache.extra.bin", "size": 5, "sha256": hashlib.sha256(b"plain").hexdigest()})
+            mpath.write_text(json.dumps(m), encoding="utf-8")
+            with self.assertRaisesRegex(ValueError, "must be encrypted"):
+                stage_web.validate_base_dir(base)
+            sc.unlink()
+
+            # Unencrypted eboot.bin is rejected.
+            m = json.loads(orig)
+            for e in m["files"]:
+                if e["path"] == "eboot.bin":
+                    del e["encrypted"]
+            (base / "eboot.bin").write_bytes(b"x" * next(e["size"] for e in m["files"] if e["path"] == "eboot.bin"))
+            mpath.write_text(json.dumps(m), encoding="utf-8")
+            with self.assertRaisesRegex(ValueError, "must be encrypted"):
+                stage_web.validate_base_dir(base)
+            (base / "eboot.bin").unlink()
+
+            # il2cpp_data/ entry is rejected.
+            m = json.loads(orig)
+            m["files"].append({"path": "il2cpp_data/Metadata/global-metadata.dat", "size": 1, "sha256": "a" * 64})
+            mpath.write_text(json.dumps(m), encoding="utf-8")
+            with self.assertRaisesRegex(ValueError, "il2cpp_data"):
+                stage_web.validate_base_dir(base)
+
+            # Stale Radical base is rejected by default (release validation) but allowed when opt-in.
+            m = json.loads(orig)
+            m["web"] = {"version": "test", "stale_radical": True}
+            mpath.write_text(json.dumps(m), encoding="utf-8")
+            with self.assertRaisesRegex(ValueError, "stale Radical"):
+                stage_web.validate_base_dir(base)
+            stage_web.validate_base_dir(base, allow_stale_radical=True)
+
+            # Corrupted ciphertext byte is rejected.
+            mpath.write_text(orig, encoding="utf-8")
+            eboot_enc = base / "eboot.bin.enc"
+            saved = eboot_enc.read_bytes()
+            eboot_enc.write_bytes(bytes([saved[0] ^ 0xFF]) + saved[1:])
+            with self.assertRaisesRegex(ValueError, "sha256"):
+                stage_web.validate_base_dir(base)
+
+    def test_verify_bundle_rejects_traversal_symlink_and_duplicates(self):
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            dest = root / "dest"
+
+            def make_tar(path: Path, members):
+                with open(path, "wb") as raw_fh:
+                    with gzip.GzipFile(filename="", mode="wb", fileobj=raw_fh, mtime=0) as gz:
+                        with tarfile.open(fileobj=gz, mode="w") as tf:
+                            for info, data in members:
+                                tf.addfile(info, io.BytesIO(data) if data is not None else None)
+
+            # Path traversal
+            t_trav = root / "trav.tar.gz"
+            info = tarfile.TarInfo(name="../escape.txt")
+            info.size = 3
+            make_tar(t_trav, [(info, b"bad")])
+            with self.assertRaisesRegex(ValueError, "unsafe archive member"):
+                stage_web.verify_and_extract_base_bundle(t_trav, dest)
+
+            # Symlink member
+            t_sym = root / "sym.tar.gz"
+            sinfo = tarfile.TarInfo(name="link.txt")
+            sinfo.type = tarfile.SYMTYPE
+            sinfo.linkname = "base-manifest.json"
+            make_tar(t_sym, [(sinfo, None)])
+            with self.assertRaisesRegex(ValueError, "non-regular archive member"):
+                stage_web.verify_and_extract_base_bundle(t_sym, dest)
+
+            # Case-folded duplicate archive members
+            t_dup = root / "dup.tar.gz"
+            i1 = tarfile.TarInfo(name="param.sfo")
+            i1.size = 1
+            i2 = tarfile.TarInfo(name="PARAM.SFO")
+            i2.size = 1
+            make_tar(t_dup, [(i1, b"a"), (i2, b"b")])
+            with self.assertRaisesRegex(ValueError, "duplicate archive member"):
+                stage_web.verify_and_extract_base_bundle(t_dup, dest)
+
+    def test_assemble_site_creates_clean_ui_without_base(self):
+        with tempfile.TemporaryDirectory() as td:
+            site = Path(td) / "site"
+            stage_web.assemble_site(site, radical_root=RADICAL)
+            self.assertTrue((site / "index.html").is_file())
+            self.assertTrue((site / ".nojekyll").is_file())
+            self.assertTrue((site / "web" / "index.html").is_file())
+            self.assertTrue((site / "web" / "base_crypto.js").is_file())
+            self.assertTrue((site / "web" / "py" / "packages.zip").is_file())
+            self.assertTrue((site / "web" / "py" / "files.json").is_file())
+            self.assertFalse((site / "web" / "base").exists())
 
 
 if __name__ == "__main__":
