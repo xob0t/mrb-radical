@@ -14,7 +14,6 @@
   "vita": {
     "title_id": "MRBR00001",
     "title": "Mother Russia Bleeds",
-    "short_title": "MRB",
     "data": "ux0:radical-data/mrb/Data",
     "platform": "WindowsPlayer",
     "cg_programs": "cg/cg-programs.txt",
