@@ -23,6 +23,8 @@
 //  22. Menu::SwitchOptions(GameObject, int): delegates display row to MrbVitaUi.TrySwitchMenuOption(this, go, dir).
 //  23. PauseMenu::InitTexts(): calls MrbVitaUi.SyncPauseBackTouchOption(this) before return.
 //  24. PauseMenu::SwitchOptions(GameObject, int): delegates display row to MrbVitaUi.TrySwitchPauseOption(this, go, dir).
+//  25. GameLoader::LoadNewScene(string): redirects to MrbVitaUi.LoadNewSceneAutoSkip(this, level) when
+//      MrbVitaUi.AutoSkipLoadingStart is true (auto-skips Loading screen "PRESS START" on level load & death reload).
 using System;
 using System.Collections.Generic;
 using System.Linq;
@@ -72,9 +74,10 @@ static class VitaUi
         n += HookSwitchOptions(module, "Menu", vitaUi, "TrySwitchMenuOption", changed, log, errors);
         n += HookPauseMenuInitTexts(module, vitaUi, changed, log, errors);
         n += HookSwitchOptions(module, "PauseMenu", vitaUi, "TrySwitchPauseOption", changed, log, errors);
+        n += HookGameLoaderLoadNewScene(module, vitaUi, changed, log, errors);
 
-        if (n != 24)
-            errors.Add("vita-ui: expected 24 hooks, applied " + n);
+        if (n != 25)
+            errors.Add("vita-ui: expected 25 hooks, applied " + n);
 
         PlatformStubs.CheckStacks(changed, "vita-ui", errors);
         return n;
@@ -556,6 +559,35 @@ static class VitaUi
         il.InsertBefore(next, il.Create(OpCodes.Ret));
         changed.Add(m);
         log.Add("vita-ui: " + m.FullName + " delegates display row to MrbVitaUi." + helperName);
+        return 1;
+    }
+
+    static int HookGameLoaderLoadNewScene(ModuleDefinition module, TypeReference vitaUi,
+                                          HashSet<MethodDefinition> changed, List<string> log, List<string> errors)
+    {
+        TypeDefinition t = module.GetType("GameLoader");
+        MethodDefinition m = t == null ? null : t.Methods.SingleOrDefault(x =>
+            x.Name == "LoadNewScene" && x.Parameters.Count == 1 &&
+            x.Parameters[0].ParameterType.FullName == "System.String" && x.HasBody);
+        if (m == null || m.ReturnType.FullName != "System.Collections.IEnumerator")
+        {
+            errors.Add("vita-ui: NO MATCH (GameLoader::LoadNewScene(string))");
+            return 0;
+        }
+        var getAutoSkip = new MethodReference("get_AutoSkipLoadingStart", module.TypeSystem.Boolean, vitaUi) { HasThis = false };
+        var helper = new MethodReference("LoadNewSceneAutoSkip", m.ReturnType, vitaUi) { HasThis = false };
+        helper.Parameters.Add(new ParameterDefinition(t));
+        helper.Parameters.Add(new ParameterDefinition(module.TypeSystem.String));
+        ILProcessor il = m.Body.GetILProcessor();
+        Instruction first = m.Body.Instructions[0];
+        il.InsertBefore(first, il.Create(OpCodes.Call, getAutoSkip));
+        il.InsertBefore(first, il.Create(OpCodes.Brfalse, first));
+        il.InsertBefore(first, il.Create(OpCodes.Ldarg_0));
+        il.InsertBefore(first, il.Create(OpCodes.Ldarg_1));
+        il.InsertBefore(first, il.Create(OpCodes.Call, helper));
+        il.InsertBefore(first, il.Create(OpCodes.Ret));
+        changed.Add(m);
+        log.Add("vita-ui: " + m.FullName + " redirects to MrbVitaUi.LoadNewSceneAutoSkip when AutoSkipLoadingStart");
         return 1;
     }
 
