@@ -17,6 +17,10 @@
 //     app's data folder on the Vita), whatever the working directory.
 //   - Toolbox.SetAchievement and Toolbox.CheckAchievements forward unlocks and save-load syncs to
 //     MrbRadical.MrbTrophies (radical/compat/MrbTrophies.cs) -> Radical.Trophy.Unlock before any Steam guard.
+// In UnityEngine.UI:
+//   - Graphic.PixelAdjustPoint and Graphic.GetPixelAdjustedRect forward RectTransformUtility.PixelAdjustPoint /
+//     PixelAdjustRect to MrbRadical.MrbUiCompat so zero-scale activation frames (e.g. *Ready.anim starting at
+//     localScale.x = 0) never collapse the snapped anchor/rect onto 0 and bake a permanent offset into UI meshes.
 using System.Collections.Generic;
 using System.Linq;
 using Mono.Cecil;
@@ -40,8 +44,106 @@ static class Platform
         }
         if (module.Assembly.Name.Name == "Rewired_Core")
             n += VitaJoystickNames(module, changed, log, errors);
+        if (module.Assembly.Name.Name == "UnityEngine.UI")
+            n += PixelAdjustGuards(module, changed, log, errors);
         PlatformStubs.CheckStacks(changed, "platform", errors);
         return n;
+    }
+
+    static int PixelAdjustGuards(ModuleDefinition module, HashSet<MethodDefinition> changed, List<string> log, List<string> errors)
+    {
+        TypeDefinition graphic = module.GetType("UnityEngine.UI.Graphic");
+        if (graphic == null)
+        {
+            errors.Add("platform ugui: NO MATCH (no UnityEngine.UI.Graphic)");
+            return 0;
+        }
+        AssemblyNameReference scope = module.AssemblyReferences.FirstOrDefault(a => a.Name == Compat);
+        if (scope == null)
+        {
+            scope = new AssemblyNameReference(Compat, new System.Version(0, 0, 0, 0));
+            module.AssemblyReferences.Add(scope);
+        }
+        var uiCompat = new TypeReference(Compat, "MrbUiCompat", module, scope);
+        int n = 0;
+        n += RedirectGraphicPixelAdjust(
+            graphic,
+            "PixelAdjustPoint",
+            1,
+            "UnityEngine.RectTransformUtility",
+            "PixelAdjustPoint",
+            "MrbCompat.Ugui53",
+            "PixelAdjustPoint",
+            uiCompat,
+            changed,
+            log,
+            errors);
+        n += RedirectGraphicPixelAdjust(
+            graphic,
+            "GetPixelAdjustedRect",
+            0,
+            "UnityEngine.RectTransformUtility",
+            "PixelAdjustRect",
+            "MrbCompat.Ugui53",
+            "PixelAdjustRect",
+            uiCompat,
+            changed,
+            log,
+            errors);
+        return n;
+    }
+
+    static int RedirectGraphicPixelAdjust(
+        TypeDefinition graphic,
+        string methodName,
+        int paramCount,
+        string targetType,
+        string targetMethod,
+        string alreadyGuardedType,
+        string compatMethod,
+        TypeReference uiCompat,
+        HashSet<MethodDefinition> changed,
+        List<string> log,
+        List<string> errors)
+    {
+        MethodDefinition m = graphic.Methods.SingleOrDefault(x => x.Name == methodName && x.Parameters.Count == paramCount);
+        if (m == null || !m.HasBody)
+        {
+            errors.Add("platform ugui: NO MATCH (UnityEngine.UI.Graphic." + methodName + ")");
+            return 0;
+        }
+        int hits = 0;
+        int alreadyGuarded = 0;
+        foreach (Instruction ins in m.Body.Instructions)
+        {
+            var callee = ins.Operand as MethodReference;
+            if ((ins.OpCode != OpCodes.Call && ins.OpCode != OpCodes.Callvirt) || callee == null) continue;
+            if (callee.DeclaringType.FullName == alreadyGuardedType && callee.Name == targetMethod)
+            {
+                alreadyGuarded++;
+                continue;
+            }
+            if (callee.DeclaringType.FullName != targetType || callee.Name != targetMethod) continue;
+            var redirect = new MethodReference(compatMethod, callee.ReturnType, uiCompat) { HasThis = false };
+            foreach (ParameterDefinition p in callee.Parameters)
+                redirect.Parameters.Add(new ParameterDefinition(p.ParameterType));
+            ins.OpCode = OpCodes.Call;
+            ins.Operand = redirect;
+            hits++;
+        }
+        if (hits == 1)
+        {
+            changed.Add(m);
+            log.Add("platform ugui: " + m.FullName + ": " + targetType + "." + targetMethod + " -> " + Compat + ".MrbUiCompat." + compatMethod);
+            return 1;
+        }
+        if (hits == 0 && alreadyGuarded == 1)
+        {
+            log.Add("platform ugui: " + m.FullName + ": already guarded by " + alreadyGuardedType + "." + targetMethod);
+            return 0;
+        }
+        errors.Add("platform ugui: " + m.FullName + ": expected 1 " + targetType + "." + targetMethod + " call, found " + hits + " (alreadyGuarded=" + alreadyGuarded + ")");
+        return 0;
     }
 
     static int VitaJoystickNames(ModuleDefinition module, HashSet<MethodDefinition> changed, List<string> log, List<string> errors)

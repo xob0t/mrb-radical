@@ -96,6 +96,7 @@
     {
       "name": "UnityEngine.UI",
       "passes": [
+        "Platform",
         "Perf"
       ]
     },
