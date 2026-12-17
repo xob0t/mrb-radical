@@ -5,10 +5,12 @@ uniform float4 _Params;
 #define _Params float4(12.0, 0.0, 0.0, 0.0)
 #endif
 
-// Simple mode. Camera supplies frequency, amplitude and phase respectively.
+// Simple mode using the same degree-3 half2 minimax cosine as Complex mode:
+// cycles.x is shifted by -0.25 so cos(2*pi*cycles.x) == sin(uv.x * freq + timer).
 // The vertical wave is biased down by one amplitude.
-half4 main(float2 uv : TEXCOORD0) : COLOR {
-    float2 phase = uv * _Params.x + _Params.z;
-    float2 offset = float2(sin(phase.x), cos(phase.y) - 1.0);
-    return (half4)tex2D(_MainTex, uv + offset * _Params.y);
+half4 main(float2 uv : TEXCOORD0, float2 cycles : TEXCOORD1) : COLOR {
+    half2 x = (half2)(4.0 * abs(frac(cycles) - 0.5) - 1.0);
+    half2 trig = x * (half(1.551) - half(0.551) * (x * x));
+    half2 offset = half2(trig.x, trig.y - half(1.0));
+    return (half4)tex2D(_MainTex, uv + (float2)offset * _Params.y);
 }

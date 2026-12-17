@@ -97,6 +97,9 @@ static class Perf
         n += HookUiGuards(module, perfType, scope, changed, log, errors);
         n += HookAudioIdle(module, perfType, changed, log, errors);
         n += HookBerserkGlitch(module, perfType, changed, log, errors);
+        n += HookEndGameEffects(module, perfType, changed, log, errors);
+        n += HookNeutralRgbSplit(module, perfType, changed, log, errors);
+        n += HookBossBubbleFast(module, perfType, scope, changed, log, errors);
 
         PlatformStubs.CheckStacks(changed, "perf", errors);
         return n;
@@ -3152,6 +3155,420 @@ static class Perf
         }
 
         log.Add("perf berserk glitch: CameraZoom.ActiveBerserk/EndBerserk/Update + LensDistortionBlur.OnRenderImage gate null-displacement GlitchEffect while preserving RNG and in-place timers");
+        return 4;
+    }
+
+    static int HookEndGameEffects(ModuleDefinition module, TypeReference perfType, HashSet<MethodDefinition> changed,
+                                  List<string> log, List<string> errors)
+    {
+        TypeDefinition cz = module.GetType("CameraZoom");
+        MethodDefinition activeEndM = cz == null ? null : cz.Methods.SingleOrDefault(x => x.Name == "ActiveEndGame" && x.HasBody);
+        MethodDefinition updateM = cz == null ? null : cz.Methods.SingleOrDefault(x => x.Name == "Update" && x.HasBody);
+        FieldDefinition glitchField = cz == null ? null : cz.Fields.SingleOrDefault(f => f.Name == "glitch");
+        FieldDefinition sunField = cz == null ? null : cz.Fields.SingleOrDefault(f => f.Name == "sun_shaft");
+        FieldDefinition wiggleField = cz == null ? null : cz.Fields.SingleOrDefault(f => f.Name == "wiggle");
+        TypeDefinition glitchType = module.GetType("GlitchEffect");
+        TypeDefinition sunType = module.GetType("SunshaftEffect");
+        TypeDefinition wiggleType = module.GetType("Colorful.Wiggle");
+        MethodDefinition wiggleRender = wiggleType == null ? null : wiggleType.Methods.SingleOrDefault(x => x.Name == "OnRenderImage" && x.HasBody);
+        FieldDefinition fGlitchUp = glitchType == null ? null : glitchType.Fields.SingleOrDefault(f => f.Name == "glitchup");
+        FieldDefinition fGlitchDown = glitchType == null ? null : glitchType.Fields.SingleOrDefault(f => f.Name == "glitchdown");
+        FieldDefinition fFlicker = glitchType == null ? null : glitchType.Fields.SingleOrDefault(f => f.Name == "flicker");
+        FieldDefinition fGlitchUpTime = glitchType == null ? null : glitchType.Fields.SingleOrDefault(f => f.Name == "glitchupTime");
+        FieldDefinition fGlitchDownTime = glitchType == null ? null : glitchType.Fields.SingleOrDefault(f => f.Name == "glitchdownTime");
+        FieldDefinition fFlickerTime = glitchType == null ? null : glitchType.Fields.SingleOrDefault(f => f.Name == "flickerTime");
+        if (cz == null || activeEndM == null || updateM == null || glitchField == null || sunField == null ||
+            wiggleField == null || glitchType == null || sunType == null || wiggleType == null || wiggleRender == null ||
+            fGlitchUp == null || fGlitchDown == null || fFlicker == null || fGlitchUpTime == null ||
+            fGlitchDownTime == null || fFlickerTime == null)
+        {
+            errors.Add("perf endgame effects: NO MATCH (CameraZoom / SunshaftEffect / Wiggle / GlitchEffect)");
+            return 0;
+        }
+
+        // 1. In CameraZoom.ActiveEndGame(): gate null-displacement GlitchEffect and apply Vita Sunshaft/Wiggle policy.
+        {
+            Repairs.Cleanup.LongBranches(activeEndM.Body);
+            var instrs = activeEndM.Body.Instructions;
+            int glitchHits = 0;
+            for (int i = 2; i < instrs.Count; i++)
+            {
+                if (instrs[i - 2].OpCode == OpCodes.Ldfld && instrs[i - 2].Operand == glitchField &&
+                    instrs[i - 1].OpCode == OpCodes.Ldc_I4_1 &&
+                    IsCall(instrs[i], "System.Void UnityEngine.Behaviour::set_enabled(System.Boolean)"))
+                {
+                    var helper = new MethodReference("EnableEndGameGlitch", module.TypeSystem.Boolean, perfType) { HasThis = false };
+                    helper.Parameters.Add(new ParameterDefinition(glitchType));
+                    ILProcessor il = activeEndM.Body.GetILProcessor();
+                    Instruction ldcTrue = instrs[i - 1];
+                    il.InsertBefore(ldcTrue, il.Create(OpCodes.Dup));
+                    il.Replace(ldcTrue, il.Create(OpCodes.Call, helper));
+                    glitchHits++;
+                    i++;
+                }
+            }
+            if (glitchHits != 1)
+            {
+                errors.Add("perf endgame effects: expected 1 glitch.enabled=true in ActiveEndGame, got " + glitchHits);
+                return 0;
+            }
+            var applyRef = new MethodReference("ApplyEndGameEffects", module.TypeSystem.Void, perfType) { HasThis = false };
+            applyRef.Parameters.Add(new ParameterDefinition(sunType));
+            applyRef.Parameters.Add(new ParameterDefinition(wiggleType));
+            ILProcessor il2 = activeEndM.Body.GetILProcessor();
+            Instruction lastRet = activeEndM.Body.Instructions[activeEndM.Body.Instructions.Count - 1];
+            if (lastRet.OpCode != OpCodes.Ret)
+            {
+                errors.Add("perf endgame effects: ActiveEndGame does not end with ret");
+                return 0;
+            }
+            var added = new[]
+            {
+                il2.Create(OpCodes.Ldarg_0),
+                il2.Create(OpCodes.Ldfld, sunField),
+                il2.Create(OpCodes.Ldarg_0),
+                il2.Create(OpCodes.Ldfld, wiggleField),
+                il2.Create(OpCodes.Call, applyRef),
+            };
+            foreach (Instruction ins in added) il2.InsertBefore(lastRet, ins);
+            Retarget(activeEndM.Body, lastRet, added[0]);
+            changed.Add(activeEndM);
+        }
+
+        // 2. In CameraZoom.Update() end_game teardown (right after sun_shaft.enabled=false; glitch.enabled=false;):
+        //    clear suppressed glitch and restore Sunshaft/Wiggle settings.
+        {
+            Repairs.Cleanup.LongBranches(updateM.Body);
+            var instrs = updateM.Body.Instructions;
+            int teardownHits = 0;
+            for (int i = 6; i < instrs.Count; i++)
+            {
+                if (instrs[i - 6].OpCode == OpCodes.Ldfld && instrs[i - 6].Operand == sunField &&
+                    instrs[i - 5].OpCode == OpCodes.Ldc_I4_0 &&
+                    IsCall(instrs[i - 4], "System.Void UnityEngine.Behaviour::set_enabled(System.Boolean)") &&
+                    instrs[i - 2].OpCode == OpCodes.Ldfld && instrs[i - 2].Operand == glitchField &&
+                    instrs[i - 1].OpCode == OpCodes.Ldc_I4_0 &&
+                    IsCall(instrs[i], "System.Void UnityEngine.Behaviour::set_enabled(System.Boolean)"))
+                {
+                    var clearRef = new MethodReference("ClearBerserkGlitch", module.TypeSystem.Void, perfType) { HasThis = false };
+                    clearRef.Parameters.Add(new ParameterDefinition(glitchType));
+                    var restoreRef = new MethodReference("RestoreEndGameEffects", module.TypeSystem.Void, perfType) { HasThis = false };
+                    restoreRef.Parameters.Add(new ParameterDefinition(sunType));
+                    restoreRef.Parameters.Add(new ParameterDefinition(wiggleType));
+                    ILProcessor il = updateM.Body.GetILProcessor();
+                    Instruction anchor = instrs[i];
+                    var after = new[]
+                    {
+                        il.Create(OpCodes.Ldarg_0),
+                        il.Create(OpCodes.Ldfld, glitchField),
+                        il.Create(OpCodes.Call, clearRef),
+                        il.Create(OpCodes.Ldarg_0),
+                        il.Create(OpCodes.Ldfld, sunField),
+                        il.Create(OpCodes.Ldarg_0),
+                        il.Create(OpCodes.Ldfld, wiggleField),
+                        il.Create(OpCodes.Call, restoreRef),
+                    };
+                    Instruction cur = anchor;
+                    foreach (Instruction ins in after)
+                    {
+                        il.InsertAfter(cur, ins);
+                        cur = ins;
+                    }
+                    changed.Add(updateM);
+                    teardownHits++;
+                    i += after.Length;
+                }
+            }
+            if (teardownHits != 1)
+            {
+                errors.Add("perf endgame effects: expected 1 end_game teardown in CameraZoom.Update, got " + teardownHits);
+                return 0;
+            }
+        }
+
+        // 3. Step suppressed GlitchEffect timers + RNG at entry of Colorful.Wiggle.OnRenderImage during ActiveEndGame.
+        {
+            Repairs.Cleanup.LongBranches(wiggleRender.Body);
+            var getRef = new MethodReference("GetSuppressedBerserkGlitch", glitchType, perfType) { HasThis = false };
+            var stepRef = new MethodReference("StepGlitchTimers", module.TypeSystem.Void, perfType) { HasThis = false };
+            var floatByRef = new ByReferenceType(module.TypeSystem.Single);
+            stepRef.Parameters.Add(new ParameterDefinition(glitchType));
+            for (int k = 0; k < 6; k++) stepRef.Parameters.Add(new ParameterDefinition(floatByRef));
+
+            wiggleRender.Body.InitLocals = true;
+            var gLocal = new VariableDefinition(glitchType);
+            wiggleRender.Body.Variables.Add(gLocal);
+
+            ILProcessor il = wiggleRender.Body.GetILProcessor();
+            Instruction first = wiggleRender.Body.Instructions[0];
+            var added = new[]
+            {
+                il.Create(OpCodes.Call, getRef),
+                il.Create(OpCodes.Stloc, gLocal),
+                il.Create(OpCodes.Ldloc, gLocal),
+                il.Create(OpCodes.Brfalse, first),
+                il.Create(OpCodes.Ldloc, gLocal),
+                il.Create(OpCodes.Ldloc, gLocal), il.Create(OpCodes.Ldflda, fGlitchUp),
+                il.Create(OpCodes.Ldloc, gLocal), il.Create(OpCodes.Ldflda, fGlitchDown),
+                il.Create(OpCodes.Ldloc, gLocal), il.Create(OpCodes.Ldflda, fFlicker),
+                il.Create(OpCodes.Ldloc, gLocal), il.Create(OpCodes.Ldflda, fGlitchUpTime),
+                il.Create(OpCodes.Ldloc, gLocal), il.Create(OpCodes.Ldflda, fGlitchDownTime),
+                il.Create(OpCodes.Ldloc, gLocal), il.Create(OpCodes.Ldflda, fFlickerTime),
+                il.Create(OpCodes.Call, stepRef),
+            };
+            foreach (Instruction ins in added) il.InsertBefore(first, ins);
+            Retarget(wiggleRender.Body, first, added[0], added[3]);
+            changed.Add(wiggleRender);
+        }
+
+        log.Add("perf endgame effects: ActiveEndGame suppresses null-displacement GlitchEffect (stepped in Wiggle.OnRenderImage) + Vita Low/2-iter Sunshafts & Simple Wiggle");
+        return 3;
+    }
+
+    static int HookNeutralRgbSplit(ModuleDefinition module, TypeReference perfType, HashSet<MethodDefinition> changed,
+                                   List<string> log, List<string> errors)
+    {
+        TypeDefinition cz = module.GetType("CameraZoom");
+        FieldDefinition rgbField = cz == null ? null : cz.Fields.SingleOrDefault(f => f.Name == "rgb_split");
+        TypeDefinition rgbType = module.GetType("Colorful.RGBSplit");
+        FieldDefinition amountField = rgbType == null ? null : rgbType.Fields.SingleOrDefault(f => f.Name == "Amount");
+        MethodDefinition actM = cz == null ? null : cz.Methods.SingleOrDefault(x => x.Name == "ActivateRGBSplitEffect" && x.HasBody);
+        MethodDefinition updRgbM = cz == null ? null : cz.Methods.SingleOrDefault(x => x.Name == "UpdateRGBSplitEffect" && x.HasBody);
+        MethodDefinition actEndM = cz == null ? null : cz.Methods.SingleOrDefault(x => x.Name == "ActiveEndGame" && x.HasBody);
+        MethodDefinition endEndM = cz == null ? null : cz.Methods.SingleOrDefault(x => x.Name == "EndEndGame" && x.HasBody);
+        MethodDefinition updateM = cz == null ? null : cz.Methods.SingleOrDefault(x => x.Name == "Update" && x.HasBody);
+        if (cz == null || rgbField == null || rgbType == null || amountField == null ||
+            actM == null || updRgbM == null || actEndM == null || endEndM == null || updateM == null)
+        {
+            errors.Add("perf neutral rgbsplit: NO MATCH (CameraZoom / Colorful.RGBSplit)");
+            return 0;
+        }
+
+        var syncRef = new MethodReference("SyncRgbSplit", module.TypeSystem.Void, perfType) { HasThis = false };
+        syncRef.Parameters.Add(new ParameterDefinition(rgbType));
+        syncRef.Parameters.Add(new ParameterDefinition(module.TypeSystem.Boolean));
+        var syncAmtRef = new MethodReference("SyncRgbSplitAmount", module.TypeSystem.Void, perfType) { HasThis = false };
+        syncAmtRef.Parameters.Add(new ParameterDefinition(rgbType));
+        var isActiveRef = new MethodReference("IsRgbSplitActive", module.TypeSystem.Boolean, perfType) { HasThis = false };
+        isActiveRef.Parameters.Add(new ParameterDefinition(rgbType));
+
+        Action<MethodDefinition, bool> appendSync = (m, wanted) =>
+        {
+            Repairs.Cleanup.LongBranches(m.Body);
+            ILProcessor il = m.Body.GetILProcessor();
+            Instruction lastRet = m.Body.Instructions[m.Body.Instructions.Count - 1];
+            var added = new[]
+            {
+                il.Create(OpCodes.Ldarg_0),
+                il.Create(OpCodes.Ldfld, rgbField),
+                il.Create(wanted ? OpCodes.Ldc_I4_1 : OpCodes.Ldc_I4_0),
+                il.Create(OpCodes.Call, syncRef),
+            };
+            foreach (Instruction ins in added) il.InsertBefore(lastRet, ins);
+            Retarget(m.Body, lastRet, added[0]);
+            changed.Add(m);
+        };
+
+        appendSync(actM, true);
+        appendSync(actEndM, true);
+        appendSync(endEndM, false);
+
+        // UpdateRGBSplitEffect: sync enabled state after Amount write.
+        {
+            Repairs.Cleanup.LongBranches(updRgbM.Body);
+            ILProcessor il = updRgbM.Body.GetILProcessor();
+            Instruction lastRet = updRgbM.Body.Instructions[updRgbM.Body.Instructions.Count - 1];
+            var added = new[]
+            {
+                il.Create(OpCodes.Ldarg_0),
+                il.Create(OpCodes.Ldfld, rgbField),
+                il.Create(OpCodes.Call, syncAmtRef),
+            };
+            foreach (Instruction ins in added) il.InsertBefore(lastRet, ins);
+            Retarget(updRgbM.Body, lastRet, added[0]);
+            changed.Add(updRgbM);
+        }
+
+        // CameraZoom.Update: replace rgb_split.enabled check with IsRgbSplitActive, sync after Amount decay and disable.
+        {
+            Repairs.Cleanup.LongBranches(updateM.Body);
+            var instrs = updateM.Body.Instructions;
+            int checkHits = 0, amtHits = 0, disHits = 0;
+            for (int i = 1; i < instrs.Count; i++)
+            {
+                if (instrs[i - 1].OpCode == OpCodes.Ldfld && instrs[i - 1].Operand == rgbField &&
+                    IsCall(instrs[i], "System.Boolean UnityEngine.Behaviour::get_enabled()"))
+                {
+                    instrs[i].OpCode = OpCodes.Call;
+                    instrs[i].Operand = isActiveRef;
+                    checkHits++;
+                }
+                else if (instrs[i].OpCode == OpCodes.Stfld && instrs[i].Operand == amountField)
+                {
+                    ILProcessor il = updateM.Body.GetILProcessor();
+                    Instruction cur = instrs[i];
+                    var after = new[]
+                    {
+                        il.Create(OpCodes.Ldarg_0),
+                        il.Create(OpCodes.Ldfld, rgbField),
+                        il.Create(OpCodes.Call, syncAmtRef),
+                    };
+                    foreach (Instruction ins in after)
+                    {
+                        il.InsertAfter(cur, ins);
+                        cur = ins;
+                    }
+                    amtHits++;
+                    i += after.Length;
+                }
+                else if (i >= 2 && instrs[i - 2].OpCode == OpCodes.Ldfld && instrs[i - 2].Operand == rgbField &&
+                         instrs[i - 1].OpCode == OpCodes.Ldc_I4_0 &&
+                         IsCall(instrs[i], "System.Void UnityEngine.Behaviour::set_enabled(System.Boolean)"))
+                {
+                    ILProcessor il = updateM.Body.GetILProcessor();
+                    Instruction cur = instrs[i];
+                    var after = new[]
+                    {
+                        il.Create(OpCodes.Ldarg_0),
+                        il.Create(OpCodes.Ldfld, rgbField),
+                        il.Create(OpCodes.Ldc_I4_0),
+                        il.Create(OpCodes.Call, syncRef),
+                    };
+                    foreach (Instruction ins in after)
+                    {
+                        il.InsertAfter(cur, ins);
+                        cur = ins;
+                    }
+                    disHits++;
+                    i += after.Length;
+                }
+            }
+            if (checkHits != 1 || amtHits != 1 || disHits != 1)
+            {
+                errors.Add("perf neutral rgbsplit: CameraZoom.Update expected 1/1/1 hits, got " + checkHits + "/" + amtHits + "/" + disHits);
+                return 0;
+            }
+            changed.Add(updateM);
+        }
+
+        log.Add("perf neutral rgbsplit: disable Colorful.RGBSplit when Amount == 0 while keeping Angle and CameraZoom.Update exact");
+        return 5;
+    }
+
+    static int HookBossBubbleFast(ModuleDefinition module, TypeReference perfType, AssemblyNameReference scope,
+                                  HashSet<MethodDefinition> changed, List<string> log, List<string> errors)
+    {
+        TypeDefinition bb = module.GetType("BossBubble");
+        if (bb == null)
+        {
+            errors.Add("perf boss bubble: NO MATCH (BossBubble)");
+            return 0;
+        }
+        FieldDefinition fShadow = bb.Fields.SingleOrDefault(f => f.Name == "shadow");
+        FieldDefinition fSr = bb.Fields.SingleOrDefault(f => f.Name == "sprite_renderer");
+        FieldDefinition fMoveDir = bb.Fields.SingleOrDefault(f => f.Name == "move_dir");
+        FieldDefinition fMoveSpeed = bb.Fields.SingleOrDefault(f => f.Name == "move_speed");
+        FieldDefinition fMoveAngle = bb.Fields.SingleOrDefault(f => f.Name == "move_angle");
+        FieldDefinition fShadowDecal = bb.Fields.SingleOrDefault(f => f.Name == "shadow_decal");
+        MethodDefinition mAwake = bb.Methods.SingleOrDefault(m => m.Name == "Awake" && !m.HasParameters && m.HasBody);
+        MethodDefinition mStartMove = bb.Methods.SingleOrDefault(m => m.Name == "StartMovement" && m.Parameters.Count == 3 && m.HasBody);
+        MethodDefinition mUpdate = bb.Methods.SingleOrDefault(m => m.Name == "Update" && !m.HasParameters && m.HasBody);
+        MethodDefinition mLate = bb.Methods.SingleOrDefault(m => m.Name == "LateUpdate" && !m.HasParameters && m.HasBody);
+        if (fShadow == null || fSr == null || fMoveDir == null || fMoveSpeed == null || fMoveAngle == null ||
+            fShadowDecal == null || mAwake == null || mStartMove == null || mUpdate == null || mLate == null)
+        {
+            errors.Add("perf boss bubble: missing expected fields or methods on BossBubble");
+            return 0;
+        }
+
+        var cacheType = new TypeReference(Compat, "MrbBubbleCache", module, scope) { IsValueType = true };
+        var cacheField = new FieldDefinition("__mrb_bubble_cache", FieldAttributes.Private, cacheType);
+        bb.Fields.Add(cacheField);
+        var cacheByRef = new ByReferenceType(cacheType);
+
+        var resetRef = new MethodReference("ResetBubbleCache", module.TypeSystem.Void, perfType) { HasThis = false };
+        resetRef.Parameters.Add(new ParameterDefinition(cacheByRef));
+
+        foreach (MethodDefinition rm in new[] { mAwake, mStartMove })
+        {
+            Repairs.Cleanup.LongBranches(rm.Body);
+            ILProcessor il = rm.Body.GetILProcessor();
+            Instruction lastRet = rm.Body.Instructions[rm.Body.Instructions.Count - 1];
+            var added = new[]
+            {
+                il.Create(OpCodes.Ldarg_0),
+                il.Create(OpCodes.Ldflda, cacheField),
+                il.Create(OpCodes.Call, resetRef),
+            };
+            foreach (Instruction ins in added) il.InsertBefore(lastRet, ins);
+            Retarget(rm.Body, lastRet, added[0]);
+            changed.Add(rm);
+        }
+
+        TypeReference compType = null;
+        foreach (Instruction ins in mUpdate.Body.Instructions)
+        {
+            if (IsCall(ins, "UnityEngine.Transform UnityEngine.Component::get_transform()"))
+            {
+                compType = ((MethodReference)ins.Operand).DeclaringType;
+                break;
+            }
+        }
+        if (compType == null)
+        {
+            errors.Add("perf boss bubble: failed to resolve UnityEngine.Component type");
+            return 0;
+        }
+
+        // Replace BossBubble.Update body with single call to MrbPerf.UpdateBossBubble.
+        {
+            var updRef = new MethodReference("UpdateBossBubble", module.TypeSystem.Void, perfType) { HasThis = false };
+            updRef.Parameters.Add(new ParameterDefinition(compType));
+            updRef.Parameters.Add(new ParameterDefinition(fShadow.FieldType));
+            updRef.Parameters.Add(new ParameterDefinition(fMoveDir.FieldType));
+            updRef.Parameters.Add(new ParameterDefinition(fMoveSpeed.FieldType));
+            updRef.Parameters.Add(new ParameterDefinition(fMoveAngle.FieldType));
+            updRef.Parameters.Add(new ParameterDefinition(fShadowDecal.FieldType));
+            updRef.Parameters.Add(new ParameterDefinition(cacheByRef));
+
+            mUpdate.Body.Instructions.Clear();
+            mUpdate.Body.Variables.Clear();
+            mUpdate.Body.ExceptionHandlers.Clear();
+            ILProcessor il = mUpdate.Body.GetILProcessor();
+            il.Append(il.Create(OpCodes.Ldarg_0));
+            il.Append(il.Create(OpCodes.Ldarg_0)); il.Append(il.Create(OpCodes.Ldfld, fShadow));
+            il.Append(il.Create(OpCodes.Ldarg_0)); il.Append(il.Create(OpCodes.Ldfld, fMoveDir));
+            il.Append(il.Create(OpCodes.Ldarg_0)); il.Append(il.Create(OpCodes.Ldfld, fMoveSpeed));
+            il.Append(il.Create(OpCodes.Ldarg_0)); il.Append(il.Create(OpCodes.Ldfld, fMoveAngle));
+            il.Append(il.Create(OpCodes.Ldarg_0)); il.Append(il.Create(OpCodes.Ldfld, fShadowDecal));
+            il.Append(il.Create(OpCodes.Ldarg_0)); il.Append(il.Create(OpCodes.Ldflda, cacheField));
+            il.Append(il.Create(OpCodes.Call, updRef));
+            il.Append(il.Create(OpCodes.Ret));
+            changed.Add(mUpdate);
+        }
+
+        // Replace BossBubble.LateUpdate body with single call to MrbPerf.UpdateBossBubbleSorting.
+        {
+            var sortRef = new MethodReference("UpdateBossBubbleSorting", module.TypeSystem.Void, perfType) { HasThis = false };
+            sortRef.Parameters.Add(new ParameterDefinition(compType));
+            sortRef.Parameters.Add(new ParameterDefinition(fSr.FieldType));
+            sortRef.Parameters.Add(new ParameterDefinition(fShadowDecal.FieldType));
+            sortRef.Parameters.Add(new ParameterDefinition(cacheByRef));
+
+            mLate.Body.Instructions.Clear();
+            mLate.Body.Variables.Clear();
+            mLate.Body.ExceptionHandlers.Clear();
+            ILProcessor il = mLate.Body.GetILProcessor();
+            il.Append(il.Create(OpCodes.Ldarg_0));
+            il.Append(il.Create(OpCodes.Ldarg_0)); il.Append(il.Create(OpCodes.Ldfld, fSr));
+            il.Append(il.Create(OpCodes.Ldarg_0)); il.Append(il.Create(OpCodes.Ldfld, fShadowDecal));
+            il.Append(il.Create(OpCodes.Ldarg_0)); il.Append(il.Create(OpCodes.Ldflda, cacheField));
+            il.Append(il.Create(OpCodes.Call, sortRef));
+            il.Append(il.Create(OpCodes.Ret));
+            changed.Add(mLate);
+        }
+
+        log.Add("perf boss bubble: BossBubble.Update/LateUpdate fast path with cached Transform, one-time rotation, and sortingOrder guard");
         return 4;
     }
 

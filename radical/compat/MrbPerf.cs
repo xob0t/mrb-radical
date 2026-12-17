@@ -113,12 +113,23 @@ namespace MrbRadical
         public float alpha;
     }
 
+    public struct MrbBubbleCache
+    {
+        public Transform tf;
+        public float lastAngle;
+        public byte angleSet;
+        public byte orderSet;
+        public int lastOrder;
+    }
+
     public static partial class MrbPerf
     {
         static bool s_EnvInit;
         static bool s_Booted;
         static bool s_IsVita;
         static bool s_SkipNeutralBcg = true;
+        static bool s_SkipNeutralRgbSplit = true;
+        static bool s_BubbleFast = true;
         static bool s_Level81VertexLights;
         static bool s_VitaRainQuad;
         static bool s_Level85VertexLights;
@@ -131,12 +142,23 @@ namespace MrbRadical
         static bool s_AnimWrites = true;
         static bool s_UiGuards = true;
         static bool s_AudioIdle = true;
-        static readonly bool s_VitaFastBerserk = InitVitaFastBerserk();
+        static readonly bool s_VitaFastBerserk = InitVitaFlag("MRB_VITA_FAST_BERSERK");
+        static readonly bool s_VitaFastEndgame = InitVitaFlag("MRB_VITA_FAST_ENDGAME");
         static GlitchEffect s_SuppressedGlitch;
         static bool s_SuppressedGlitchActive;
         static bool s_SuppressedWasPaused;
+        static int s_SuppressedGlitchStepFrame = -1;
+        static Colorful.RGBSplit s_RgbSplit;
+        static bool s_RgbSplitWanted;
+        static SunshaftEffect s_EndGameSun;
+        static SunshaftEffect.SunShaftsResolution s_SavedSunRes;
+        static int s_SavedSunIters;
+        static bool s_EndGameSunSaved;
+        static Colorful.Wiggle s_EndGameWiggle;
+        static Colorful.Wiggle.Algorithm s_SavedWiggleMode;
+        static bool s_EndGameWiggleSaved;
 
-        static bool InitVitaFastBerserk()
+        static bool InitVitaFlag(string envName)
         {
             bool isVita = false;
             try
@@ -147,7 +169,7 @@ namespace MrbRadical
             {
                 isVita = false;
             }
-            return ReadBoolEnv("MRB_VITA_FAST_BERSERK", isVita);
+            return ReadBoolEnv(envName, isVita);
         }
 
         static bool s_ShadowQuatsInit;
@@ -472,6 +494,8 @@ namespace MrbRadical
             }
 
             s_SkipNeutralBcg = ReadBoolEnv("MRB_PERF_SKIP_BCG", true);
+            s_SkipNeutralRgbSplit = ReadBoolEnv("MRB_PERF_SKIP_RGBSPLIT", true);
+            s_BubbleFast = ReadBoolEnv("MRB_PERF_BUBBLE_FAST", true);
             s_Level81VertexLights = ReadBoolEnv("MRB_VITA_8_1_VERTEX_LIGHTS", s_IsVita);
             s_VitaRainQuad = ReadBoolEnv("MRB_VITA_RAIN_QUAD", s_IsVita);
             s_Level85VertexLights = ReadBoolEnv("MRB_VITA_8_5_VERTEX_LIGHTS", s_IsVita);
@@ -557,6 +581,10 @@ namespace MrbRadical
             s_SuppressedGlitch = null;
             s_SuppressedGlitchActive = false;
             s_SuppressedWasPaused = false;
+            s_SuppressedGlitchStepFrame = -1;
+            s_RgbSplit = null;
+            s_RgbSplitWanted = false;
+            RestoreEndGameEffects(s_EndGameSun, s_EndGameWiggle);
             if (scene == s_WallScene) s_Walls = null;
         }
 
@@ -1272,7 +1300,190 @@ namespace MrbRadical
                 s_SuppressedWasPaused = false;
                 return null;
             }
+            int fc = Time.frameCount;
+            if (s_SuppressedGlitchStepFrame == fc) return null;
+            s_SuppressedGlitchStepFrame = fc;
             return g;
+        }
+
+        // Suppresses null-displacement GlitchEffect during CameraZoom.ActiveEndGame() on Vita
+        // (MRB_VITA_FAST_ENDGAME, default ON on Vita / OFF on PC), saving a full-res 960x540 RT pass (~3.0 ms GPU)
+        // while keeping RNG and timers stepped identically via Colorful.Wiggle.OnRenderImage.
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public static bool EnableEndGameGlitch(GlitchEffect g)
+        {
+            if (!s_VitaFastEndgame || (g != null && g.displacementMap != null))
+            {
+                s_SuppressedGlitchActive = false;
+                s_SuppressedWasPaused = false;
+                return true;
+            }
+            if (g != null)
+            {
+                s_SuppressedGlitch = g;
+                s_SuppressedGlitchActive = true;
+                s_SuppressedWasPaused = false;
+            }
+            return false;
+        }
+
+        // On Vita (MRB_VITA_FAST_ENDGAME), drop SunshaftEffect to Low (240x135) with 2 radial blur iterations
+        // (4 blur passes with vertex-interpolated UVs) and use Wiggle Simple mode during ActiveEndGame.
+        public static void ApplyEndGameEffects(SunshaftEffect sun, Colorful.Wiggle wiggle)
+        {
+            if (!s_VitaFastEndgame) return;
+            if (sun != null)
+            {
+                if (!s_EndGameSunSaved || !object.ReferenceEquals(s_EndGameSun, sun))
+                {
+                    s_EndGameSun = sun;
+                    s_SavedSunRes = sun.resolution;
+                    s_SavedSunIters = sun.radialBlurIterations;
+                    s_EndGameSunSaved = true;
+                }
+                sun.resolution = SunshaftEffect.SunShaftsResolution.Low;
+                if (sun.radialBlurIterations > 2) sun.radialBlurIterations = 2;
+            }
+            if (wiggle != null)
+            {
+                if (!s_EndGameWiggleSaved || !object.ReferenceEquals(s_EndGameWiggle, wiggle))
+                {
+                    s_EndGameWiggle = wiggle;
+                    s_SavedWiggleMode = wiggle.Mode;
+                    s_EndGameWiggleSaved = true;
+                }
+                wiggle.Mode = Colorful.Wiggle.Algorithm.Simple;
+            }
+        }
+
+        public static void RestoreEndGameEffects(SunshaftEffect sun, Colorful.Wiggle wiggle)
+        {
+            if (s_EndGameSunSaved && sun != null && object.ReferenceEquals(s_EndGameSun, sun))
+            {
+                sun.resolution = s_SavedSunRes;
+                sun.radialBlurIterations = s_SavedSunIters;
+            }
+            s_EndGameSun = null;
+            s_EndGameSunSaved = false;
+
+            if (s_EndGameWiggleSaved && wiggle != null && object.ReferenceEquals(s_EndGameWiggle, wiggle))
+            {
+                wiggle.Mode = s_SavedWiggleMode;
+            }
+            s_EndGameWiggle = null;
+            s_EndGameWiggleSaved = false;
+        }
+
+        // Lossless neutral-RGBSplit skip (MRB_PERF_SKIP_RGBSPLIT, default ON on all targets):
+        // when RGBSplit.Amount == 0f, OnRenderImage only runs Graphics.Blit(src, dst) (an extra 960x540 RT +
+        // 1.50 ms full-screen BlitCopy on Vita). Keep rgb_split disabled while Amount == 0f and track logical
+        // active state so CameraZoom.Update still advances Angle identically and re-enables immediately when Amount != 0f.
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public static void SyncRgbSplit(Colorful.RGBSplit rgb, bool wanted)
+        {
+            InitEnv();
+            if (!s_SkipNeutralRgbSplit || rgb == null)
+            {
+                s_RgbSplit = null;
+                s_RgbSplitWanted = false;
+                return;
+            }
+            s_RgbSplit = rgb;
+            s_RgbSplitWanted = wanted;
+            bool need = wanted && rgb.Amount != 0f;
+            if (rgb.enabled != need) rgb.enabled = need;
+        }
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public static void SyncRgbSplitAmount(Colorful.RGBSplit rgb)
+        {
+            if (!s_SkipNeutralRgbSplit || rgb == null) return;
+            if (!object.ReferenceEquals(rgb, s_RgbSplit))
+            {
+                if (!rgb.enabled) return;
+                s_RgbSplit = rgb;
+                s_RgbSplitWanted = true;
+            }
+            bool need = s_RgbSplitWanted && rgb.Amount != 0f;
+            if (rgb.enabled != need) rgb.enabled = need;
+        }
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public static bool IsRgbSplitActive(Colorful.RGBSplit rgb)
+        {
+            if (rgb == null) return false;
+            if (!s_SkipNeutralRgbSplit) return rgb.enabled;
+            if (object.ReferenceEquals(rgb, s_RgbSplit) && s_RgbSplitWanted) return true;
+            return rgb.enabled;
+        }
+
+        // Lossless BossBubble fast path (MRB_PERF_BUBBLE_FAST, default ON):
+        // replaces the per-frame double rotation reset + Translate + 3x get_position dance (9 icalls/bubble/frame
+        // and 2 redundant Box2D rotation syncs) with a single world position add and one-time Z rotation.
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public static void ResetBubbleCache(ref MrbBubbleCache cache)
+        {
+            cache.angleSet = 0;
+            cache.orderSet = 0;
+        }
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public static void UpdateBossBubble(Component self, Transform shadow, Vector3 moveDir, Vector2 moveSpeed,
+                                            float moveAngle, float shadowDecal, ref MrbBubbleCache cache)
+        {
+            if (moveSpeed.x == 0f && moveSpeed.y == 0f) return;
+            if (!s_BubbleFast)
+            {
+                float d = GameManager.delta;
+                Transform t = self.transform;
+                t.rotation = Quaternion.Euler(Vector3.zero);
+                t.Translate(new Vector3(moveDir.x * moveSpeed.x * d, moveDir.y * moveSpeed.y * d, 0f));
+                t.rotation = Quaternion.Euler(new Vector3(0f, 0f, moveAngle));
+                Vector3 tp = t.position;
+                shadow.transform.position = new Vector3(tp.x, tp.y - shadowDecal, 0f);
+                return;
+            }
+            Transform tf = cache.tf;
+            if (object.ReferenceEquals(tf, null))
+            {
+                tf = self.transform;
+                cache.tf = tf;
+            }
+            float delta = GameManager.delta;
+            Vector3 pos = tf.position;
+            pos.x += moveDir.x * moveSpeed.x * delta;
+            pos.y += moveDir.y * moveSpeed.y * delta;
+            tf.position = pos;
+            if (cache.angleSet == 0 || !FloatExactEqual(cache.lastAngle, moveAngle))
+            {
+                tf.rotation = Quaternion.Euler(new Vector3(0f, 0f, moveAngle));
+                cache.lastAngle = moveAngle;
+                cache.angleSet = 1;
+            }
+            if (!object.ReferenceEquals(shadow, null))
+                shadow.position = new Vector3(pos.x, pos.y - shadowDecal, 0f);
+        }
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public static void UpdateBossBubbleSorting(Component self, SpriteRenderer sr, float shadowDecal,
+                                                   ref MrbBubbleCache cache)
+        {
+            if (!s_BubbleFast)
+            {
+                sr.sortingOrder = (int)((self.transform.position.y - shadowDecal) * -100f);
+                return;
+            }
+            Transform tf = cache.tf;
+            if (object.ReferenceEquals(tf, null))
+            {
+                tf = self.transform;
+                cache.tf = tf;
+            }
+            int order = (int)((tf.position.y - shadowDecal) * -100f);
+            if (cache.orderSet != 0 && cache.lastOrder == order) return;
+            sr.sortingOrder = order;
+            cache.lastOrder = order;
+            cache.orderSet = 1;
         }
 
         // Mirrors GlitchEffect.OnRenderImage's timer updates (in-place on GlitchEffect's own fields) and
