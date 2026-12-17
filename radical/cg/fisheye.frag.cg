@@ -5,10 +5,8 @@ uniform float4 intensity;
 #define intensity float4(0.0, 0.0, 0.0, 0.0)
 #endif
 
-half4 main(float2 uv : TEXCOORD0) : COLOR {
-    float2 coords = (uv - 0.5) * 2.0;
-    float2 offset;
-    offset.x = (1.0 - coords.y * coords.y) * intensity.y * coords.x;
-    offset.y = (1.0 - coords.x * coords.x) * intensity.x * coords.y;
-    return (half4)tex2D(_MainTex, uv - offset);
+half4 main(float2 uv : TEXCOORD0, half2 coords : TEXCOORD1) : COLOR {
+    half2 sq = coords * coords;
+    half2 offset = (half2(1.0, 1.0) - sq.yx) * (half2)intensity.yx * coords;
+    return (half4)tex2D(_MainTex, uv - (float2)offset);
 }

@@ -1,11 +1,13 @@
 uniform sampler2D _MainTex;
 
-half4 main(float2 uv : TEXCOORD0, float2 blur_uv : TEXCOORD1) : COLOR {
-    float2 p = uv;
-    half4 acc = half4(0.0, 0.0, 0.0, 0.0);
-    for (int i = 0; i < 6; i++) {
-        acc += (half4)tex2D(_MainTex, p);
-        p += blur_uv;
-    }
+half4 main(float2 uv0 : TEXCOORD0, float2 uv1 : TEXCOORD1,
+           float2 uv2 : TEXCOORD2, float2 uv3 : TEXCOORD3,
+           float2 uv4 : TEXCOORD4, float2 uv5 : TEXCOORD5) : COLOR {
+    half4 acc = (half4)tex2D(_MainTex, uv0);
+    acc += (half4)tex2D(_MainTex, uv1);
+    acc += (half4)tex2D(_MainTex, uv2);
+    acc += (half4)tex2D(_MainTex, uv3);
+    acc += (half4)tex2D(_MainTex, uv4);
+    acc += (half4)tex2D(_MainTex, uv5);
     return acc * half(1.0 / 6.0);
 }

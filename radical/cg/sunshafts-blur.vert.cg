@@ -16,8 +16,10 @@ uniform float4 _SunPosition;
 #endif
 
 void main(float3 position : POSITION, float2 tc0 : TEXCOORD0,
-          out float4 o_position : POSITION, out float2 o_uv : TEXCOORD0,
-          out float2 o_blur : TEXCOORD1) {
+          out float4 o_position : POSITION,
+          out float2 o_uv0 : TEXCOORD0, out float2 o_uv1 : TEXCOORD1,
+          out float2 o_uv2 : TEXCOORD2, out float2 o_uv3 : TEXCOORD3,
+          out float2 o_uv4 : TEXCOORD4, out float2 o_uv5 : TEXCOORD5) {
 #ifdef HAS_glstate_matrix_mvp
     float4 c = glstate_matrix_mvp[0] * position.x;
     c = glstate_matrix_mvp[1] * position.y + c;
@@ -33,6 +35,11 @@ void main(float3 position : POSITION, float2 tc0 : TEXCOORD0,
     c = unity_MatrixVP[2] * w.z + c;
     o_position = unity_MatrixVP[3] * w.w + c;
 #endif
-    o_uv = tc0;
-    o_blur = (_SunPosition.xy - tc0) * _BlurRadius4.xy;
+    float2 step_uv = (_SunPosition.xy - tc0) * _BlurRadius4.xy;
+    o_uv0 = tc0;
+    o_uv1 = tc0 + step_uv;
+    o_uv2 = tc0 + step_uv * 2.0;
+    o_uv3 = tc0 + step_uv * 3.0;
+    o_uv4 = tc0 + step_uv * 4.0;
+    o_uv5 = tc0 + step_uv * 5.0;
 }

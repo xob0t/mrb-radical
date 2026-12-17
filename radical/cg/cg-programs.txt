@@ -39,17 +39,17 @@ program	Hidden/SunShaftsComposite	2	-	blit.vert.cg	sunshafts-depth.frag.cg
 program	Hidden/SunShaftsComposite	3	-	blit.vert.cg	sunshafts-nodepth.frag.cg
 program	Hidden/SunShaftsComposite	4	-	blit.vert.cg	sunshafts-add.frag.cg
 program	Hidden/BlurEffectConeTap	0	-	blur-conetap.vert.cg	blur-conetap.frag.cg
-program	Hidden/FisheyeShader	0	-	blit.vert.cg	fisheye.frag.cg
+program	Hidden/FisheyeShader	0	-	fisheye.vert.cg	fisheye.frag.cg
 program	Hidden/GlitchShader	0	-	blit.vert.cg	glitch-effect.frag.cg
 program	Hidden/Color Correction Effect	0	-	blit.vert.cg	color-correction-ramp.frag.cg
 
 # Colorful camera image effects
 program	Hidden/Colorful/Brightness Contrast Gamma	0	-	blit.vert.cg	colorful-bcg.frag.cg
 program	Hidden/Colorful/Grayscale	0	-	blit.vert.cg	colorful-grayscale.frag.cg
-program	Hidden/Colorful/RGB Split	0	-	blit.vert.cg	colorful-rgbsplit.frag.cg
+program	Hidden/Colorful/RGB Split	0	-	colorful-rgbsplit.vert.cg	colorful-rgbsplit.frag.cg
 program	Hidden/Colorful/Levels	0	-	blit.vert.cg	colorful-levels.frag.cg
 program	Hidden/Colorful/LensDistortionBlur	0	-	blit.vert.cg	colorful-lens.frag.cg
-program	Hidden/Colorful/Wiggle	0	-	blit.vert.cg	colorful-wiggle.frag.cg
+program	Hidden/Colorful/Wiggle	0	-	colorful-wiggle.vert.cg	colorful-wiggle.frag.cg
 program	Hidden/Colorful/Wiggle	1	-	colorful-wiggle-complex.vert.cg	colorful-wiggle-complex.frag.cg
 program	Hidden/Colorful/Glitch	0	-	blit.vert.cg	blit.frag.cg
 program	Hidden/Colorful/Glitch	1	-	blit.vert.cg	blit.frag.cg
