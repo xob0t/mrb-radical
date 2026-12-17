@@ -4,6 +4,8 @@
 //   - Default ON on PS Vita (detected via Radical.Runtime.Target() == "vita")
 //   - Default OFF on PC (so PC behaviour and regression gates stay 100% identical)
 //   - Overridable via MRB_VITA_UI=0|1 for visual verification on PC at 960x544.
+//   - Loading-screen auto-skip is gated by MrbVitaUi.AutoSkipLoadingStart, which defaults to
+//     MrbVitaUi.Enabled and can be overridden independently via MRB_AUTO_SKIP_START=0|1.
 //
 // Hooked by radical/passes/VitaUi.cs on MRB.Game:
 //   1. Single-player Vita mode:
@@ -32,10 +34,20 @@
 //        to Category.XBOX / "Start" (Start.png) instead of PS4's Options pill sprite (Options.png).
 //      - Language.GetData remaps "PRESS_OPTIONS" to "PRESS_START" so the loading screen prompt uses the PS Vita
 //        START button across all languages instead of PS4's OPTIONS label.
+//   4. Auto-skip Loading screen "PRESS START" on level load and player death / checkpoint reload:
+//      - GameLoader.LoadNewScene redirects to MrbVitaUi.LoadNewSceneAutoSkip when AutoSkipLoadingStart is true.
+//        MRB routes both level loads (Menu -> level, level -> next level) and Story death/checkpoint/mission-fail
+//        reloads (GameManager.ReloadLevel -> LoadLevel) through the Loading scene. Once LoadSceneAsync completes
+//        and scenes merge, LoadNewSceneAutoSkip transitions straight into GameManager.InitStart without showing
+//        skip_panel ("PRESS START"), playing the ready chime, or waiting for Start/Return.
+//      - Title screen "PRESS START" (Menu), fighter select ready banner (where AI bots can be added), Pause menu,
+//        and EndScore (boss/Survival score & unlock summary) are untouched.
 using System;
+using System.Collections;
 using System.Runtime.CompilerServices;
 using Rewired;
 using UnityEngine;
+using UnityEngine.SceneManagement;
 using UnityEngine.UI;
 
 namespace MrbRadical
@@ -43,6 +55,7 @@ namespace MrbRadical
     public static class MrbVitaUi
     {
         static readonly bool s_Enabled = InitEnabled();
+        static readonly bool s_AutoSkipLoadingStart = ReadBoolEnv("MRB_AUTO_SKIP_START", s_Enabled);
         static int s_LastMenuInstanceId;
         static int s_LastPauseInstanceId;
         static int s_LastDeadzoneStepFrame = -1;
@@ -81,6 +94,162 @@ namespace MrbRadical
         {
             [MethodImpl(MethodImplOptions.AggressiveInlining)]
             get { return s_Enabled; }
+        }
+
+        public static bool AutoSkipLoadingStart
+        {
+            [MethodImpl(MethodImplOptions.AggressiveInlining)]
+            get { return s_AutoSkipLoadingStart; }
+        }
+
+        // Replacement for GameLoader.LoadNewScene when AutoSkipLoadingStart is enabled: keeps the tip/loading
+        // display while the target scene loads asynchronously, then enters the level immediately without flashing
+        // skip_panel ("PRESS START"), playing the ready chime, or waiting for Start/Return.
+        public static IEnumerator LoadNewSceneAutoSkip(GameLoader loader, string level)
+        {
+            GameLoader.activated = true;
+            GameLoader.ready = false;
+            if (loader != null)
+            {
+                if (loader.skip_panel != null)
+                {
+                    loader.skip_panel.alpha = 0f;
+                    loader.skip_panel.gameObject.SetActive(false);
+                }
+                if (loader.skip_text != null) loader.skip_text.text = string.Empty;
+                if (loader.skip_text_outline != null) loader.skip_text_outline.text = string.Empty;
+            }
+
+            yield return null;
+            AsyncOperation op = SceneManager.LoadSceneAsync(level, LoadSceneMode.Additive);
+            op.allowSceneActivation = false;
+            bool initialized = false;
+            while (!op.isDone)
+            {
+                if (!initialized && Toolbox.language != null)
+                {
+                    initialized = true;
+                    if (loader != null && loader.loading_text != null)
+                        loader.loading_text.text = Toolbox.language.GetData("LOADING");
+                    ShowLoadingTip(loader);
+                }
+                yield return null;
+                if (op.progress >= 0.9f && !op.allowSceneActivation)
+                {
+                    op.allowSceneActivation = true;
+                }
+            }
+            SceneManager.MergeScenes(SceneManager.GetSceneByName("Loading"), SceneManager.GetSceneByName(level));
+            yield return new WaitForEndOfFrame();
+
+            if (GameLoader.next_level == "Menu" || GameManager.current_scene == "Menu")
+            {
+                GameObject loadingCamMenu = GameObject.Find("LoadingCamera");
+                if (loadingCamMenu != null) UnityEngine.Object.Destroy(loadingCamMenu);
+                if (loader != null && loader.main_canvas != null) loader.main_canvas.worldCamera = Camera.main;
+                GameLoader.ready = true;
+                GameObject loaderObjMenu = GameObject.Find("_Loader");
+                if (loaderObjMenu != null) UnityEngine.Object.Destroy(loaderObjMenu);
+                yield break;
+            }
+
+            GameManager gameManager = null;
+            while (gameManager == null)
+            {
+                GameObject game = GameObject.Find("_Game");
+                if (game != null)
+                {
+                    gameManager = game.GetComponent<GameManager>();
+                }
+                if (gameManager == null)
+                {
+                    yield return null;
+                }
+            }
+
+            GameObject loadingCam = GameObject.Find("LoadingCamera");
+            if (loadingCam != null) UnityEngine.Object.Destroy(loadingCam);
+            yield return new WaitForEndOfFrame();
+            if (loader != null && loader.main_canvas != null) loader.main_canvas.worldCamera = Camera.main;
+            GameLoader.ready = true;
+            gameManager.InitStart();
+            GameObject loaderObj = GameObject.Find("_Loader");
+            if (loaderObj != null) UnityEngine.Object.Destroy(loaderObj);
+        }
+
+        static void ShowLoadingTip(GameLoader loader)
+        {
+            if (loader == null || loader.images == null || loader.images.Length == 0 || Toolbox.language == null)
+                return;
+
+            int maxExclusive = loader.images.Length;
+            string next = GameLoader.next_level;
+            if ((next == "Tutorial" || next == "Level 0-1" || next == "Level 1-1") && maxExclusive > 6)
+                maxExclusive = 6;
+
+            int idx = UnityEngine.Random.Range(0, maxExclusive);
+            for (int i = 0; i < 10; i++)
+            {
+                if (idx != GameLoader.last_tip)
+                {
+                    GameLoader.last_tip = idx;
+                    break;
+                }
+                idx = UnityEngine.Random.Range(0, maxExclusive);
+            }
+
+            GameLoader.KeySprite tip = loader.images[idx];
+            if (loader.tip_title != null)
+                loader.tip_title.text = Toolbox.RemoveDiacritics(Toolbox.language.GetData(tip.key));
+            if (loader.tip_desc != null)
+                loader.tip_desc.text = Toolbox.language.GetData(tip.key + "_DESC");
+            string inputData = Toolbox.language.GetData(tip.key + "_INPUT");
+            if (!string.IsNullOrEmpty(inputData))
+                ApplyLoadingTipIcons(loader, inputData);
+            if (loader.tip_image != null)
+            {
+                loader.tip_image.sprite = tip.sprite;
+                loader.tip_image.enabled = true;
+                loader.tip_image.SetNativeSize();
+            }
+        }
+
+        static void ApplyLoadingTipIcons(GameLoader loader, string s)
+        {
+            if (loader == null || string.IsNullOrEmpty(s) || Toolbox.icon_bank == null) return;
+            int iconIndex = 0;
+            if (loader.button_text != null) loader.button_text.text = "  ";
+            for (int i = 0; i < 3; i++)
+            {
+                int open = s.IndexOf('[');
+                if (open < 0) return;
+                int close = s.IndexOf(']', open + 1);
+                if (close < 0) return;
+                string token = s.Substring(open + 1, close - open - 1);
+                if (token == "+")
+                {
+                    if (loader.button_text != null) loader.button_text.text = " + ";
+                }
+                else
+                {
+                    string buttonName = GameManager.GetButtonName(token, 1);
+                    Sprite sprite = Toolbox.icon_bank.GetIcon(buttonName, Iconbank.Category.NONE, 1);
+                    if (iconIndex == 0 && loader.button1 != null)
+                    {
+                        loader.button1.sprite = sprite;
+                        loader.button1.enabled = true;
+                        loader.button1.SetNativeSize();
+                    }
+                    else if (iconIndex == 1 && loader.button2 != null)
+                    {
+                        loader.button2.sprite = sprite;
+                        loader.button2.enabled = true;
+                        loader.button2.SetNativeSize();
+                    }
+                    iconIndex++;
+                }
+                s = s.Substring(close + 1);
+            }
         }
 
         public static void ApplyGameManager()
