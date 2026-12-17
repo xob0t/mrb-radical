@@ -618,3 +618,49 @@ Each of the seven uploads at 449, 499, 585, 643, 679, 721 and 825 fell from 43-6
 In a separate comparison with reservation disabled, adding the eight `S` rows reduced the total at 204-210 from 172.09 / 173.69 ms to 150.28 / 150.19 ms and missed refreshes from three to two in both runs. Frame 206 still took 68.49 / 58.75 ms. Both arms missed zero refreshes from 304. Load-inclusive totals at 123-1199 averaged 25.73 / 25.54 s. These runs were sequential, so the load-time difference is inconclusive. Minimum free user memory was 171 / 173 MiB with the object rows, ending at 173 / 177 MiB. Peak CDRAM and LPDDR usage stayed at 67.09 and 8 MiB respectively. No mixer underruns, runtime shader misses or texture spill occurred across the list trials.
 
 Both hardware comparisons matched 22 full RGBA pairs, all 1,200 path states, 1,797 raw physics and delivery records and the per-frame workload, including object loads. The revised list read eight objects ahead and constructed none early. Both variants against the original on PC matched all 1,200 states, 2,004 physics records and 15 images per pair, with zero measured file I/O for those eight objects in the final trace. The existing `Enemy.Update` exception at frame 254 persists. PC also retained the same two unsupported Vorbis clip errors. The final list has 9,726 entries across 48 scenes (633,330 bytes LF, SHA-256 prefix `bbdf0b25`). Only Level 6-2 changes.
+
+---
+
+## 13. Full-Game Real-Hardware Benchmark (All 46 Playable Scenes, Real-Time Stepping)
+
+The earlier 14-scene Phase 3 suite left 32 playable scenes unmeasured on real PS Vita hardware (including `Level 3-1`, `3-3`, `3-4`, `4-1`, `6-3`, `8-2`, and 9 of 10 Survival arenas) and used short 1,200-frame windows that could miss late-room dips. `scripts/vita/bench_full.py` runs all **46 playable scenes** (`Menu`, Prologue, Chapters 1–8 end-to-end via `-mrb-bot` / `-mrb-pilot`, and `Survival 0–9` for 3,600 frames each) across one or more PS Vita consoles under per-console locks (`--screen off`, sandboxed saves, **real-time stepping** without `RADICAL_FIXED_DT`).
+
+To prevent localized drops from hiding behind a 60 fps level median, the analyzer computes a sliding **5-second wall-time worst window** (`worst_5s`) and splits sustained sub-60 gameplay (`p50 > 18 ms` or `>= 30%` frames > 18 ms inside the worst 5s window, or `mean < 56 fps`) from isolated single-frame upload/GC hitches.
+
+### Reproduction
+
+```sh
+python -I scripts/vita/bench_full.py --hosts <host1>,<host2> --vpk <path/to/radical_vita_game.vpk> \
+    --out work/vita-full-bench --resume
+python -I scripts/vita/bench_full.py --out work/vita-full-bench --analyze-only
+```
+
+### Summary (`mrb-radical` `87c6062`, 444/222 MHz, Real-Time Stepping)
+
+- **46 / 46 scenes completed** cleanly (`RESULT exit 0`, `0` shader misses, `0.0 MiB` LPDDR texture spill, max peak CDRAM `89.9 MiB`, min free kernel RAM `179.0 MiB`).
+- **34 / 46 scenes sustain 60 fps** (`58.8–59.9 fps` mean, `60.0 fps` p50), including all 10 Survival arenas, Menu, Prologue, Chapter 1, `2-1`, `2-3`, `3-3`, `3-4`, `4-2`, `4-3`, `4-4`, `5-1..5-4`, `6-1`, `7-1`, `7-2`, `7-4`, `8-4`, and `8-6`.
+- **11 genuine sustained sub-60 scenes** (plus `Level 3-2` steady at ~54.6 fps and a god-mode pilot-stall artifact in `Level 8-5` Stage 1):
+
+| Scene | Group | Mode | Worst 5s FPS (frames) | Bound | Worst CPU / GPUw / Dr / Steps | Mean FPS | p50 / p90 / 1% low | `%>18ms` | End (t / max_x) |
+|---|---|---|---:|---|---|---:|---|---:|---|
+| Level 3-1 | Ch3 Squat | bot | **27.3** (f2454–2590) | CPU | 36.3 / 0.0 / 66 / 1.80 | **37.2** | 39.2 / 30.3 / 24.2 | 98.1% | natural (147s, x=91.8) |
+| Level 4-1 | Ch4 | bot | **30.6** (f3642–3795) | GPU | 9.2 / 23.2 / 60 / 1.63 | **38.1** | 30.0 / 29.9 / 29.9 | 57.1% | natural (187s, x=19.8) |
+| Level 7-3 | Ch7 Boss | pilot | **36.0** (f14746–14925) | CPU | 27.5 / 0.0 / 164 / 1.39 | **50.9** | 53.5 / 42.0 / 32.3 | 54.1% | natural (433s, x=27.1) |
+| Level 6-3 | Ch6 Boss | pilot | **36.4** (f9708–9889) | CPU | 27.2 / 0.0 / 128 / 1.37 | 57.5 | 59.9 / 54.2 / 39.0 | 13.9% | forced (424s, x=25.1) |
+| Level 8-3 | Ch8 | bot | **38.5** (f2709–2901) | CPU | 25.7 / 0.0 / 114 / 1.30 | 57.4 | 59.9 / 53.9 / 29.8 | 11.2% | natural (102s, x=48.8) |
+| Level 6-2 | Ch6 | bot | **44.0** (f23322–23542) | CPU | 22.4 / 0.0 / 80 / 1.08 | 57.8 | 59.9 / 52.3 / 36.3 | 15.8% | natural (450s, x=164.2) |
+| Level 2-2 | Ch2 | bot | **46.4** (f3812–4044) | CPU | 21.3 / 0.0 / 71 / 1.08 | 59.1 | 60.0 / 59.2 / 41.0 | 6.0% | natural (283s, x=169.8) |
+| Level 8-2 | Ch8 | bot | **47.4** (f5271–5507) | CPU | 20.6 / 0.2 / 102 / 1.05 | 59.7 | 60.0 / 59.7 / 50.9 | 1.5% | natural (572s, x=142.4) |
+| Level 8-1 | Ch8 | bot | **47.8** (f25953–26192) | CPU/Dual | 17.3 / 3.4 / 109 / 1.05 | 59.1 | 60.0 / 59.6 / 38.0 | 3.2% | forced (482s, x=207.2) |
+| Level 3-2 | Ch3 Squat | pilot | **51.9** (f3582–3841) | CPU/Dual | 16.7 / 2.3 / 61 / 0.92 | **54.6** | 59.9 / 51.3 / 29.9 | 16.9% | forced (302s, x=29.3) |
+| Level 5-5 | Ch5 Boss | pilot | **52.5** (f1541–1803) | CPU | 17.6 / 1.3 / 62 / 0.92 | 58.4 | 60.0 / 59.5 / 45.4 | 4.2% | natural (220s, x=24.4) |
+| Level 8-5* | Ch8 Boss | pilot | **12.6** (f21970–22032) | CPU | 79.4 / 0.0 / 151 / 3.00 | 39.0 | 53.5 / 23.1 / 13.1 | 54.4% | forced (545s, Stage 1 stall) |
+
+*\*In `Level 8-5`, real-time `-mrb-pilot` in god mode remained pinned by `BossWallRight` (`ctl=False grounded=False`) in Stage 1 for 9 minutes while Stage 1 kept spawning entities until CPU reached `79.4 ms` (`fixed_steps = 3.00`).*
+
+### Key Bottleneck Findings
+
+1. **`Level 3-1` (The Squat — #1 real gameplay bottleneck):** `37.2` mean / `39.2` p50 / `27.3` worst 5s (`98.1%` frames > 18 ms), 100% pure CPU-bound (`25.2 ms` p50 / `36.3 ms` worst 5s, `0.03 ms` GPU wait). Never included in the Phase 3 14-scene suite; carries 4 snow `ParticleSystem`s (`6,000` `maxParticles`, 50% more than `Level 3-2`).
+2. **`Level 4-1` (#1 GPU bottleneck):** `38.1` mean / `30.0` p50 / `30.6` worst 5s (`57.1%` frames > 18 ms), 100% GPU-bound (`23.2 ms` GPU wait, `9.2 ms` CPU). Never included in the Phase 3 suite; has two `ForcePixel` spotlights (`range = 60`) and two particle systems with no Vita scene policy.
+3. **`Level 3-2` (The Squat part 2):** Steady `53.6–55.2 fps` across every 1,000-frame bucket (`54.6` mean, `16.9%` > 18 ms, `15.6–17.3 ms` CPU + `1.2–2.5 ms` GPU wait); also impacted by `#55` re-enabling `RADICAL_SPRITE_RECT_MESH_OVER=64` after `#43` reverted it for `Level 3-2`/`4-4` fillrate regressions.
+4. **Remaining late-game dips (`7-3`, `6-3`, `8-3`, `6-2`, `2-2`, `8-2`, `5-5`):** All pure CPU-bound (`0.0–1.3 ms` GPU wait) during peak crowd/boss waves.
