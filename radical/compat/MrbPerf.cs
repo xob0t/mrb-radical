@@ -32,6 +32,12 @@
 //       PlayerScore.Update score/combo text & Hurry, FadeInOut.Update alpha, Canvas.sortingOrder,
 //       and UnityEngine.UI.CanvasScaler screen-unchanged guard.
 //     - MRB_PERF_AUDIO_IDLE: AudioSource pitch/volume write/read guards and GameManager.Update idle ambiances loop skip.
+//   - Late-game CPU cuts (all lossless, default ON, independently toggleable via env):
+//     - MRB_PERF_FDZ_IDLE: disable FallDetectionZone's trigger Collider2D while !can_hurt (re-enabled in HurtHard/Ejection).
+//     - MRB_PERF_HINT_IDLE: disable hidden PlayerHint BubbleHint LayoutGroup/Image/icon after its initial layout pass.
+//     - MRB_PERF_CORPSE_IDLE: skip stationary Corpse.FixedUpdate wall casts / writes once settled, and guard LateUpdate.
+//     - MRB_PERF_WEAPON_IDLE: use cached body_rigidbody2D in Weapon.CheckBottom, guard zero-velocity & unchanged-position
+//       writes in Weapon.CheckBottom/UpdateBoxes, and cache Character.FixedUpdate Impact1 child lookup.
 using System;
 using System.Collections.Generic;
 using System.Globalization;
@@ -122,6 +128,37 @@ namespace MrbRadical
         public int lastOrder;
     }
 
+    public struct MrbHintCache
+    {
+        public Image bubbleImg;
+        public LayoutGroup bubbleLayout;
+        public Image icon;
+        public byte cached;
+        public byte pendingDisable;
+    }
+
+    public struct MrbCorpseCache
+    {
+        public Transform selfTf;
+        public Transform groundTf;
+        public float posX;
+        public float posY;
+        public float posZ;
+        public float scaleX;
+        public float scaleY;
+        public float scaleZ;
+        public int lastOrder;
+        public byte settled;
+        public byte orderSet;
+        public byte scaleSet;
+    }
+
+    public struct MrbImpactCache
+    {
+        public Transform impact1;
+        public byte checkedFlag;
+    }
+
     public static partial class MrbPerf
     {
         static bool s_EnvInit;
@@ -142,6 +179,10 @@ namespace MrbRadical
         static bool s_AnimWrites = true;
         static bool s_UiGuards = true;
         static bool s_AudioIdle = true;
+        static bool s_FdzIdle = true;
+        static bool s_HintIdle = true;
+        static bool s_CorpseIdle = true;
+        static bool s_WeaponIdle = true;
         static readonly bool s_VitaFastBerserk = InitVitaFlag("MRB_VITA_FAST_BERSERK");
         static readonly bool s_VitaFastEndgame = InitVitaFlag("MRB_VITA_FAST_ENDGAME");
         static GlitchEffect s_SuppressedGlitch;
@@ -508,6 +549,10 @@ namespace MrbRadical
             s_AnimWrites = ReadBoolEnv("MRB_PERF_ANIM_WRITES", true);
             s_UiGuards = ReadBoolEnv("MRB_PERF_UI_GUARDS", true);
             s_AudioIdle = ReadBoolEnv("MRB_PERF_AUDIO_IDLE", true);
+            s_FdzIdle = ReadBoolEnv("MRB_PERF_FDZ_IDLE", true);
+            s_HintIdle = ReadBoolEnv("MRB_PERF_HINT_IDLE", true);
+            s_CorpseIdle = ReadBoolEnv("MRB_PERF_CORPSE_IDLE", true);
+            s_WeaponIdle = ReadBoolEnv("MRB_PERF_WEAPON_IDLE", true);
         }
 
         static bool ReadBoolEnv(string name, bool fallback)
@@ -1484,6 +1529,206 @@ namespace MrbRadical
             sr.sortingOrder = order;
             cache.lastOrder = order;
             cache.orderSet = 1;
+        }
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public static void SyncFdzCollider(Component self, ref Collider2D cachedCol, bool active)
+        {
+            if (!s_FdzIdle) return;
+            Collider2D col = cachedCol;
+            if (object.ReferenceEquals(col, null))
+            {
+                col = self.GetComponent<Collider2D>();
+                cachedCol = col;
+                if (object.ReferenceEquals(col, null)) return;
+            }
+            if (col.enabled != active) col.enabled = active;
+        }
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public static void SyncHintVisible(RectTransform bubble, Image icon, bool visible, ref MrbHintCache cache)
+        {
+            if (!s_HintIdle || bubble == null) return;
+            if (cache.cached == 0)
+            {
+                cache.bubbleImg = bubble.GetComponent<Image>();
+                cache.bubbleLayout = bubble.GetComponent<LayoutGroup>();
+                cache.cached = 1;
+            }
+            cache.icon = icon;
+            if (visible)
+            {
+                cache.pendingDisable = 0;
+                if (!object.ReferenceEquals(cache.bubbleLayout, null) && !cache.bubbleLayout.enabled)
+                    cache.bubbleLayout.enabled = true;
+                if (!object.ReferenceEquals(cache.bubbleImg, null) && !cache.bubbleImg.enabled)
+                    cache.bubbleImg.enabled = true;
+                if (icon != null && !icon.enabled)
+                    icon.enabled = true;
+            }
+            else
+            {
+                // Defer disabling LayoutGroup/Image/icon by two FixedUpdate ticks (~1-2 frames) so the
+                // natural CanvasUpdateRegistry layout pass (which reads Image as ILayoutElement) completes
+                // identically while canvas_group.alpha == 0 before idle frames skip layout and mesh rebuilds.
+                cache.pendingDisable = 2;
+            }
+        }
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public static void TickHintIdle(ref MrbHintCache cache)
+        {
+            if (cache.pendingDisable == 0) return;
+            if (--cache.pendingDisable > 0) return;
+            if (!s_HintIdle) return;
+            if (!object.ReferenceEquals(cache.bubbleLayout, null) && cache.bubbleLayout.enabled)
+                cache.bubbleLayout.enabled = false;
+            if (!object.ReferenceEquals(cache.bubbleImg, null) && cache.bubbleImg.enabled)
+                cache.bubbleImg.enabled = false;
+            if (!object.ReferenceEquals(cache.icon, null) && cache.icon.enabled)
+                cache.icon.enabled = false;
+        }
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public static void ResetCorpseCache(ref MrbCorpseCache cache)
+        {
+            cache.settled = 0;
+        }
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public static bool ShouldSkipCorpseFixed(bool ejected, float slideSpeed, Rigidbody2D groundBody,
+                                                 ref MrbCorpseCache cache)
+        {
+            if (!s_CorpseIdle || ejected || slideSpeed != 0f || groundBody == null)
+            {
+                cache.settled = 0;
+                return false;
+            }
+            if (cache.settled == 0) return false;
+            Transform gtf = cache.groundTf;
+            if (object.ReferenceEquals(gtf, null))
+            {
+                gtf = groundBody.transform;
+                cache.groundTf = gtf;
+            }
+            Vector3 gp = gtf.position;
+            if (FloatExactEqual(gp.x, cache.posX) && FloatExactEqual(gp.y, cache.posY) && FloatExactEqual(gp.z, cache.posZ))
+                return true;
+            cache.settled = 0;
+            return false;
+        }
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public static void MarkCorpseFixedDone(bool ejected, float slideSpeed, Rigidbody2D groundBody,
+                                               ref MrbCorpseCache cache)
+        {
+            if (!s_CorpseIdle || ejected || slideSpeed != 0f || groundBody == null)
+            {
+                cache.settled = 0;
+                return;
+            }
+            Transform gtf = cache.groundTf;
+            if (object.ReferenceEquals(gtf, null))
+            {
+                gtf = groundBody.transform;
+                cache.groundTf = gtf;
+            }
+            Vector3 gp = gtf.position;
+            cache.posX = gp.x;
+            cache.posY = gp.y;
+            cache.posZ = gp.z;
+            cache.settled = 1;
+        }
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public static void UpdateCorpseLate(Component self, SpriteRenderer sr, Rigidbody2D groundBody,
+                                            ref MrbCorpseCache cache)
+        {
+            if (!s_CorpseIdle)
+            {
+                sr.sortingOrder = (int)((0f - groundBody.transform.position.y) * 100f);
+                groundBody.transform.localScale = self.transform.localScale;
+                return;
+            }
+            Transform gtf = cache.groundTf;
+            if (object.ReferenceEquals(gtf, null))
+            {
+                gtf = groundBody.transform;
+                cache.groundTf = gtf;
+            }
+            Transform stf = cache.selfTf;
+            if (object.ReferenceEquals(stf, null))
+            {
+                stf = self.transform;
+                cache.selfTf = stf;
+            }
+            float gy = (cache.settled != 0) ? cache.posY : gtf.position.y;
+            int order = (int)((0f - gy) * 100f);
+            if (cache.orderSet == 0 || cache.lastOrder != order)
+            {
+                sr.sortingOrder = order;
+                cache.lastOrder = order;
+                cache.orderSet = 1;
+            }
+            Vector3 s = stf.localScale;
+            if (cache.scaleSet == 0 || !FloatExactEqual(cache.scaleX, s.x) ||
+                !FloatExactEqual(cache.scaleY, s.y) || !FloatExactEqual(cache.scaleZ, s.z))
+            {
+                gtf.localScale = s;
+                cache.scaleX = s.x;
+                cache.scaleY = s.y;
+                cache.scaleZ = s.z;
+                cache.scaleSet = 1;
+            }
+        }
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public static Rigidbody2D GetWeaponBodyRb(Component self, Rigidbody2D cached)
+        {
+            if (s_WeaponIdle && !object.ReferenceEquals(cached, null))
+                return cached;
+            return self.GetComponent<Rigidbody2D>();
+        }
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public static void SetBodyPositionIfChanged(Transform tf, Vector3 pos)
+        {
+            if (!s_WeaponIdle)
+            {
+                tf.position = pos;
+                return;
+            }
+            Vector3 cur = tf.position;
+            if (FloatExactEqual(cur.x, pos.x) && FloatExactEqual(cur.y, pos.y) && FloatExactEqual(cur.z, pos.z))
+                return;
+            tf.position = pos;
+        }
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public static void ZeroVelocityIfMoving(Rigidbody2D rb, Vector2 zero)
+        {
+            if (!s_WeaponIdle)
+            {
+                rb.linearVelocity = zero;
+                return;
+            }
+            Vector2 v = rb.linearVelocity;
+            if (FloatExactEqual(v.x, zero.x) && FloatExactEqual(v.y, zero.y))
+                return;
+            rb.linearVelocity = zero;
+        }
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public static Transform GetCachedImpact1(Component self, ref MrbImpactCache cache)
+        {
+            if (!s_WeaponIdle)
+                return self.transform.Find("Impact1");
+            if (cache.checkedFlag == 0)
+            {
+                cache.impact1 = self.transform.Find("Impact1");
+                cache.checkedFlag = 1;
+            }
+            return cache.impact1;
         }
 
         // Mirrors GlitchEffect.OnRenderImage's timer updates (in-place on GlitchEffect's own fields) and

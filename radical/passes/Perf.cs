@@ -26,6 +26,11 @@
 //       PlayerScore.Update score/combo text & Hurry, FadeInOut.Update alpha, Canvas.sortingOrder,
 //       and UnityEngine.UI.CanvasScaler screen-unchanged guard.
 //     - MRB_PERF_AUDIO_IDLE: AudioSource pitch/volume guards and GameManager.Update idle ambiances loop skip.
+//   - Late-game lossless CPU cuts (independently toggleable at runtime via MRB_PERF_* env vars):
+//     - MRB_PERF_FDZ_IDLE: FallDetectionZone Collider2D disabled while !can_hurt.
+//     - MRB_PERF_HINT_IDLE: PlayerHint hidden BubbleHint LayoutGroup/Image/icon guard.
+//     - MRB_PERF_CORPSE_IDLE: settled Corpse.FixedUpdate skip + guarded LateUpdate sortingOrder/localScale.
+//     - MRB_PERF_WEAPON_IDLE: Weapon.CheckBottom/UpdateBoxes guards + Character.FixedUpdate Impact1 cache.
 using System;
 using System.Collections.Generic;
 using System.Linq;
@@ -100,6 +105,10 @@ static class Perf
         n += HookEndGameEffects(module, perfType, changed, log, errors);
         n += HookNeutralRgbSplit(module, perfType, changed, log, errors);
         n += HookBossBubbleFast(module, perfType, scope, changed, log, errors);
+        n += HookFdzIdle(module, perfType, changed, log, errors);
+        n += HookHintIdle(module, perfType, scope, changed, log, errors);
+        n += HookCorpseIdle(module, perfType, scope, changed, log, errors);
+        n += HookWeaponAndImpactIdle(module, perfType, scope, changed, log, errors);
 
         PlatformStubs.CheckStacks(changed, "perf", errors);
         return n;
@@ -3570,6 +3579,439 @@ static class Perf
 
         log.Add("perf boss bubble: BossBubble.Update/LateUpdate fast path with cached Transform, one-time rotation, and sortingOrder guard");
         return 4;
+    }
+
+    static int HookFdzIdle(ModuleDefinition module, TypeReference perfType,
+                           HashSet<MethodDefinition> changed, List<string> log, List<string> errors)
+    {
+        TypeDefinition fdz = module.GetType("FallDetectionZone");
+        if (fdz == null)
+        {
+            errors.Add("perf fdz idle: NO MATCH (FallDetectionZone)");
+            return 0;
+        }
+        FieldDefinition fCanHurt = fdz.Fields.SingleOrDefault(f => f.Name == "can_hurt");
+        MethodDefinition mAwake = fdz.Methods.SingleOrDefault(m => m.Name == "Awake" && !m.HasParameters && m.HasBody);
+        MethodDefinition mHurtHard = fdz.Methods.SingleOrDefault(m => m.Name == "HurtHard" && m.Parameters.Count == 1 && m.HasBody);
+        MethodDefinition mEjection = fdz.Methods.SingleOrDefault(m => m.Name == "Ejection" && m.Parameters.Count == 1 && m.HasBody);
+        MethodDefinition mLand = fdz.Methods.SingleOrDefault(m => m.Name == "Land" && !m.HasParameters && m.HasBody);
+        MethodDefinition mStay = fdz.Methods.SingleOrDefault(m => m.Name == "OnTriggerStay2D" && m.Parameters.Count == 1);
+        if (fCanHurt == null || mAwake == null || mHurtHard == null || mEjection == null || mLand == null || mStay == null)
+        {
+            errors.Add("perf fdz idle: missing expected fields/methods on FallDetectionZone");
+            return 0;
+        }
+
+        TypeReference col2dType = mStay.Parameters[0].ParameterType;
+        TypeReference compType = null;
+        foreach (Instruction ins in mAwake.Body.Instructions)
+        {
+            if (IsCall(ins, "UnityEngine.Transform UnityEngine.Component::get_transform()"))
+            {
+                compType = ((MethodReference)ins.Operand).DeclaringType;
+                break;
+            }
+        }
+        if (compType == null)
+        {
+            errors.Add("perf fdz idle: failed to resolve UnityEngine.Component type");
+            return 0;
+        }
+
+        var colField = new FieldDefinition("__mrb_fdz_col", FieldAttributes.Private, col2dType);
+        fdz.Fields.Add(colField);
+
+        var syncRef = new MethodReference("SyncFdzCollider", module.TypeSystem.Void, perfType) { HasThis = false };
+        syncRef.Parameters.Add(new ParameterDefinition(compType));
+        syncRef.Parameters.Add(new ParameterDefinition(new ByReferenceType(col2dType)));
+        syncRef.Parameters.Add(new ParameterDefinition(module.TypeSystem.Boolean));
+
+        int hooks = 0;
+        foreach (MethodDefinition m in new[] { mAwake, mHurtHard, mEjection, mLand })
+        {
+            Repairs.Cleanup.LongBranches(m.Body);
+            ILProcessor il = m.Body.GetILProcessor();
+            var rets = m.Body.Instructions.Where(x => x.OpCode == OpCodes.Ret).ToList();
+            foreach (Instruction ret in rets)
+            {
+                var added = new[]
+                {
+                    il.Create(OpCodes.Ldarg_0),
+                    il.Create(OpCodes.Ldarg_0),
+                    il.Create(OpCodes.Ldflda, colField),
+                    il.Create(OpCodes.Ldarg_0),
+                    il.Create(OpCodes.Ldfld, fCanHurt),
+                    il.Create(OpCodes.Call, syncRef),
+                };
+                foreach (Instruction ins in added) il.InsertBefore(ret, ins);
+                Retarget(m.Body, ret, added[0]);
+                hooks++;
+            }
+            changed.Add(m);
+        }
+        log.Add("perf fdz idle: FallDetectionZone collider sync on Awake/HurtHard/Ejection/Land (" + hooks + " exit sites)");
+        return hooks;
+    }
+
+    static int HookHintIdle(ModuleDefinition module, TypeReference perfType, AssemblyNameReference scope,
+                            HashSet<MethodDefinition> changed, List<string> log, List<string> errors)
+    {
+        TypeDefinition ph = module.GetType("PlayerHint");
+        if (ph == null)
+        {
+            errors.Add("perf hint idle: NO MATCH (PlayerHint)");
+            return 0;
+        }
+        FieldDefinition fBubble = ph.Fields.SingleOrDefault(f => f.Name == "bubble");
+        FieldDefinition fIcon = ph.Fields.SingleOrDefault(f => f.Name == "icon");
+        MethodDefinition mSetVis = ph.Methods.SingleOrDefault(m => m.Name == "SetVisible" && m.Parameters.Count == 1 && m.HasBody);
+        MethodDefinition mFixed = ph.Methods.SingleOrDefault(m => m.Name == "FixedUpdate" && !m.HasParameters && m.HasBody);
+        if (fBubble == null || fIcon == null || mSetVis == null || mFixed == null)
+        {
+            errors.Add("perf hint idle: missing expected fields/methods on PlayerHint");
+            return 0;
+        }
+
+        var cacheType = new TypeReference(Compat, "MrbHintCache", module, scope) { IsValueType = true };
+        var cacheField = new FieldDefinition("__mrb_hint_cache", FieldAttributes.Private, cacheType);
+        ph.Fields.Add(cacheField);
+        var cacheByRef = new ByReferenceType(cacheType);
+
+        var syncRef = new MethodReference("SyncHintVisible", module.TypeSystem.Void, perfType) { HasThis = false };
+        syncRef.Parameters.Add(new ParameterDefinition(fBubble.FieldType));
+        syncRef.Parameters.Add(new ParameterDefinition(fIcon.FieldType));
+        syncRef.Parameters.Add(new ParameterDefinition(module.TypeSystem.Boolean));
+        syncRef.Parameters.Add(new ParameterDefinition(cacheByRef));
+
+        Repairs.Cleanup.LongBranches(mSetVis.Body);
+        ILProcessor il = mSetVis.Body.GetILProcessor();
+        var rets = mSetVis.Body.Instructions.Where(x => x.OpCode == OpCodes.Ret).ToList();
+        int hooks = 0;
+        foreach (Instruction ret in rets)
+        {
+            var added = new[]
+            {
+                il.Create(OpCodes.Ldarg_0),
+                il.Create(OpCodes.Ldfld, fBubble),
+                il.Create(OpCodes.Ldarg_0),
+                il.Create(OpCodes.Ldfld, fIcon),
+                il.Create(OpCodes.Ldarg_1),
+                il.Create(OpCodes.Ldarg_0),
+                il.Create(OpCodes.Ldflda, cacheField),
+                il.Create(OpCodes.Call, syncRef),
+            };
+            foreach (Instruction ins in added) il.InsertBefore(ret, ins);
+            Retarget(mSetVis.Body, ret, added[0]);
+            hooks++;
+        }
+        changed.Add(mSetVis);
+
+        var tickRef = new MethodReference("TickHintIdle", module.TypeSystem.Void, perfType) { HasThis = false };
+        tickRef.Parameters.Add(new ParameterDefinition(cacheByRef));
+        Repairs.Cleanup.LongBranches(mFixed.Body);
+        ILProcessor fil = mFixed.Body.GetILProcessor();
+        Instruction first = mFixed.Body.Instructions[0];
+        var fAdded = new[]
+        {
+            fil.Create(OpCodes.Ldarg_0),
+            fil.Create(OpCodes.Ldflda, cacheField),
+            fil.Create(OpCodes.Call, tickRef),
+        };
+        foreach (Instruction ins in fAdded) fil.InsertBefore(first, ins);
+        changed.Add(mFixed);
+        hooks++;
+
+        log.Add("perf hint idle: PlayerHint.SetVisible/FixedUpdate guards BubbleHint LayoutGroup/Image/icon (" + hooks + " sites)");
+        return hooks;
+    }
+
+    static int HookCorpseIdle(ModuleDefinition module, TypeReference perfType, AssemblyNameReference scope,
+                              HashSet<MethodDefinition> changed, List<string> log, List<string> errors)
+    {
+        TypeDefinition cp = module.GetType("Corpse");
+        if (cp == null)
+        {
+            errors.Add("perf corpse idle: NO MATCH (Corpse)");
+            return 0;
+        }
+        FieldDefinition fEjected = cp.Fields.SingleOrDefault(f => f.Name == "ejected");
+        FieldDefinition fSlide = cp.Fields.SingleOrDefault(f => f.Name == "slide_speed");
+        FieldDefinition fGround = cp.Fields.SingleOrDefault(f => f.Name == "ground_body");
+        FieldDefinition fSr = cp.Fields.SingleOrDefault(f => f.Name == "sprite_renderer");
+        MethodDefinition mFixed = cp.Methods.SingleOrDefault(m => m.Name == "FixedUpdate" && !m.HasParameters && m.HasBody);
+        MethodDefinition mLate = cp.Methods.SingleOrDefault(m => m.Name == "LateUpdate" && !m.HasParameters && m.HasBody);
+        MethodDefinition mEject = cp.Methods.SingleOrDefault(m => m.Name == "Eject" && m.Parameters.Count == 1 && m.HasBody);
+        MethodDefinition mLand = cp.Methods.SingleOrDefault(m => m.Name == "Land" && !m.HasParameters && m.HasBody);
+        if (fEjected == null || fSlide == null || fGround == null || fSr == null ||
+            mFixed == null || mLate == null || mEject == null || mLand == null)
+        {
+            errors.Add("perf corpse idle: missing expected fields/methods on Corpse");
+            return 0;
+        }
+
+        TypeReference compType = null;
+        foreach (Instruction ins in mLate.Body.Instructions)
+        {
+            if (IsCall(ins, "UnityEngine.Transform UnityEngine.Component::get_transform()"))
+            {
+                compType = ((MethodReference)ins.Operand).DeclaringType;
+                break;
+            }
+        }
+        if (compType == null)
+        {
+            errors.Add("perf corpse idle: failed to resolve UnityEngine.Component type");
+            return 0;
+        }
+
+        var cacheType = new TypeReference(Compat, "MrbCorpseCache", module, scope) { IsValueType = true };
+        var cacheField = new FieldDefinition("__mrb_corpse_cache", FieldAttributes.Private, cacheType);
+        cp.Fields.Add(cacheField);
+        var cacheByRef = new ByReferenceType(cacheType);
+
+        var resetRef = new MethodReference("ResetCorpseCache", module.TypeSystem.Void, perfType) { HasThis = false };
+        resetRef.Parameters.Add(new ParameterDefinition(cacheByRef));
+        foreach (MethodDefinition rm in new[] { mEject, mLand })
+        {
+            Repairs.Cleanup.LongBranches(rm.Body);
+            ILProcessor il = rm.Body.GetILProcessor();
+            var rets = rm.Body.Instructions.Where(x => x.OpCode == OpCodes.Ret).ToList();
+            foreach (Instruction ret in rets)
+            {
+                var added = new[]
+                {
+                    il.Create(OpCodes.Ldarg_0),
+                    il.Create(OpCodes.Ldflda, cacheField),
+                    il.Create(OpCodes.Call, resetRef),
+                };
+                foreach (Instruction ins in added) il.InsertBefore(ret, ins);
+                Retarget(rm.Body, ret, added[0]);
+            }
+            changed.Add(rm);
+        }
+
+        // Corpse.FixedUpdate: early-return when settled at rest, mark settled on exit.
+        {
+            var skipRef = new MethodReference("ShouldSkipCorpseFixed", module.TypeSystem.Boolean, perfType) { HasThis = false };
+            skipRef.Parameters.Add(new ParameterDefinition(module.TypeSystem.Boolean));
+            skipRef.Parameters.Add(new ParameterDefinition(module.TypeSystem.Single));
+            skipRef.Parameters.Add(new ParameterDefinition(fGround.FieldType));
+            skipRef.Parameters.Add(new ParameterDefinition(cacheByRef));
+
+            var markRef = new MethodReference("MarkCorpseFixedDone", module.TypeSystem.Void, perfType) { HasThis = false };
+            markRef.Parameters.Add(new ParameterDefinition(module.TypeSystem.Boolean));
+            markRef.Parameters.Add(new ParameterDefinition(module.TypeSystem.Single));
+            markRef.Parameters.Add(new ParameterDefinition(fGround.FieldType));
+            markRef.Parameters.Add(new ParameterDefinition(cacheByRef));
+
+            Repairs.Cleanup.LongBranches(mFixed.Body);
+            ILProcessor il = mFixed.Body.GetILProcessor();
+            var origRets = mFixed.Body.Instructions.Where(x => x.OpCode == OpCodes.Ret).ToList();
+            foreach (Instruction ret in origRets)
+            {
+                var added = new[]
+                {
+                    il.Create(OpCodes.Ldarg_0),
+                    il.Create(OpCodes.Ldfld, fEjected),
+                    il.Create(OpCodes.Ldarg_0),
+                    il.Create(OpCodes.Ldfld, fSlide),
+                    il.Create(OpCodes.Ldarg_0),
+                    il.Create(OpCodes.Ldfld, fGround),
+                    il.Create(OpCodes.Ldarg_0),
+                    il.Create(OpCodes.Ldflda, cacheField),
+                    il.Create(OpCodes.Call, markRef),
+                };
+                foreach (Instruction ins in added) il.InsertBefore(ret, ins);
+                Retarget(mFixed.Body, ret, added[0]);
+            }
+
+            Instruction origFirst = mFixed.Body.Instructions[0];
+            var entry = new[]
+            {
+                il.Create(OpCodes.Ldarg_0),
+                il.Create(OpCodes.Ldfld, fEjected),
+                il.Create(OpCodes.Ldarg_0),
+                il.Create(OpCodes.Ldfld, fSlide),
+                il.Create(OpCodes.Ldarg_0),
+                il.Create(OpCodes.Ldfld, fGround),
+                il.Create(OpCodes.Ldarg_0),
+                il.Create(OpCodes.Ldflda, cacheField),
+                il.Create(OpCodes.Call, skipRef),
+                il.Create(OpCodes.Brfalse, origFirst),
+                il.Create(OpCodes.Ret),
+            };
+            foreach (Instruction ins in entry) il.InsertBefore(origFirst, ins);
+            changed.Add(mFixed);
+        }
+
+        // Corpse.LateUpdate: replace with guarded sortingOrder + localScale sync.
+        {
+            var lateRef = new MethodReference("UpdateCorpseLate", module.TypeSystem.Void, perfType) { HasThis = false };
+            lateRef.Parameters.Add(new ParameterDefinition(compType));
+            lateRef.Parameters.Add(new ParameterDefinition(fSr.FieldType));
+            lateRef.Parameters.Add(new ParameterDefinition(fGround.FieldType));
+            lateRef.Parameters.Add(new ParameterDefinition(cacheByRef));
+
+            mLate.Body.Instructions.Clear();
+            mLate.Body.Variables.Clear();
+            mLate.Body.ExceptionHandlers.Clear();
+            ILProcessor il = mLate.Body.GetILProcessor();
+            il.Append(il.Create(OpCodes.Ldarg_0));
+            il.Append(il.Create(OpCodes.Ldarg_0)); il.Append(il.Create(OpCodes.Ldfld, fSr));
+            il.Append(il.Create(OpCodes.Ldarg_0)); il.Append(il.Create(OpCodes.Ldfld, fGround));
+            il.Append(il.Create(OpCodes.Ldarg_0)); il.Append(il.Create(OpCodes.Ldflda, cacheField));
+            il.Append(il.Create(OpCodes.Call, lateRef));
+            il.Append(il.Create(OpCodes.Ret));
+            changed.Add(mLate);
+        }
+
+        log.Add("perf corpse idle: Corpse.FixedUpdate settled skip + Corpse.LateUpdate guarded sortingOrder/localScale");
+        return 4;
+    }
+
+    static int HookWeaponAndImpactIdle(ModuleDefinition module, TypeReference perfType, AssemblyNameReference scope,
+                                       HashSet<MethodDefinition> changed, List<string> log, List<string> errors)
+    {
+        int total = 0;
+
+        // 1. Weapon.CheckBottom: replace GetComponent<Rigidbody2D>() with body_rigidbody2D, guard zero-velocity writes.
+        TypeDefinition wp = module.GetType("Weapon");
+        FieldDefinition fBodyRb = wp == null ? null : wp.Fields.SingleOrDefault(f => f.Name == "body_rigidbody2D");
+        MethodDefinition mCheckBottom = wp == null ? null : wp.Methods.SingleOrDefault(m => m.Name == "CheckBottom" && !m.HasParameters && m.HasBody);
+        MethodDefinition mUpdateBoxes = wp == null ? null : wp.Methods.SingleOrDefault(m => m.Name == "UpdateBoxes" && !m.HasParameters && m.HasBody);
+        if (wp == null || fBodyRb == null || mCheckBottom == null || mUpdateBoxes == null)
+        {
+            errors.Add("perf weapon idle: NO MATCH (Weapon.CheckBottom/UpdateBoxes/body_rigidbody2D)");
+            return 0;
+        }
+
+        {
+            Repairs.Cleanup.LongBranches(mCheckBottom.Body);
+            ILProcessor il = mCheckBottom.Body.GetILProcessor();
+            int rbGets = 0;
+            int velZeros = 0;
+            MethodReference getBodyRef = null;
+            MethodReference zeroVelRef = null;
+
+            var insList = mCheckBottom.Body.Instructions.ToList();
+            foreach (Instruction ins in insList)
+            {
+                var gim = ins.Operand as GenericInstanceMethod;
+                if ((ins.OpCode == OpCodes.Call || ins.OpCode == OpCodes.Callvirt) && gim != null &&
+                    gim.ElementMethod.Name == "GetComponent" && gim.GenericArguments.Count == 1 &&
+                    gim.GenericArguments[0].FullName == "UnityEngine.Rigidbody2D")
+                {
+                    if (getBodyRef == null)
+                    {
+                        getBodyRef = new MethodReference("GetWeaponBodyRb", fBodyRb.FieldType, perfType) { HasThis = false };
+                        getBodyRef.Parameters.Add(new ParameterDefinition(gim.DeclaringType));
+                        getBodyRef.Parameters.Add(new ParameterDefinition(fBodyRb.FieldType));
+                    }
+                    // Stack already has receiver (this); push cached body_rigidbody2D and call helper.
+                    Instruction ldThis = il.Create(OpCodes.Ldarg_0);
+                    Instruction ldCached = il.Create(OpCodes.Ldfld, fBodyRb);
+                    il.InsertBefore(ins, ldThis);
+                    il.InsertBefore(ins, ldCached);
+                    ins.OpCode = OpCodes.Call;
+                    ins.Operand = getBodyRef;
+                    rbGets++;
+                    changed.Add(mCheckBottom);
+                    continue;
+                }
+                if ((IsCall(ins, "System.Void UnityEngine.Rigidbody2D::set_velocity(UnityEngine.Vector2)") ||
+                     IsCall(ins, "System.Void UnityEngine.Rigidbody2D::set_linearVelocity(UnityEngine.Vector2)")) &&
+                    IsCall(ins.Previous, "UnityEngine.Vector2 UnityEngine.Vector2::get_zero()"))
+                {
+                    var mr = (MethodReference)ins.Operand;
+                    if (zeroVelRef == null)
+                    {
+                        zeroVelRef = new MethodReference("ZeroVelocityIfMoving", module.TypeSystem.Void, perfType) { HasThis = false };
+                        zeroVelRef.Parameters.Add(new ParameterDefinition(mr.DeclaringType));
+                        zeroVelRef.Parameters.Add(new ParameterDefinition(mr.Parameters[0].ParameterType));
+                    }
+                    ins.OpCode = OpCodes.Call;
+                    ins.Operand = zeroVelRef;
+                    velZeros++;
+                    changed.Add(mCheckBottom);
+                }
+            }
+            if (rbGets != 1 || velZeros != 3)
+                errors.Add("perf weapon idle: CheckBottom expected 1 GetComponent<Rigidbody2D> + 3 zero-vel writes, found " + rbGets + " + " + velZeros);
+            total += rbGets + velZeros;
+        }
+
+        // 2. Weapon.UpdateBoxes: guard Transform.set_position writes when unchanged.
+        {
+            int posGuards = 0;
+            MethodReference setPosRef = null;
+            foreach (Instruction ins in mUpdateBoxes.Body.Instructions)
+            {
+                if (!IsCall(ins, "System.Void UnityEngine.Transform::set_position(UnityEngine.Vector3)")) continue;
+                var mr = (MethodReference)ins.Operand;
+                if (setPosRef == null)
+                {
+                    setPosRef = new MethodReference("SetBodyPositionIfChanged", module.TypeSystem.Void, perfType) { HasThis = false };
+                    setPosRef.Parameters.Add(new ParameterDefinition(mr.DeclaringType));
+                    setPosRef.Parameters.Add(new ParameterDefinition(mr.Parameters[0].ParameterType));
+                }
+                ins.OpCode = OpCodes.Call;
+                ins.Operand = setPosRef;
+                posGuards++;
+                changed.Add(mUpdateBoxes);
+            }
+            if (posGuards != 3)
+                errors.Add("perf weapon idle: UpdateBoxes expected 3 set_position calls, found " + posGuards);
+            total += posGuards;
+        }
+
+        // 3. Character.FixedUpdate: cache base.transform.FindChild("Impact1").
+        TypeDefinition ch = module.GetType("Character");
+        MethodDefinition mChFixed = ch == null ? null : ch.Methods.SingleOrDefault(m => m.Name == "FixedUpdate" && !m.HasParameters && m.HasBody);
+        if (ch == null || mChFixed == null)
+        {
+            errors.Add("perf weapon idle: NO MATCH (Character.FixedUpdate)");
+            return total;
+        }
+        {
+            var impactCacheType = new TypeReference(Compat, "MrbImpactCache", module, scope) { IsValueType = true };
+            var impactField = new FieldDefinition("__mrb_impact_cache", FieldAttributes.Private, impactCacheType);
+            ch.Fields.Add(impactField);
+
+            Repairs.Cleanup.LongBranches(mChFixed.Body);
+            var ins = mChFixed.Body.Instructions;
+            int impactHits = 0;
+            MethodReference getImpactRef = null;
+            for (int i = 0; i + 3 < ins.Count; i++)
+            {
+                if (ins[i].OpCode != OpCodes.Ldarg_0) continue;
+                if (!IsCall(ins[i + 1], "UnityEngine.Transform UnityEngine.Component::get_transform()")) continue;
+                if (ins[i + 2].OpCode != OpCodes.Ldstr || (string)ins[i + 2].Operand != "Impact1") continue;
+                if (!IsCall(ins[i + 3], "UnityEngine.Transform UnityEngine.Transform::FindChild(System.String)") &&
+                    !IsCall(ins[i + 3], "UnityEngine.Transform UnityEngine.Transform::Find(System.String)")) continue;
+
+                if (getImpactRef == null)
+                {
+                    var getTfMr = (MethodReference)ins[i + 1].Operand;
+                    getImpactRef = new MethodReference("GetCachedImpact1", getTfMr.ReturnType, perfType) { HasThis = false };
+                    getImpactRef.Parameters.Add(new ParameterDefinition(getTfMr.DeclaringType));
+                    getImpactRef.Parameters.Add(new ParameterDefinition(new ByReferenceType(impactCacheType)));
+                }
+                ins[i + 1].OpCode = OpCodes.Ldarg_0;
+                ins[i + 1].Operand = null;
+                ins[i + 2].OpCode = OpCodes.Ldflda;
+                ins[i + 2].Operand = impactField;
+                ins[i + 3].OpCode = OpCodes.Call;
+                ins[i + 3].Operand = getImpactRef;
+                impactHits++;
+                changed.Add(mChFixed);
+            }
+            if (impactHits < 1)
+                errors.Add("perf weapon idle: expected >=1 FindChild(\"Impact1\") in Character.FixedUpdate, found " + impactHits);
+            total += impactHits;
+            log.Add("perf weapon idle: Weapon.CheckBottom/UpdateBoxes + Character.FixedUpdate Impact1 cache (" + impactHits + " sites)");
+        }
+
+        return total;
     }
 
     static void Retarget(MethodBody body, Instruction oldTarget, Instruction newTarget, Instruction except = null)
