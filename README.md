@@ -30,7 +30,7 @@ GitHub Pages fetches and SHA-256/manifest-verifies `mrb-web-base.tar.gz` from [G
   - Native Vita controls: left/right front touch for Heal/Berserk, configurable rear-touch Taunt (with deadzone option in Settings) plus `SELECT` fallback, and Vita-native in-game prompt icons.
   - Auto-generated LiveArea artwork (`tools/mrb_livearea.py`) and 34 native PS Vita trophies (`MRBR00001_00`: 1 Platinum, 5 Gold, 9 Silver, 19 Bronze; see [docs/trophies.md](docs/trophies.md)).
 - **PS Vita requirements:** HENkaku or Ensō and VitaShell. Precompiled Cg shaders ship inside the VPK (`shader-cache.bin`), so **`libshacccg.suprx`, `kubridge`, and `FdFix` are not required**. On retail firmware, install **NoTrpDrm** under `*main` in `ur0:tai/config.txt` if you want native PS Vita trophy popups (without it, gameplay continues unaffected).
-- **PS Vita performance:** Runs at **mostly 60 fps** on real PS Vita hardware, with dips in some heavy scenes (spotlight-dense rooms and large crowds). See [docs/vita-perf.md](docs/vita-perf.md) for hardware measurements and optimization notes.
+- **PS Vita performance:** Runs at **60 fps across the full game** on real PS Vita hardware (444/222 MHz, real-time stepping across all 46 playable scenes: `59.9–60.0 fps` median across all scenes, `44 / 45` real-gameplay scenes sustaining 60 fps throughout with `0` shader misses and `0.0 MiB` texture spill; only `Level 7-3`'s heaviest boss crowd wave briefly dips to ~`50 fps`). See [docs/vita-perf.md](docs/vita-perf.md) for full 46-scene hardware measurements and optimization notes.
 
 ## Building from source
 
