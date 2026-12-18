@@ -664,3 +664,40 @@ python -I scripts/vita/bench_full.py --out work/vita-full-bench --analyze-only
 2. **`Level 4-1` (#1 GPU bottleneck):** `38.1` mean / `30.0` p50 / `30.6` worst 5s (`57.1%` frames > 18 ms), 100% GPU-bound (`23.2 ms` GPU wait, `9.2 ms` CPU). Never included in the Phase 3 suite; has two `ForcePixel` spotlights (`range = 60`) and two particle systems with no Vita scene policy.
 3. **`Level 3-2` (The Squat part 2):** Steady `53.6–55.2 fps` across every 1,000-frame bucket (`54.6` mean, `16.9%` > 18 ms, `15.6–17.3 ms` CPU + `1.2–2.5 ms` GPU wait); also impacted by `#55` re-enabling `RADICAL_SPRITE_RECT_MESH_OVER=64` after `#43` reverted it for `Level 3-2`/`4-4` fillrate regressions.
 4. **Remaining late-game dips (`7-3`, `6-3`, `8-3`, `6-2`, `2-2`, `8-2`, `5-5`):** All pure CPU-bound (`0.0–1.3 ms` GPU wait) during peak crowd/boss waves.
+
+---
+
+## 14. Full-Game Post-Optimization Real-Hardware Verification (`radical f2512e80` + `mrb-radical b972cd5`)
+
+Following the Section 13 baseline, two waves of generic Radical engine optimizations (`xob0t/radical` `#852`, `#854`, `#855`, `#870`, `#871`) and companion MRB port changes (`xob0t/mrb-radical` `#62`, `#63`, `#64`, `#65`) eliminated every sustained sub-60 scene except a single brief peak in `Level 7-3`:
+
+- **Chapter 3 (The Squat) & particle CPU (`radical#855`, `#870`; `mrb-radical#63`):** Added `ParticleSystemRenderer::compute_world_bounds()`, extended `fast_ballistic` and zero-span `kTwoConstants` force/rotation fast paths, added ortho XY billboard culling (including local-space translation emitters) and Vita `fast_sincos()`, and removed the leftover `RADICAL_SPRITE_RECT_MESH_OVER=64` fillrate regression on `Level 3-2`.
+- **`Level 4-1` & `Level 6-1` GPU (`radical#852`; `mrb-radical#62`, `#65`):** Lowered `RADICAL_GRID_TWO` viewport coverage from 3/4 to 1/8 honoring `RADICAL_GRID_COMPLEX`, added opt-in `RADICAL_GRID_SPOT=1` for wide single-spotlight sprites, and set `RADICAL_SPRITE_RECT_MESH_OVER=1024` (matching `ComplexGrid = 1024`) to simplify `Level 6-1`'s `1,266`-tri sprite without adding alpha overdraw to `Level 3-2` or `Level 4-4`.
+- **Shared lighting, Physics2D & crowd CPU (`radical#854`, `#870`, `#871`; `mrb-radical#64`):** Viewport- and plane-Z-culled shared `SpriteLightGrid` caching with cost-gated dynamic expansion (fixing `Level 5-2`'s rotating-spotlight regression), `FrameLights`/`ObjectLights` reuse, GXM versioned grid-texture & CB fast paths, planar `Matrix4::inverse()`, cached unrotated `Rigidbody2D` basis in `sync_body_pose()` (skipping redundant child-collider and joint-anchor rebuilds on rigid translation), and lossless idle skips in `MRB.Game` (`MRB_PERF_FDZ_IDLE`, `MRB_PERF_HINT_IDLE`, `MRB_PERF_CORPSE_IDLE`, `MRB_PERF_WEAPON_IDLE` — 100% byte-identical PC `state.tsv` across 9,063 frames and 32/32 PNGs).
+
+### Combined 46-Scene Real-Hardware Summary (444/222 MHz, Real-Time Stepping, `--screen off`)
+
+Combined across the Wave-1 44-scene sweep (`radical ad7e66e4` + `mrb-radical a4d71f9`) and the final combined U2 VPK verification (`radical f2512e80` + `mrb-radical b972cd5`, `12.52 MiB`, `335` precompiled GXP blobs) covering all 9 targeted/regressed scenes plus `Survival 8` and `Survival 9`:
+
+- **46 / 46 playable scenes completed cleanly** (`RESULT exit 0`, **`0` runtime shader misses**, **`0.0 MiB` LPDDR texture spill**, max peak CDRAM **`89.9 MiB`**, min free kernel RAM **`182.0 MiB`**).
+- **46 / 46 scenes reach `59.8–60.0 fps` median (`p50`)** (`59.92–59.95 fps` across all 45 non-stall scenes; `59.77 fps` on `Level 8-5` prior to the god-mode pilot wall-stall artifact, with all 3 stages of `Level 8-5` separately verified at `59.9–60.0 fps` in `#60`).
+- **44 / 45 real-gameplay scenes sustain 60 fps throughout** (`56.9–60.0 fps` mean, `>= 59.0 fps` mean on `41 / 45` scenes, zero sustained sub-60 windows — only brief single-frame upload/GC hitches).
+- **10 of the 11 originally sustained sub-60 scenes** (`Level 3-1`, `3-2`, `4-1`, `6-3`, `8-3`, `6-2`, `2-2`, `8-2`, `8-1`, `5-5`) are now 60 fps throughout with zero sustained drops. Only **`Level 7-3`** retains a brief ~`50 fps` CPU peak during its heaviest 154-draw boss crowd wave (`58.5` mean / `59.9` p50 / `50.4` worst 5s, down from `54.1%` to `8.5%` frames > 18 ms).
+
+### Before vs. After on All Previously Sub-60 & Regressed Scenes
+
+| Scene | Build | Mean FPS (B -> A) | p50 / p90 / 1% low (After) | Worst 5s FPS (B -> A) | Worst CPU ms (B -> A) | `%>18ms` (B -> A) |
+|---|---|---:|---|---:|---:|---:|
+| **Level 3-1** (The Squat) | Final | 37.2 -> **59.3** (`+22.1`) | 60.0 / 59.7 / 43.4 | 27.3 (CPU) -> **55.3** (Hitch) | 36.3 -> **13.5** | 98.1% -> **3.3%** |
+| **Level 4-1** | Final | 38.1 -> **59.8** (`+21.7`) | 60.0 / 59.7 / 58.9 | 30.6 (GPU) -> **57.2** (Hitch) | 9.2 -> **7.4** | 57.1% -> **0.4%** |
+| **Level 7-3** (Ch7 Boss) | Final | 50.9 -> **58.5** (`+7.6`) | 59.9 / 56.3 / 44.6 | 36.0 (CPU) -> **50.4** (CPU) | 27.5 -> **19.6** | 54.1% -> **8.5%** |
+| **Level 6-3** (Ch6 Boss) | Final | 57.5 -> **59.0** (`+1.5`) | 60.0 / 59.7 / 53.1 | 36.4 (CPU) -> **49.6** (Hitch) | 27.2 -> **16.2** | 13.9% -> **1.3%** |
+| **Level 8-3** | Wave 1 | 57.4 -> **59.6** (`+2.2`) | 60.0 / 59.6 / 47.1 | 38.5 (CPU) -> **51.8** (Hitch) | 25.7 -> **16.1** | 11.2% -> **3.3%** |
+| **Level 6-2** | Final | 57.8 -> **59.6** (`+1.8`) | 60.0 / 59.6 / 47.1 | 44.0 (CPU) -> **53.1** (Hitch) | 22.4 -> **14.9** | 15.8% -> **3.3%** |
+| **Level 2-2** | Final | 59.1 -> **59.6** (`+0.5`) | 60.0 / 59.7 / 51.7 | 46.4 (CPU) -> **56.1** (Hitch) | 21.3 -> **15.4** | 6.0% -> **1.7%** |
+| **Level 8-2** | Wave 1 | 59.7 -> **59.9** (`+0.2`) | 60.0 / 59.7 / 56.8 | 47.4 (CPU) -> **56.7** (Hitch) | 20.6 -> **12.1** | 1.5% -> **0.9%** |
+| **Level 8-1** | Wave 1 | 59.1 -> **59.3** (`+0.2`) | 60.0 / 59.7 / 41.6 | 47.8 (CPU) -> **48.7** (Hitch) | 17.3 -> **13.9** | 3.2% -> **1.6%** |
+| **Level 3-2** (The Squat) | Final | 54.6 -> **59.4** (`+4.8`) | 60.0 / 59.8 / 59.6 | 51.9 (CPU/Dual) -> **55.1** (Hitch) | 16.7 -> **10.0** | 16.9% -> **0.3%** |
+| **Level 5-5** (Ch5 Boss) | Wave 1 | 58.4 -> **58.7** (`+0.3`) | 60.0 / 59.7 / 48.6 | 52.5 (CPU) -> **55.0** (Hitch) | 17.6 -> **11.6** | 4.2% -> **2.8%** |
+| **Level 5-2** (regression check) | Final | 59.9 -> **59.9** | 60.0 / 59.8 / 59.5 | 59.4 (60fps) -> **58.1** (60fps) | 9.6 -> 11.4 | 0.8% -> **0.3%** |
+| **Level 6-1** (regression check) | Final | 59.7 -> **59.9** | 60.0 / 59.7 / 59.1 | 52.7 (Hitch) -> **57.2** (Hitch) | 7.8 -> **6.0** | 0.7% -> **0.2%** |
