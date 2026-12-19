@@ -45,7 +45,9 @@ On a trusted Windows build machine with the game, the port prerequisites and a b
 Radical checkout, set `RADICAL_ROOT` and run
 `python -I scripts/vita/build_web_base.py`. This runs the steps below with
 `--bundle`. By default the Vita compiles the exported shader list on first launch
-with `libshacccg.suprx`. It saves each result and reuses the completed pack on later launches.
+with `libshacccg.suprx`. The game saves a checkpoint every 24 new compilations.
+After an interruption it may repeat work since the last checkpoint. Later launches
+verify and reuse the completed pack.
 For a release with a precompiled cache, set `RADICAL_PSP2CGC` and pass
 `--precompile-shaders` to `build_web_base.py`. Only the release bundle and its checksum go to Releases.
 The public Pages job still verifies the pinned bundle and needs no SDK or game.

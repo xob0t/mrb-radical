@@ -14,7 +14,7 @@ You'll need Steam build `1390163`, desktop Chrome or Edge, and a PS Vita with HE
 2. When conversion finishes, choose **Save MotherRussiaBleeds.vpk**.
 3. Copy the VPK to `ux0:VPK/` over USB or FTP. In VitaShell, press **Cross** on the file to install it. You can delete the VPK afterwards.
 
-**First launch**. Check the builder's message after saving. If it says the game needs `libshacccg.suprx`, install the module in `ur0:data/` or `ur0:data/external/`. The game shows a progress bar while it prepares shaders. You can close the game and resume later. Builds with precompiled shaders skip this step.
+**First launch**. Check the builder's message after saving. If it says the game needs `libshacccg.suprx`, install the module in `ur0:data/` or `ur0:data/external/`. The game shows a progress bar while it prepares shaders. If you close the game, it resumes from the last checkpoint on the next launch. Builds with precompiled shaders skip this step.
 
 You don't need `kubridge` or `FdFix`. To update, build a fresh VPK and install it over the previous version. Saves stay in `ux0:data/radical/Mother Russia Bleeds/`.
 
