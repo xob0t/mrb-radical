@@ -125,6 +125,7 @@ WEB_FILES = ("index.html", "style.css", "favicon.svg", "favicon-rec.svg", "app.j
 ENCRYPTED = (
     "eboot.bin",
     "shader-cache.bin",
+    "cg-jobs.bin",
     "plan.json",
     "first-use.txt",
     "layouts-5.3.json",
@@ -712,7 +713,7 @@ def validate_base_dir(base_dir: Path, *, allow_stale_radical: bool = False) -> d
         seen_logical.add(rel)
         seen_logical_lower.add(low)
 
-        must_encrypt = low in required_enc_lower or low.startswith("shader-cache")
+        must_encrypt = low in required_enc_lower or low == "cg-jobs.bin" or low.startswith("shader-cache")
         enc = entry.get("encrypted")
         if enc is not None:
             if not isinstance(enc, dict):
@@ -831,8 +832,8 @@ def pack_base_bundle(base_dir: Path, bundle_path: Path) -> dict:
     """Validates `base_dir` and packs it deterministically into `<bundle_path>` (.tar.gz) plus `<bundle_path>.sha256`."""
     base = Path(base_dir)
     manifest = validate_base_dir(base)
-    if not any(e["path"] == "shader-cache.bin" and e["size"] > 0 for e in manifest["files"]):
-        raise ValueError("release bundle needs shader-cache.bin; rebuild with --precompile-shaders --precompile-backend psp2cgc")
+    if not any(e["path"] in ("shader-cache.bin", "cg-jobs.bin") and e["size"] > 0 for e in manifest["files"]):
+        raise ValueError("release bundle needs shader-cache.bin or cg-jobs.bin. Rebuild with --first-launch-shaders.")
     out = Path(bundle_path)
     out.parent.mkdir(parents=True, exist_ok=True)
 

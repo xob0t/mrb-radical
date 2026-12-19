@@ -540,6 +540,7 @@ class TestStageWebHelpers(unittest.TestCase):
             plain_files = {
                 "eboot.bin": b"ELF-fake",
                 "shader-cache.bin": b"GXP-cache",
+                "cg-jobs.bin": b"RCGJ",
                 "Shader-Cache.extra.bin": b"GXP-extra",
                 "plan.json": b'{"format":1}\n',
                 "first-use.txt": b"Menu\n",
@@ -560,6 +561,7 @@ class TestStageWebHelpers(unittest.TestCase):
             self.assertEqual(manifest["format"], 2)
             self.assertIn("eboot.bin", encrypted)
             self.assertIn("Shader-Cache.extra.bin", encrypted)
+            self.assertIn("cg-jobs.bin", encrypted)
             self.assertIn("layouts-5.3.json", encrypted)
             self.assertIn("layouts-6000.3.json", encrypted)
             self.assertNotIn("param.sfo", encrypted)
@@ -628,6 +630,13 @@ function validManifest() {{
 const ok = readBaseManifest(validManifest());
 assert.equal(ok.titleId, 'MRBR00001');
 assert.equal(ok.vpkEntries.length, 6);
+const first = validManifest();
+first.files = first.files.filter((f) => f.path !== 'shader-cache.bin');
+first.files.push(encEntry('cg-jobs.bin', '9'));
+const launch = readBaseManifest(first);
+assert.ok(launch.vpkEntries.some(([dest, src]) => dest === 'cg-jobs.bin' && src === dest));
+delete first.files.at(-1).encrypted;
+assert.throws(() => readBaseManifest(first), /unencrypted/);
 
 // Reject unencrypted eboot.bin, plan.json, shader-cache.bin, or app.info
 for (const target of ['eboot.bin', 'plan.json', 'shader-cache.bin', 'app.info']) {{
@@ -696,7 +705,7 @@ console.log('JS_OK');
 
 
 class TestBaseBundleAndPages(unittest.TestCase):
-    def _make_encrypted_base(self, root: Path) -> Path:
+    def _make_encrypted_base(self, root: Path, shader_file="shader-cache.bin") -> Path:
         base = root / "base"
         base.mkdir(parents=True, exist_ok=True)
         game = root / "steam"
@@ -735,7 +744,7 @@ class TestBaseBundleAndPages(unittest.TestCase):
 
         for rel in stage_web.REQUIRED_ENCRYPTED_BASE_FILES:
             add_file(rel, f"secret-{rel}".encode("ascii"))
-        add_file("shader-cache.bin", b"shader-blob-bytes")
+        add_file(shader_file, b"shader-blob-bytes")
 
         # Build valid pre-decryption plaintext inputs (livearea.json + store/*, steam-builds.json, trophies.json + zip).
         store_blobs = {
@@ -814,7 +823,17 @@ class TestBaseBundleAndPages(unittest.TestCase):
                 stage_web.verify_and_extract_base_bundle(bundle, dest, sha256_file=bad_sha)
             self.assertTrue((dest / "base-manifest.json").is_file())
 
-    def test_release_requires_shader_cache(self):
+    def test_first_launch_bundle(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            base = self._make_encrypted_base(root, "cg-jobs.bin")
+            bundle = root / "base.tar.gz"
+            stage_web.pack_base_bundle(base, bundle)
+            with tarfile.open(bundle, "r:gz") as archive:
+                self.assertIn("cg-jobs.bin.enc", archive.getnames())
+                self.assertNotIn("cg-jobs.bin", archive.getnames())
+
+    def test_release_requires_shaders(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             base = self._make_encrypted_base(root)

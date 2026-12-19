@@ -18,7 +18,7 @@ everything `scripts/vita/stage_data.py` stages into `app0:/data` inside the VPK:
 
 | Piece | Source | How the browser handles it |
 |---|---|---|
-| Game code & shaders | Prebuilt `dn2cpp` ARMv7 `eboot.bin`, `param.sfo`, `cg/`, `shader-cache.bin`, `typetrees/6000.3.23f1.bin`, `radical-game.txt` (`app0:/data`) | Exported from the CLI VPK by `export_base.py`; `eboot.bin` and `shader-cache.bin` are served encrypted and decrypted in-browser with a key derived from the player's shipped Steam `Managed/*.dll` files (`radical/steam-builds.json`) |
+| Game code & shaders | Prebuilt `dn2cpp` ARMv7 `eboot.bin`, `param.sfo`, `cg/`, `cg-jobs.bin` or `shader-cache.bin`, `typetrees/6000.3.23f1.bin`, `radical-game.txt` (`app0:/data`) | Exported from the CLI VPK by `export_base.py`; `eboot.bin` and the shader bundle are served encrypted and decrypted in-browser with a key derived from the player's shipped Steam `Managed/*.dll` files (`radical/steam-builds.json`) |
 | Unity 5.3 -> 6000.3 data | `Mother Russia Bleeds_Data` serialized files (`51.3 MiB`) | Converted in-browser by U2's pure-Python converter (`tools/upgrade/convert/stage.py`) using decrypted `layouts-5.3.json` and `layouts-6000.3.json`, verified byte-for-byte against `plan.json` |
 | U2 metadata & first-use | `RuntimeInitializeOnLoads.json`, `ScriptingAssemblies.json`, `app.info`, `radical-first-use.txt` | Decrypted from `base/` and verified by SHA-256 against `plan.json` |
 | Texture substitution pack | Converted serialized files + `.resS` byte ranges read on demand from `WORKERFS` | Built by `tools/textures/texture_build.py` + `tools/textures/rules.py` + pure-NumPy `tools/textures/texture_codecs.py`, verified texture-by-texture against `plan.json`; all 48 `.resS` files (`2.7 GiB`) are omitted from the VPK |
@@ -29,7 +29,7 @@ everything `scripts/vita/stage_data.py` stages into `app0:/data` inside the VPK:
 ## Encrypted base
 
 Nothing the game ships is served readable in the static site. At staging time, `scripts/vita/stage_web.py` encrypts
-every game-derived file in `web/base/` (`eboot.bin`, `shader-cache.bin`, `plan.json`, `first-use.txt`,
+every game-derived file in `web/base/` (`eboot.bin`, `cg-jobs.bin` or `shader-cache.bin`, `plan.json`, `first-use.txt`,
 `layouts-5.3.json`, `layouts-6000.3.json`, `RuntimeInitializeOnLoads.json`, `ScriptingAssemblies.json`, `app.info`)
 using Radical's `tools/web-builder/base_crypto.py` with a key derived from the four pinned Steam `Managed/*.dll` files
 listed in `radical/steam-builds.json` (`Assembly-CSharp.dll`, `Assembly-CSharp-firstpass.dll`, `Rewired_Core.dll`,
@@ -42,10 +42,12 @@ Plain files in `web/base/` are limited to non-game-asset metadata and publicly r
 ## Building a release base
 
 On a trusted Windows build machine with the game, the port prerequisites and a built
-Radical checkout, set `RADICAL_ROOT` and `RADICAL_PSP2CGC` and run
+Radical checkout, set `RADICAL_ROOT` and run
 `python -I scripts/vita/build_web_base.py`. This runs the steps below with
-`--bundle`. The [private tag workflow](https://github.com/xob0t/radical/blob/main/docs/vita-web-release.md)
-runs the same command. Only the release bundle and its checksum go to Releases.
+`--bundle`. By default the Vita compiles the exported shader list on first launch
+with `libshacccg.suprx`. It saves each result and reuses the completed pack on later launches.
+For a release with a precompiled cache, set `RADICAL_PSP2CGC` and pass
+`--precompile-shaders` to `build_web_base.py`. Only the release bundle and its checksum go to Releases.
 The public Pages job still verifies the pinned bundle and needs no SDK or game.
 If the runner has already prepared the Unity runtime, set `MRB_UNITY_RUNTIME`
 to its directory to reuse it across clean builds.
@@ -58,7 +60,7 @@ python -I tools/upgrade/convert/runtime.py work/unity-runtime
 MRB_UNITY_RUNTIME=work/unity-runtime python -I tools/upgrade/pipeline.py u2
 RADICAL_ROOT=<radical> MRB_PLAYER=work/u2/player python -I tools/textures/build_pack.py
 RADICAL_ROOT=<radical> MRB_PLAYER=work/u2/player python -I radical/build.py \
-    --arch armv7 --dn2cpp-trim-reflection --precompile-shaders --precompile-backend psp2cgc
+    --arch armv7 --dn2cpp-trim-reflection --first-launch-shaders
 RADICAL_ROOT=<radical> MRB_PLAYER=work/u2/player python -I scripts/vita/stage_data.py \
     --local work/stage-local --schemas <radical>/work/typetrees
 

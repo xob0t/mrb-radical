@@ -423,7 +423,9 @@ async function saveVpk() {
     Object.assign(ui, {
       state: 'saved',
       step: [1, 'Done'],
-      note: ['ok', `${fileHandle.name} saved (${MB(totalSize)}). Copy it to ux0:VPK/ and install in VitaShell.`],
+      note: ['ok', `${fileHandle.name} saved (${MB(totalSize)}). Copy it to ux0:VPK/ and install in VitaShell. ${
+        ui.base.files['cg-jobs.bin'] ? 'Install libshacccg.suprx before playing. The first launch prepares shaders.'
+          : ui.base.files['shader-cache.bin'] ? 'Shaders are already compiled.' : 'This build needs libshacccg.suprx.'}`],
     });
   } catch (e) {
     if (writable) {
