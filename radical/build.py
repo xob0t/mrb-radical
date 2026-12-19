@@ -52,6 +52,7 @@ FORWARDED_BOOL_FLAGS = frozenset((
     "--vita-test-controls",
     "--vita-no-lto",
     "--precompile-shaders",
+    "--first-launch-shaders",
 ))
 
 

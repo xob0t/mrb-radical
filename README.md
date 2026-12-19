@@ -4,7 +4,7 @@ Play the full story and all 10 Survival arenas in single player on PS Vita. This
 
 **[Build MotherRussiaBleeds.vpk in your browser](https://xob0t.github.io/mrb-radical/)**
 
-The builder converts the game locally. It downloads the port files and reads your Steam installation without changing or uploading it. You don't need Unity or a compiler.
+The builder converts the game locally. It downloads the port files and reads your Steam installation without changing or uploading it. You don't need Unity or a shader compiler on your PC.
 
 ## Build and install
 
@@ -14,7 +14,9 @@ You'll need Steam build `1390163`, desktop Chrome or Edge, and a PS Vita with HE
 2. When conversion finishes, choose **Save MotherRussiaBleeds.vpk**.
 3. Copy the VPK to `ux0:VPK/` over USB or FTP. In VitaShell, press **Cross** on the file to install it. You can delete the VPK afterwards.
 
-The VPK includes precompiled shaders. You don't need `libshacccg.suprx`, `kubridge` or `FdFix`. To update, build a fresh VPK and install it over the previous version. Saves stay in `ux0:data/radical/Mother Russia Bleeds/`.
+**First launch**. Check the builder's message after saving. If it says the game needs `libshacccg.suprx`, install the module in `ur0:data/` or `ur0:data/external/`. The game shows a progress bar while it prepares shaders. If you close the game, it resumes from the last checkpoint on the next launch. Builds with precompiled shaders skip this step.
+
+You don't need `kubridge` or `FdFix`. To update, build a fresh VPK and install it over the previous version. Saves stay in `ux0:data/radical/Mother Russia Bleeds/`.
 
 ## Controls and trophies
 

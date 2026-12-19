@@ -28,7 +28,7 @@ const REQUIRED_ENCRYPTED_BASE_LOWER = new Set(REQUIRED_ENCRYPTED_BASE.map((p) =>
 function mustBeEncrypted(path) {
   const low = path.toLowerCase();
   return REQUIRED_ENCRYPTED_BASE_LOWER.has(low)
-    || low.startsWith('shader-cache');
+    || low === 'cg-jobs.bin' || low.startsWith('shader-cache');
 }
 
 export function readBaseManifest(manifest) {
@@ -66,7 +66,7 @@ export function readBaseManifest(manifest) {
     throw new Error('base/base-manifest.json for dn2cpp must not contain Unity il2cpp_data/ files.');
   }
   const extra = Object.keys(files)
-    .filter((p) => p.startsWith('cg/') || p.startsWith('typetrees/') || p === 'shader-cache.bin'
+    .filter((p) => p.startsWith('cg/') || p.startsWith('typetrees/') || p === 'shader-cache.bin' || p === 'cg-jobs.bin'
       || p.startsWith('shader-cache/'))
     .sort()
     .map((p) => [p, p]);
