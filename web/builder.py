@@ -374,7 +374,7 @@ def prepare_part(game_dir, base_dir, out_dir, index, count, log, progress):
 
 
 def merge_parts(plan, out, count, progress):
-    """Join worker packs in release order without decoding or recompressing their LZ4 blocks."""
+    """Consume temporary worker packs in release order without recompressing their LZ4 blocks."""
     import subst
 
     start = time.time()
@@ -386,9 +386,9 @@ def merge_parts(plan, out, count, progress):
         if not folder.exists():
             continue  # A part containing only levels has no texture pack.
         manifest = subst.read_manifest((folder / "manifest.bin").read_bytes())
-        if manifest.build != writer.build or len(manifest.containers) != 1:
+        if manifest.build != writer.build or [name for name, _ in manifest.containers] != [subst.CONTAINER]:
             raise Refused(f"unexpected texture pack from worker {i + 1}")
-        with (folder / manifest.containers[0][0]).open("rb") as f:
+        with (folder / subst.CONTAINER).open("rb") as f:
             for r in manifest.textures:
                 if expected.pop((r.file, r.path_id), None) is None:
                     raise Refused(f"unexpected or duplicate texture {r.file} {r.path_id}")
@@ -399,6 +399,11 @@ def merge_parts(plan, out, count, progress):
                 writer.items.append((r.file, r.path_id, r.asset, r.fmt, r.codec, r.mips, r.width, r.height,
                                      block, r.texel_bytes))
                 by_format[subst.FORMAT_NAMES[r.fmt]] += r.texel_bytes
+        # The writer owns the blocks now. Release the temporary MEMFS copy
+        # before allocating the combined container.
+        (folder / subst.CONTAINER).unlink()
+        (folder / "manifest.bin").unlink()
+        folder.rmdir()
         progress(0.28 + 0.42 * (i + 1) / count, "Joining texture packs")
     if expected:
         raise Refused(f"{len(expected)} missing textures from workers")

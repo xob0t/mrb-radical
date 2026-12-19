@@ -149,6 +149,8 @@ def build_file(job):
         try:
             raw = texture_bytes(data_path, tex, stream_dir=stream_path, index=streams)
             rgba = decode_rgba(tex, raw)
+        except MemoryError:
+            raise  # Let the browser retry with a single Python heap.
         except Exception as e:  # noqa: BLE001
             out.append(((name, obj.path_id), None, None, 0, 0, 0, None, {"name": tex.m_Name, "error": str(e)}))
             continue

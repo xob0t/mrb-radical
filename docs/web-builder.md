@@ -31,7 +31,8 @@ everything `scripts/vita/stage_data.py` stages into `app0:/data` inside the VPK:
 After checking the audio streams, the builder divides the serialized files among up to four Web Workers.
 It keeps each file with its textures and assigns larger jobs first. Each worker has a separate Pyodide heap,
 so the builder limits the count to half the reported logical CPUs and one worker per 2 GiB of reported RAM.
-It uses a single worker on smaller machines or if the browser cannot start the helpers.
+It uses a single worker on smaller machines and retries with one worker if a helper cannot start or runs
+out of memory. Failed game file checks stop the build.
 
 For single-level DXT1, DXT1A and DXT5 textures with dimensions divisible by four, `web/dxt.js` encodes
 4×4 blocks directly from Pyodide memory. The NumPy implementation in `tools/textures/texture_codecs.py`

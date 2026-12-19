@@ -155,6 +155,19 @@ for (const fmt of ['DXT1', 'DXT1A', 'DXT5']) {{
 
 
 class TestParallelBuild(unittest.TestCase):
+    def test_texture_memory_error_reaches_worker_retry(self):
+        from types import SimpleNamespace
+        from unittest.mock import patch
+
+        tex = SimpleNamespace(m_Name="sprite", m_Width=8, m_Height=8, m_IsReadable=False)
+        obj = SimpleNamespace(assets_file=SimpleNamespace(name="sprites"), type=SimpleNamespace(name="Texture2D"),
+                              read=lambda: tex, path_id=1)
+        with tempfile.TemporaryDirectory() as tmp, \
+                patch("UnityPy.load", return_value=SimpleNamespace(objects=[obj])), \
+                patch.object(texture_build, "texture_bytes", side_effect=MemoryError):
+            with self.assertRaises(MemoryError):
+                texture_build.build_file((tmp, "sprites", None, None))
+
     def test_split_keeps_textures_with_their_source_file(self):
         plan = {
             "data": [{"path": name, "how": "convert", "source_size": size}
@@ -180,24 +193,27 @@ class TestParallelBuild(unittest.TestCase):
                 part = subst.Writer(pack["build"])
                 for writer in (serial, part):
                     writer.add(name, pid, asset, subst.RGBA8, 8, 8, 1, pixels)
-                part.write(root / f"part-{1 - i}")
+                part.write(root / f"source-{1 - i}")
             serial.write(root / "serial")
 
-            def merge(n):
+            def merge(n, damage=False):
+                for i in range(n):
+                    shutil.copytree(root / f"source-{i % 2}", root / f"part-{i}", dirs_exist_ok=True)
+                if damage:
+                    (root / "part-0" / subst.CONTAINER).write_bytes(b"damaged")
                 builder.merge_parts(plan, root, n, lambda *_: None)
 
             merge(2)
+            self.assertFalse(list(root.glob("part-*")))
             for name in ("manifest.bin", subst.CONTAINER):
                 self.assertEqual((root / "serial" / name).read_bytes(),
                                  (root / "data" / "radical-textures" / name).read_bytes())
             with self.assertRaisesRegex(builder.Refused, "missing textures"):
                 merge(1)
-            shutil.copytree(root / "part-0", root / "part-2")
             with self.assertRaisesRegex(builder.Refused, "duplicate texture"):
                 merge(3)
-            (root / "part-0" / subst.CONTAINER).write_bytes(b"damaged")
             with self.assertRaisesRegex(builder.Refused, "damaged texture"):
-                merge(2)
+                merge(2, damage=True)
 
 
 class TestBuilderRefusals(unittest.TestCase):

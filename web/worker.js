@@ -92,6 +92,7 @@ async function prepareParts(py, files, log, progress) {
         event.preventDefault();
         reject(new Error(event.message || 'Worker stopped'));
       };
+      helper.onmessageerror = () => reject(new Error('Could not read worker result'));
       helper.onmessage = ({ data }) => {
         if (data.event === 'line') {
           log(`Worker ${index + 1}: ${data.text}`);
@@ -115,8 +116,9 @@ async function prepareParts(py, files, log, progress) {
   }
   try {
     const parts = await Promise.all(fractions.map((_, i) => run(i)));
-    for (const part of parts) {
-      for (const [path, bytes] of part) {
+    // Drop each transferred buffer once the filesystem has its own copy.
+    while (parts.length) {
+      for (const [path, bytes] of parts.pop()) {
         py.FS.mkdirTree(path.slice(0, path.lastIndexOf('/')));
         py.FS.writeFile(path, bytes);
       }
@@ -127,6 +129,7 @@ async function prepareParts(py, files, log, progress) {
     if (error instanceof BuildFailure) throw error;
     log(`Parallel build stopped (${error.message}). Retrying with one worker.`);
     clearOutput(py);
+    progress(0.08, 'Restarting conversion with one worker');
     return 0;
   } finally {
     for (const worker of workers) worker.terminate();
@@ -138,18 +141,21 @@ const progress = (fraction, text) => self.postMessage({ event: 'step', fraction,
 
 bindWorkerApi({
   async part(files, base, sources, index, count) {
-    let py;
     try {
-      py = await python(sources);
+      const py = await python(sources);
+      mountGame(py, files);
+      py.FS.mkdirTree('/base');
+      for (const [name, bytes] of base) py.FS.writeFile('/base/' + name, bytes);
+      const builder = py.globals.get('builder');
+      const paths = builder.prepare_part('/game', '/base', '/out', index, count, log, progress).toJs();
+      const outputs = paths.map((path) => [path, py.FS.readFile(path)]);
+      return { outputs, transfer: outputs.map(([, bytes]) => bytes.buffer) };
     } catch (error) {
+      // Pyodide exposes the Python exception class as type. Refused means the
+      // input failed validation. Resource failures can occur even after startup.
+      if (error.type === 'Refused') throw error;
       return { unavailable: error.message || String(error) };
     }
-    mountGame(py, files);
-    py.FS.mkdirTree('/base');
-    for (const [name, bytes] of base) py.FS.writeFile('/base/' + name, bytes);
-    const paths = py.globals.get('builder').prepare_part('/game', '/base', '/out', index, count, log, progress).toJs();
-    const outputs = paths.map((path) => [path, py.FS.readFile(path)]);
-    return { outputs, transfer: outputs.map(([, bytes]) => bytes.buffer) };
   },
 
   async ping() {
