@@ -814,6 +814,19 @@ class TestBaseBundleAndPages(unittest.TestCase):
                 stage_web.verify_and_extract_base_bundle(bundle, dest, sha256_file=bad_sha)
             self.assertTrue((dest / "base-manifest.json").is_file())
 
+    def test_release_requires_shader_cache(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            base = self._make_encrypted_base(root)
+            path = base / "base-manifest.json"
+            manifest = json.loads(path.read_text(encoding="utf-8"))
+            cache = next(e for e in manifest["files"] if e["path"] == "shader-cache.bin")
+            (base / cache["encrypted"]["path"]).unlink()
+            manifest["files"].remove(cache)
+            path.write_text(json.dumps(manifest), encoding="utf-8")
+            with self.assertRaisesRegex(ValueError, "shader-cache.bin"):
+                stage_web.pack_base_bundle(base, root / "base.tar.gz")
+
     def test_validate_base_rejects_unencrypted_extra_missing_and_il2cpp(self):
         with tempfile.TemporaryDirectory() as td:
             root = Path(td)
