@@ -5,7 +5,7 @@ A static web page (`web/`) where a player picks or drops their own Steam PC copy
 `MotherRussiaBleeds.vpk` locally using Pyodide and the Chromium File System Access API. Nothing is uploaded, and no
 toolchain or Unity editor is needed.
 
-The CRT HUD UI follows Terminator 2D's builder (`xob0t/t2d-radical`, `web/`), and the encrypted-base / texture-pack
+The page uses the verified Steam artwork already staged in `base/store/`. The encrypted-base / texture-pack
 pipeline follows Rubinite's builder (`xob0t/rubinite-radical`, `web/`), reusing Radical's shared `tools/web-builder/`
 (`export_base.py`, `livearea.py`, `trp.py`, `base_crypto.py`/`base_crypto.js`, `zip_stream.js`, `worker_helpers.js`).
 
