@@ -6,13 +6,13 @@ name: Web builder
 on:
   push:
     branches: ['main']
-    paths: ['web/**', 'scripts/vita/stage_web.py', 'scripts/locate.py',
+    paths: ['web/**', 'scripts/vita/stage_web.py', 'scripts/vita/build_web_base.py', 'scripts/locate.py',
             'tools/upgrade/paths.py', 'tools/textures/**', 'tools/upgrade/convert/**',
             'tools/mrb_livearea.py', 'tools/mrb_trophies.py', 'tools/test_web_builder.py',
             'radical/livearea.json', 'radical/steam-builds.json', 'radical/vita/radical-first-use.txt',
             'trophies.lock', '.github/workflows/web-builder.yml']
   pull_request:
-    paths: ['web/**', 'scripts/vita/stage_web.py', 'scripts/locate.py',
+    paths: ['web/**', 'scripts/vita/stage_web.py', 'scripts/vita/build_web_base.py', 'scripts/locate.py',
             'tools/upgrade/paths.py', 'tools/textures/**', 'tools/upgrade/convert/**',
             'tools/mrb_livearea.py', 'tools/mrb_trophies.py', 'tools/test_web_builder.py',
             'radical/livearea.json', 'radical/steam-builds.json', 'radical/vita/radical-first-use.txt',
@@ -71,6 +71,7 @@ jobs:
           RADICAL_ROOT: ${{ github.workspace }}/radical
         run: |
           python -I -B tools/test_web_builder.py
+          python -I -m py_compile scripts/vita/build_web_base.py
           node --check web/app.js
           node --check web/worker.js
           node --check web/pyrun.js
