@@ -8,3 +8,7 @@ and reads their docs.
 
 - tools/upgrade/hidden_launch.py: from rubinite-radical (https://github.com/xob0t/rubinite-radical),
   tools/reference-capture/hidden_launch.py, MIT, Copyright (c) 2026 xob0t.
+
+- web/dxt.js and tools/textures/texture_codecs.py implement the scalar BC1 and BC3 algorithms from
+  etcpak (BSD-3-Clause). The copyright notice, conditions and disclaimer are included in web/dxt.js.
+  The BC1A algorithm follows Radical's tools/texture-subst/subst.py, MIT, Copyright (c) 2026 xob0t.

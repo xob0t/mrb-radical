@@ -2,7 +2,7 @@
 // Builder flow adapted from xob0t/t2d-radical's web/app.js and encrypted-base pipeline from
 // xob0t/rubinite-radical's web/app.js (MIT, (c) 2026 xob0t).
 import { ZipStreamWriter } from './zip_stream.js';
-import { readBaseChecked } from './pyrun.js';
+import { readBaseChecked } from './pyrun.js?v=2';
 import { readBaseManifest, writeVpk } from './vpk.js';
 
 const el = Object.fromEntries([...document.querySelectorAll('[id]')].map((n) => [n.id, n]));
@@ -122,7 +122,7 @@ function onWorkerCrash(event) {
 
 function call(fn, ...args) {
   if (!worker) {
-    worker = new Worker('worker.js?v=1', { type: 'module' });
+    worker = new Worker('worker.js?v=2', { type: 'module' });
     worker.addEventListener('message', onWorkerMessage);
     worker.addEventListener('error', onWorkerCrash);
   }

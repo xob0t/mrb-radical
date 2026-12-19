@@ -121,7 +121,7 @@ RADICAL_PY = {
     "trp.py": "tools/web-builder/trp.py",
 }
 RADICAL_JS = ("zip_stream.js", "worker_helpers.js", "base_crypto.js")
-WEB_FILES = ("index.html", "style.css", "favicon.svg", "favicon-rec.svg", "app.js", "worker.js", "pyrun.js", "vpk.js")
+WEB_FILES = ("index.html", "style.css", "favicon.svg", "favicon-rec.svg", "app.js", "worker.js", "pyrun.js", "vpk.js", "dxt.js")
 ENCRYPTED = (
     "eboot.bin",
     "shader-cache.bin",

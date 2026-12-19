@@ -8,8 +8,8 @@ You'll need your own copy of the Windows version on Steam (build `1390163`). No 
 ## [Build the game for your Vita in the browser →](https://xob0t.github.io/mrb-radical/web/)
 
 The [web builder](https://xob0t.github.io/mrb-radical/web/) turns your Steam copy into an installable VPK. It took
-about 10 minutes on our test PC. There's nothing else to install on your computer. The builder reads your Steam folder
-without changing or uploading any files.
+under 3 minutes on our test PC (Ryzen 7 5800X3D, 32 GB RAM). There's nothing else to install on your computer.
+The builder reads your Steam folder without changing or uploading any files.
 
 1. On a Vita with HENkaku or Ensō and VitaShell, [install `libshacccg.suprx`](https://cimmerian.gitbook.io/vita-troubleshooting-guide/shader-compiler/extract-libshacccg.suprx)
    in `ur0:data/` or `ur0:data/external/`. You don't need kubridge or FdFix.

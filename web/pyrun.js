@@ -63,14 +63,14 @@ function writeFsFile(py, fullPath, bytes) {
 export async function installPython(py, fetchBytes) {
   const listing = JSON.parse(new TextDecoder().decode(await fetchBytes('py/files.json')));
   py.FS.mkdirTree('/py');
-  for (const f of listing.files) {
+  await Promise.all(listing.files.map(async (f) => {
     const bytes = await checked(await fetchBytes(`py/${f.path}`), f, `py/${f.path}`);
     if (f.path === 'packages.zip') {
       py.unpackArchive(bytes, 'zip', { extractDir: '/py' });
     } else {
       writeFsFile(py, `/py/${f.path}`, bytes);
     }
-  }
+  }));
   py.runPython('import sys\nsys.path.insert(0, "/py")\nimport builder\nbuilder.setup()');
   return listing.packages;
 }
@@ -84,7 +84,7 @@ export async function installBase(py, fetchBytes, pinned, { names = PY_BASE_FILE
   if (store && !storeFiles.length) {
     throw new Error(`base-manifest.json lists no ${STORE_DIR} images; the site is incomplete.`);
   }
-  for (const rel of [...names, ...storeFiles]) {
+  const inputs = await Promise.all([...names, ...storeFiles].map(async (rel) => {
     const spec = files[rel];
     if (!spec) throw new Error(`base-manifest.json doesn't list ${rel}; the site is incomplete.`);
     if (PY_ENCRYPTED_SET.has(rel) && !spec.encrypted) {
@@ -93,8 +93,9 @@ export async function installBase(py, fetchBytes, pinned, { names = PY_BASE_FILE
     const bytes = spec.encrypted
       ? await readBaseFile((p) => fetchBytes(`base/${p}`), spec, master)
       : await checked(await fetchBytes(`base/${rel}`), spec, `base/${rel}`);
-    writeFsFile(py, `/base/${rel}`, bytes);
-  }
+    return [rel, bytes];
+  }));
+  for (const [rel, bytes] of inputs) writeFsFile(py, `/base/${rel}`, bytes);
 }
 
 // Checks the player's mounted Steam install against steam-builds.json, derives the base decryption key from its
@@ -137,8 +138,19 @@ export function baseCryptoMessage(err) {
     + 'server, or this site needs the supported Steam build of Mother Russia Bleeds. Reload the page and try again.';
 }
 
-// Runs builder.build() inside Pyodide; returns { entries: [[vpk_path, "game"|"out", path]], summary }.
-export function runBuild(py, { gameDir, log, progress }) {
-  const res = py.globals.get('builder').build(gameDir, '/base', '/out', log, progress);
-  return res.toJs({ dict_converter: Object.fromEntries });
+// Keep the checked Python inputs alive while the helpers convert the files.
+export async function runBuild(py, { gameDir, log, progress, prepare }) {
+  const builder = py.globals.get('builder');
+  let inputs, result;
+  try {
+    inputs = builder.check_inputs(gameDir, '/base', log, progress);
+    const parts = await prepare();
+    const finishProgress = parts ? (f, text) => progress(0.90 + 0.10 * f, text) : progress;
+    result = builder.finish_build(inputs, '/out', log, finishProgress, parts);
+    return result.toJs({ dict_converter: Object.fromEntries });
+  } finally {
+    result?.destroy();
+    inputs?.destroy();
+    builder.destroy();
+  }
 }
