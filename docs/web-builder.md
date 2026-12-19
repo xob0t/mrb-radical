@@ -44,12 +44,15 @@ Plain files in `web/base/` are limited to non-game-asset metadata and publicly r
 On a trusted Windows build machine with the game, the port prerequisites and a built
 Radical checkout, set `RADICAL_ROOT` and run
 `python -I scripts/vita/build_web_base.py`. This runs the steps below with
-`--bundle`. By default the Vita compiles the exported shader list on first launch
+`--bundle`. For releases the Vita compiles the exported shader list on first launch
 with `libshacccg.suprx`. The game saves a checkpoint every 24 new compilations.
 After an interruption it may repeat work since the last checkpoint. Later launches
 verify and reuse the completed pack.
-For a release with a precompiled cache, set `RADICAL_PSP2CGC` and pass
-`--precompile-shaders` to `build_web_base.py`. Only the release bundle and its checksum go to Releases.
+Only the encrypted base bundle and its checksum go to Releases. The packager rejects
+precompiled shader caches, including a cache supplied alongside the job list.
+The browser can still open older releases with a cache. For local development,
+use `python -I radical/build.py --arch armv7 --precompile-shaders` and omit
+`--bundle` when staging a test site.
 The public Pages job still verifies the pinned bundle and needs no SDK or game.
 If the runner has already prepared the Unity runtime, set `MRB_UNITY_RUNTIME`
 to its directory to reuse it across clean builds.

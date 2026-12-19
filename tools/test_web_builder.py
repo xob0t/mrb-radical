@@ -705,7 +705,7 @@ console.log('JS_OK');
 
 
 class TestBaseBundleAndPages(unittest.TestCase):
-    def _make_encrypted_base(self, root: Path, shader_file="shader-cache.bin") -> Path:
+    def _make_encrypted_base(self, root: Path, shader_files=("cg-jobs.bin",)) -> Path:
         base = root / "base"
         base.mkdir(parents=True, exist_ok=True)
         game = root / "steam"
@@ -744,7 +744,8 @@ class TestBaseBundleAndPages(unittest.TestCase):
 
         for rel in stage_web.REQUIRED_ENCRYPTED_BASE_FILES:
             add_file(rel, f"secret-{rel}".encode("ascii"))
-        add_file(shader_file, b"shader-blob-bytes")
+        for shader_file in shader_files:
+            add_file(shader_file, b"shader-blob-bytes")
 
         # Build valid pre-decryption plaintext inputs (livearea.json + store/*, steam-builds.json, trophies.json + zip).
         store_blobs = {
@@ -826,25 +827,25 @@ class TestBaseBundleAndPages(unittest.TestCase):
     def test_first_launch_bundle(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
-            base = self._make_encrypted_base(root, "cg-jobs.bin")
+            base = self._make_encrypted_base(root)
             bundle = root / "base.tar.gz"
             stage_web.pack_base_bundle(base, bundle)
             with tarfile.open(bundle, "r:gz") as archive:
                 self.assertIn("cg-jobs.bin.enc", archive.getnames())
                 self.assertNotIn("cg-jobs.bin", archive.getnames())
 
-    def test_release_requires_shaders(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            root = Path(tmp)
-            base = self._make_encrypted_base(root)
-            path = base / "base-manifest.json"
-            manifest = json.loads(path.read_text(encoding="utf-8"))
-            cache = next(e for e in manifest["files"] if e["path"] == "shader-cache.bin")
-            (base / cache["encrypted"]["path"]).unlink()
-            manifest["files"].remove(cache)
-            path.write_text(json.dumps(manifest), encoding="utf-8")
-            with self.assertRaisesRegex(ValueError, "shader-cache.bin"):
-                stage_web.pack_base_bundle(base, root / "base.tar.gz")
+    def test_only_first_launch_shaders_can_be_released(self):
+        for shaders in ((), ("shader-cache.bin",), ("cg-jobs.bin", "shader-cache.bin"),
+                        ("cg-jobs.bin", "shader-cache/example.gxp")):
+            with self.subTest(shaders=shaders), tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp)
+                base = self._make_encrypted_base(root, shaders)
+                # Old bundles and development sites can still be read.
+                stage_web.validate_base_dir(base)
+                bundle = root / "base.tar.gz"
+                with self.assertRaisesRegex(ValueError, "--first-launch-shaders"):
+                    stage_web.pack_base_bundle(base, bundle)
+                self.assertFalse(bundle.exists())
 
     def test_validate_base_rejects_unencrypted_extra_missing_and_il2cpp(self):
         with tempfile.TemporaryDirectory() as td:

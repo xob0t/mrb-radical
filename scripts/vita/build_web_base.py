@@ -16,9 +16,7 @@ def run(script, *args):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--precompile-shaders", action="store_true",
-                        help="ship a cache built with psp2cgc instead of compiling on first launch")
-    args = parser.parse_args()
+    parser.parse_args()
     if not os.environ.get("RADICAL_ROOT"):
         sys.exit("Set RADICAL_ROOT to the built Radical checkout")
     schemas = Path(os.environ["RADICAL_ROOT"]).resolve() / "work" / "typetrees"
@@ -32,10 +30,8 @@ def main():
         run("tools/upgrade/convert/runtime.py", os.environ["MRB_UNITY_RUNTIME"])
     run("tools/upgrade/pipeline.py", "u2")
     run("tools/textures/build_pack.py")
-    shaders = (["--precompile-shaders", "--precompile-backend", "psp2cgc"] if args.precompile_shaders
-               else ["--first-launch-shaders"])
     run("radical/build.py", "--arch", "armv7", "--dn2cpp-trim-reflection",
-        *shaders, "--schemas", schemas)
+        "--first-launch-shaders", "--schemas", schemas)
     with tempfile.TemporaryDirectory(dir=REPO / "work", prefix="web-release-") as tmp:
         staged = Path(tmp) / "data"
         run("scripts/vita/stage_data.py", "--local", staged, "--schemas", schemas)
