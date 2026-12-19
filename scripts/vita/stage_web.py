@@ -832,8 +832,11 @@ def pack_base_bundle(base_dir: Path, bundle_path: Path) -> dict:
     """Validates `base_dir` and packs it deterministically into `<bundle_path>` (.tar.gz) plus `<bundle_path>.sha256`."""
     base = Path(base_dir)
     manifest = validate_base_dir(base)
-    if not any(e["path"] in ("shader-cache.bin", "cg-jobs.bin") and e["size"] > 0 for e in manifest["files"]):
-        raise ValueError("release bundle needs shader-cache.bin or cg-jobs.bin. Rebuild with --first-launch-shaders.")
+    files = {e["path"]: e for e in manifest["files"]}
+    if any(path.lower().startswith("shader-cache") for path in files):
+        raise ValueError("Precompiled shaders are for local builds only. Rebuild with --first-launch-shaders.")
+    if "cg-jobs.bin" not in files or not files["cg-jobs.bin"]["size"]:
+        raise ValueError("Release bundle needs cg-jobs.bin. Rebuild with --first-launch-shaders.")
     out = Path(bundle_path)
     out.parent.mkdir(parents=True, exist_ok=True)
 
