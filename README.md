@@ -1,38 +1,66 @@
 # Mother Russia Bleeds for PS Vita
 
-Play the full story and all 10 Survival arenas in single player on PS Vita. This fan port runs on [Radical](https://github.com/xob0t/radical) and uses the files from your own [Steam PC copy](https://store.steampowered.com/app/361300/).
+PS Vita port of [Mother Russia Bleeds](https://store.steampowered.com/app/361300/). You can play the full story and
+all 10 Survival arenas in single player. Co-op isn't supported.
 
-**[Build MotherRussiaBleeds.vpk in your browser](https://xob0t.github.io/mrb-radical/)**
+You'll need your own copy of the Windows version on Steam (build `1390163`). No game files are included.
 
-The builder converts the game locally. It downloads the port files and reads your Steam installation without changing or uploading it. You don't need Unity or a shader compiler on your PC.
+## [Build the game for your Vita in the browser →](https://xob0t.github.io/mrb-radical/web/)
 
-## Build and install
+The [web builder](https://xob0t.github.io/mrb-radical/web/) turns your Steam copy into an installable VPK. It took
+about 10 minutes on our test PC. There's nothing else to install on your computer. The builder reads your Steam folder
+without changing or uploading any files.
 
-You'll need Steam build `1390163`, desktop Chrome or Edge, and a PS Vita with HENkaku or Ensō and VitaShell. Allow **1.6 GB free** on the memory card during installation. The installed game takes about **770 MB**.
+1. On a Vita with HENkaku or Ensō and VitaShell, [install `libshacccg.suprx`](https://cimmerian.gitbook.io/vita-troubleshooting-guide/shader-compiler/extract-libshacccg.suprx)
+   in `ur0:data/` or `ur0:data/external/`. You don't need kubridge or FdFix.
+2. In Steam, right-click **Mother Russia Bleeds** and choose **Manage → Browse local files**. Go up one folder
+   so you can see the `Mother Russia Bleeds` folder.
+3. Open the web builder in desktop Chrome or Edge and drop that folder onto the page. You can also click
+   **Select game folder**. When it's ready, click **Save VPK**.
+4. Copy `MotherRussiaBleeds.vpk` to `ux0:VPK/` over USB or FTP and install it with VitaShell. Leave **1.6 GB free**
+   for installation. Once you delete the VPK, the game takes up about **770 MB**.
 
-1. Open the [VPK builder](https://xob0t.github.io/mrb-radical/) and choose **Select game folder**. Pick the folder containing both `Mother Russia Bleeds.exe` and `Mother Russia Bleeds_Data`. If the builder rejects it, check the Steam build and verify the installed files.
-2. When conversion finishes, choose **Save MotherRussiaBleeds.vpk**.
-3. Copy the VPK to `ux0:VPK/` over USB or FTP. In VitaShell, press **Cross** on the file to install it. You can delete the VPK afterwards.
+The first time you start the game, the Vita shows a progress bar while it compiles the shaders. This took about
+20 seconds on our Vita. If you close the game partway through, it resumes from the last checkpoint next time.
+Later launches reuse the shaders.
 
-**First launch**. Check the builder's message after saving. If it says the game needs `libshacccg.suprx`, install the module in `ur0:data/` or `ur0:data/external/`. The game shows a progress bar while it prepares shaders. If you close the game, it resumes from the last checkpoint on the next launch. Builds with precompiled shaders skip this step.
+### Saves and updates
 
-You don't need `kubridge` or `FdFix`. To update, build a fresh VPK and install it over the previous version. Saves stay in `ux0:data/radical/Mother Russia Bleeds/`.
+To update, build a new VPK and install it over the old one. Your progress stays in
+`ux0:data/radical/Mother Russia Bleeds/Savegame.nekro`.
 
-## Controls and trophies
+The Steam version also calls its save `Savegame.nekro`, but the two versions use different formats.
+You can't copy progress between Steam and Vita.
 
-The in-game controls screen shows Vita button prompts. Tap the left half of the front screen to **Heal** and the right half for **Berserk**. To **Taunt**, press **Select** or use the rear touchpad. You can adjust the rear touch deadzone in Options.
+### Trophies
 
-The port includes [34 native trophies](docs/trophies.md), including a Platinum. On retail firmware, trophy popups require NoTrpDrm under `*main` in `ur0:tai/config.txt`. The game runs without it.
+There are [34 PS Vita trophies](docs/trophies.md), including a Platinum. To enable them on retail firmware, install
+[NoTrpDrm](https://github.com/Rinnegatamante/NoTrpDrm) under `*main` in `ur0:tai/config.txt` and reboot.
+The game runs fine without it. Keep homebrew trophies local and don't sync them to PSN.
 
-## Performance and known limits
+## About the port
 
-The Vita version is single-player. [Hardware tests](docs/vita-perf.md) measured a median of 59.8–60.0 fps across 46 scenes at 444 MHz CPU and 222 MHz GPU. The busiest boss wave in Level 7-3 briefly drops to about 50 fps. Large sprites use simplified lighting. See [gameplay coverage](docs/playable.md) and [Vita testing](docs/vita.md) for details.
+Mother Russia Bleeds shipped on Unity 5.3. The port runs the game's own code on
+[Radical](https://github.com/xob0t/radical), an open source Unity-compatible runtime. The browser converts the
+levels and repacks over 4,000 textures for the Vita. The VPK includes all the game data, so there's no separate
+data folder to copy.
+
+### Performance
+
+On a Vita running at 444 MHz CPU and 222 MHz GPU, all [46 scenes we tested](docs/vita-perf.md) had a median
+frame rate of 59.8–60 fps. The busiest wave of the Level 7-3 boss fight briefly dips to about 50 fps.
+Large sprites use simpler lighting, so some highlights lose detail.
 
 ## Building from source
 
-The original game uses Unity 5.3.6p5. The [U2 converter](docs/converter.md) upgrades the data and assemblies to Unity 6000.3.23f1 without the editor. Radical's dn2cpp backend compiles the managed code for PC or PS Vita. The [U0 editor pipeline](docs/upgrade.md) provides a reference build.
+The [converter](docs/converter.md) upgrades the game to Unity 6 without the editor. Radical uses dn2cpp to compile
+the game code for PC or Vita. See [Vita builds](docs/vita.md) and [how to build a browser release](docs/web-builder.md).
 
-For a PC build, set `RADICAL_ROOT` to a built Radical checkout or place it next to this repository as `../radical`. From Git Bash, run
+<details>
+<summary>Build the PC version from Git Bash</summary>
+
+Follow the [PC setup guide](docs/radical.md) for the prerequisites. Put your built Radical checkout next to
+this repository as `../radical` or set `RADICAL_ROOT` to its location. Run these commands from this repository.
 
 ```sh
 python -I tools/upgrade/convert/runtime.py work/unity-runtime
@@ -40,10 +68,19 @@ MRB_UNITY_RUNTIME=work/unity-runtime python -I tools/upgrade/pipeline.py u2
 MRB_PLAYER=work/u2/player python -I radical/build.py
 ```
 
-See [PC setup](docs/radical.md) and [Vita builds](docs/vita.md) for prerequisites. To produce a browser release on a trusted build machine, follow the [web builder guide](docs/web-builder.md) and run `python -I scripts/vita/build_web_base.py`. GitHub Pages verifies the encrypted bundle pinned in [web/base-release.txt](web/base-release.txt). The builder derives the decryption key locally from your game assemblies.
+The [Unity editor workflow](docs/upgrade.md) provides a reference build for comparison.
 
-## Credits and licence
+</details>
 
-Mother Russia Bleeds was developed by Le Cartel Studio and published by Devolver Digital. This independent fan port is unaffiliated with either company. This repository contains no game files.
+## Acknowledgements
 
-MIT ([LICENSE](LICENSE)). See [THIRD_PARTY_NOTICES](THIRD_PARTY_NOTICES) for third-party attributions and licence boundaries.
+- Le Cartel Studio and Devolver Digital for Mother Russia Bleeds.
+- The [VitaSDK](https://vitasdk.org) team, TheFloW for VitaShell and Team Molecule for HENkaku and Ensō.
+- [Pyodide](https://pyodide.org), UnityPy, NumPy, Pillow, python-lz4 and Brotli for the browser build.
+
+This is an independent fan port, unaffiliated with Le Cartel Studio or Devolver Digital.
+
+## License
+
+The port is licensed under the [MIT License](LICENSE). See [THIRD_PARTY_NOTICES](THIRD_PARTY_NOTICES) for
+third-party credits and licenses.
