@@ -831,6 +831,8 @@ def pack_base_bundle(base_dir: Path, bundle_path: Path) -> dict:
     """Validates `base_dir` and packs it deterministically into `<bundle_path>` (.tar.gz) plus `<bundle_path>.sha256`."""
     base = Path(base_dir)
     manifest = validate_base_dir(base)
+    if not any(e["path"] == "shader-cache.bin" and e["size"] > 0 for e in manifest["files"]):
+        raise ValueError("release bundle needs shader-cache.bin; rebuild with --precompile-shaders --precompile-backend psp2cgc")
     out = Path(bundle_path)
     out.parent.mkdir(parents=True, exist_ok=True)
 

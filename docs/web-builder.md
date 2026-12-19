@@ -39,6 +39,17 @@ Plain files in `web/base/` are limited to non-game-asset metadata and publicly r
 `base-manifest.json`, `param.sfo`, `radical-game.txt`, `cg/`, `typetrees/`, `steam-builds.json`, `livearea.json`,
 `trophies.json`, `trophy_icons.zip`, and `store/` (SHA-256-pinned Steam store images).
 
+## Building a release base
+
+On a trusted Windows build machine with the game, the port prerequisites and a built
+Radical checkout, set `RADICAL_ROOT` and `RADICAL_PSP2CGC` and run
+`python -I scripts/vita/build_web_base.py`. This runs the steps below with
+`--bundle`. The [private tag workflow](https://github.com/xob0t/radical/blob/main/docs/vita-web-release.md)
+runs the same command. Only the release bundle and its checksum go to Releases.
+The public Pages job still verifies the pinned bundle and needs no SDK or game.
+If the runner has already prepared the Unity runtime, set `MRB_UNITY_RUNTIME`
+to its directory to reuse it across clean builds.
+
 ## Staging the site
 
 ```
@@ -47,7 +58,7 @@ python -I tools/upgrade/convert/runtime.py work/unity-runtime
 MRB_UNITY_RUNTIME=work/unity-runtime python -I tools/upgrade/pipeline.py u2
 RADICAL_ROOT=<radical> MRB_PLAYER=work/u2/player python -I tools/textures/build_pack.py
 RADICAL_ROOT=<radical> MRB_PLAYER=work/u2/player python -I radical/build.py \
-    --arch armv7 --dn2cpp-trim-reflection --precompile-shaders
+    --arch armv7 --dn2cpp-trim-reflection --precompile-shaders --precompile-backend psp2cgc
 RADICAL_ROOT=<radical> MRB_PLAYER=work/u2/player python -I scripts/vita/stage_data.py \
     --local work/stage-local --schemas <radical>/work/typetrees
 
