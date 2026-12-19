@@ -311,6 +311,14 @@ def build_texture_pack(converted_data_dir, stream_dir, plan, out_dir, log, progr
     missing = sorted({(t["file"], t["path_id"]) for t in textures} - seen)
     if missing:
         raise Refused(f"{len(missing)} textures of the command-line pack weren't made, first {missing[0]}")
+    return _finish_pack(writer, plan, out_dir, by_format, t0)
+
+
+def _finish_pack(writer, plan, out_dir, by_format, t0):
+    import subst
+
+    pack_build = plan["texture_pack"]["build"]
+    want_containers = plan["texture_pack"]["containers"]
     order = {(r[0], r[1]): i for i, r in enumerate(plan["texture_pack"]["records"])}
     writer.items.sort(key=lambda it: order[(it[0], it[1])])
     manifest = writer.write(out_dir)
@@ -327,6 +335,80 @@ def build_texture_pack(converted_data_dir, stream_dir, plan, out_dir, log, progr
         "texel_bytes": dict(by_format),
         "stored": sum(s for _, s in m.containers),
     }
+
+
+def split_work(plan, count):
+    """Keep each serialized file with its textures. Schedule the largest bundles first."""
+    files = [e for e in plan["data"] if e["how"] == "convert"]
+    # On the release build, conversion costs roughly 20 times as much per input
+    # byte as texture processing. This is only a scheduling hint.
+    weights = {e["path"]: 20 * e["source_size"] for e in files}
+    for (name, _), rec in _texture_records(plan).items():
+        weights[name] += rec["data_size"]
+    groups = [[] for _ in range(count)]
+    loads = [0] * len(groups)
+    for name in sorted(weights, key=weights.get, reverse=True):
+        i = min(range(len(groups)), key=loads.__getitem__)
+        groups[i].append(name)
+        loads[i] += weights[name]
+    return groups
+
+
+def prepare_part(game_dir, base_dir, out_dir, index, count, log, progress):
+    """Convert a disjoint set of files and compress their verified textures in one Web Worker."""
+    plan = load_plan(base_dir)
+    names = set(split_work(plan, count)[index])
+    if not names:
+        return []
+    entries = [e for e in plan["data"] if e["how"] == "convert" and e["path"] in names]
+    steam = Path(game_dir) / DATA_DIR
+    data = Path(out_dir) / "data"
+    converted = convert_data(steam, base_dir, data, entries, log, progress, (0, 0.25))
+    paths = [path for _, _, path in converted]
+    if any(row[0] in names for row in plan["texture_pack"]["records"]):
+        pack = Path(out_dir) / f"part-{index}"
+        _, stats = build_texture_pack(data, steam, plan, pack, log, progress, (0.25, 1), only_files=names)
+        paths.extend(str(pack / name) for name in ["manifest.bin", *stats["containers"]])
+    progress(1, "Batch complete")
+    return paths
+
+
+def merge_parts(plan, out, count, progress):
+    """Consume temporary worker packs in release order without recompressing their LZ4 blocks."""
+    import subst
+
+    start = time.time()
+    writer = subst.Writer(plan["texture_pack"]["build"])
+    expected = _texture_records(plan)
+    by_format = collections.Counter()
+    for i in range(count):
+        folder = out / f"part-{i}"
+        if not folder.exists():
+            continue  # A part containing only levels has no texture pack.
+        manifest = subst.read_manifest((folder / "manifest.bin").read_bytes())
+        if manifest.build != writer.build or [name for name, _ in manifest.containers] != [subst.CONTAINER]:
+            raise Refused(f"unexpected texture pack from worker {i + 1}")
+        with (folder / subst.CONTAINER).open("rb") as f:
+            for r in manifest.textures:
+                if expected.pop((r.file, r.path_id), None) is None:
+                    raise Refused(f"unexpected or duplicate texture {r.file} {r.path_id}")
+                f.seek(r.offset)
+                block = f.read(r.stored_size)
+                if hashlib.sha256(block).digest() != r.sha256:
+                    raise Refused(f"damaged texture {r.file} {r.path_id}")
+                writer.items.append((r.file, r.path_id, r.asset, r.fmt, r.codec, r.mips, r.width, r.height,
+                                     block, r.texel_bytes))
+                by_format[subst.FORMAT_NAMES[r.fmt]] += r.texel_bytes
+        # The writer owns the blocks now. Release the temporary MEMFS copy
+        # before allocating the combined container.
+        (folder / subst.CONTAINER).unlink()
+        (folder / "manifest.bin").unlink()
+        folder.rmdir()
+        progress(0.28 + 0.42 * (i + 1) / count, "Joining texture packs")
+    if expected:
+        raise Refused(f"{len(expected)} missing textures from workers")
+    progress(0.70, "Verifying texture pack")
+    return _finish_pack(writer, plan, out / "data" / "radical-textures", by_format, start)
 
 
 def make_livearea(base_dir, out_dir, log=print):
@@ -375,12 +457,16 @@ def build(game_dir, base_dir, out_dir, log=print, progress=lambda f, t: None, on
 
     Returns {"entries": [[vpk_path, "game"|"out", path], ...], "summary": {...}}.
     """
+    inputs = check_inputs(game_dir, base_dir, log, progress)
+    return finish_build(inputs, out_dir, log, progress, only_textures=only_textures)
+
+
+def check_inputs(game_dir, base_dir, log, progress):
+    """Reject a bad plan or audio stream before starting expensive conversion workers."""
     t_start = time.time()
     game = Path(game_dir)
     steam_data = game / DATA_DIR
     base = Path(base_dir)
-    out = Path(out_dir)
-    out_data = out / "data"
     plan = load_plan(base)
 
     entries_by_how = collections.defaultdict(list)
@@ -392,7 +478,6 @@ def build(game_dir, base_dir, out_dir, log=print, progress=lambda f, t: None, on
         raise Refused(f"plan.json names files this builder can't make ({sorted(unknown)}); reload the page")
 
     vpk = []
-    summary = {"build": plan["build"]}
 
     # 1. Verify untouched audio stream files (.resource) in place (streamed straight from player disk into VPK).
     progress(0.01, "Checking audio streams")
@@ -429,8 +514,25 @@ def build(game_dir, base_dir, out_dir, log=print, progress=lambda f, t: None, on
         vpk.append([f"data/{e['path']}", "game", rel_in_game])
     log(f"{len(copies)} audio/game files verified, {total / 2**20:.1f} MiB ({time.time() - t0:.0f} s)")
 
+    return t_start, steam_data, base, plan, entries_by_how, vpk
+
+
+def finish_build(inputs, out_dir, log, progress, parts=0, only_textures=None):
+    """Use worker outputs if available, otherwise convert locally."""
+    t_start, steam_data, base, plan, entries_by_how, vpk = inputs
+    out = Path(out_dir)
+    out_data = out / "data"
+    summary = {"build": plan["build"]}
+
     # 2. Convert Unity 5.3 serialized files to Unity 6000.3.23f1 (U2 pure-Python converter).
-    vpk += convert_data(steam_data, base, out_data, entries_by_how["convert"], log, progress, (0.08, 0.28))
+    if parts:
+        for e in entries_by_how["convert"]:
+            path = out_data / e["path"]
+            if path.stat().st_size != e["size"] or sha256_file(path) != e["sha256"]:
+                raise Refused(f"invalid converted file from workers: {e['path']}")
+            vpk.append([f"data/{e['path']}", "out", str(path)])
+    else:
+        vpk += convert_data(steam_data, base, out_data, entries_by_how["convert"], log, progress, (0.08, 0.28))
 
     # 3. Copy U2 metadata & first-use list from decrypted base.
     for e in entries_by_how["base-data"]:
@@ -447,15 +549,18 @@ def build(game_dir, base_dir, out_dir, log=print, progress=lambda f, t: None, on
 
     # 4. Build Vita texture substitution pack (reading converted serialized files from out_data, .resS from steam_data).
     pack_dir = out_data / "radical-textures"
-    manifest_sha, stats = build_texture_pack(
-        out_data, steam_data, plan, pack_dir, log, progress, (0.28, 0.94), only_files=only_textures,
-    )
+    if parts:
+        manifest_sha, stats = merge_parts(plan, out, parts, progress)
+    else:
+        manifest_sha, stats = build_texture_pack(
+            out_data, steam_data, plan, pack_dir, log, progress, (0.28, 0.94), only_files=only_textures,
+        )
     same_manifest = manifest_sha == plan["texture_pack"]["manifest_sha256"]
     summary["texture_pack"] = stats | {"manifest_sha256": manifest_sha, "same_as_command_line": same_manifest}
     log(
         f"texture pack: {stats['textures']} textures, {stats['stored'] / 2**20:.1f} MiB stored, "
         f"manifest {manifest_sha[:12]}... ({'exact match' if same_manifest else 'matching texels & metadata, different LZ4 framing'}; "
-        f"{stats['seconds']:.0f} s)"
+        f"{'merge and verification ' if parts else ''}{stats['seconds']:.0f} s)"
     )
     expected_pack_paths = {"radical-textures/manifest.bin"} | {f"radical-textures/{c}".lower() for c in stats["containers"]}
     listed_pack_paths = {e["path"].lower() for e in entries_by_how["pack"]}

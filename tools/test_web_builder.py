@@ -97,6 +97,42 @@ class TestTextureCodecs(unittest.TestCase):
                 self.assertEqual(bc1, real_etcpak.compress_bc1(arr.tobytes(), w, h))
                 self.assertEqual(bc3, real_etcpak.compress_bc3(arr.tobytes(), w, h))
 
+    def test_browser_dxt_matches_reference(self):
+        node = shutil.which("node")
+        if not node:
+            self.skipTest("node not installed")
+        # Cover mixed, clear, opaque and solid 565 blocks, including alpha
+        # values at the cutout threshold and endpoints with tied brightness.
+        pixels = np.random.default_rng(1986).integers(0, 256, (128, 256, 4), dtype=np.uint8)
+        pixels[:4, :, 3] = 0
+        pixels[4:8, :, 3] = 255
+        pixels[8:12, :, :] = (211, 174, 38, 127)
+        pixels[12:16, :, :3] &= np.uint8(3)
+        pixels[16:20, :, :3] = (128, 64, 32)
+        pixels[16:20, ::2, 3] = 128
+        pixels[16:20, 1::2, 3] = 127
+        pixels[20:24, :, 3] = 120
+
+        def bc1(a):
+            return texture_codecs.compress_bc1(a.tobytes(), a.shape[1], a.shape[0])
+
+        expected = (bc1(pixels) + subst.bc1a_encode(pixels, bc1)
+                    + texture_codecs.compress_bc3(pixels.tobytes(), 256, 128))
+        script = f"""
+import {{ encodeBlocks }} from {json.dumps((REPO / "web" / "dxt.js").as_uri())};
+import {{ readFileSync }} from 'node:fs';
+const input = readFileSync(0);
+for (const fmt of ['DXT1', 'DXT1A', 'DXT5']) {{
+  const size = 128 * 256 / (fmt === 'DXT5' ? 1 : 2);
+  const dst = new Uint8Array(size + 16).subarray(8, size + 8);
+  encodeBlocks(input, 256, 128, fmt, dst);
+  process.stdout.write(dst);
+}}
+"""
+        result = subprocess.run([node, "--input-type=module", "-e", script], input=pixels.tobytes(),
+                                capture_output=True, check=True)
+        self.assertEqual(sha256_bytes(result.stdout), sha256_bytes(expected))
+
     def test_setup_stand_ins(self):
         installed = builder.setup(stand_ins=True)
         self.assertIn("etcpak", installed)
@@ -116,6 +152,68 @@ class TestTextureCodecs(unittest.TestCase):
         r = subprocess.run([sys.executable, "-I", "-c", code], capture_output=True, text=True, check=False)
         self.assertEqual(r.returncode, 0, f"stdout={r.stdout}\nstderr={r.stderr}")
         self.assertEqual(r.stdout.strip(), "OK")
+
+
+class TestParallelBuild(unittest.TestCase):
+    def test_texture_memory_error_reaches_worker_retry(self):
+        from types import SimpleNamespace
+        from unittest.mock import patch
+
+        tex = SimpleNamespace(m_Name="sprite", m_Width=8, m_Height=8, m_IsReadable=False)
+        obj = SimpleNamespace(assets_file=SimpleNamespace(name="sprites"), type=SimpleNamespace(name="Texture2D"),
+                              read=lambda: tex, path_id=1)
+        with tempfile.TemporaryDirectory() as tmp, \
+                patch("UnityPy.load", return_value=SimpleNamespace(objects=[obj])), \
+                patch.object(texture_build, "texture_bytes", side_effect=MemoryError):
+            with self.assertRaises(MemoryError):
+                texture_build.build_file((tmp, "sprites", None, None))
+
+    def test_split_keeps_textures_with_their_source_file(self):
+        plan = {
+            "data": [{"path": name, "how": "convert", "source_size": size}
+                     for name, size in (("level0", 7), ("assets", 1), ("level1", 3))]
+                    + [{"path": "stream", "how": "game"}],
+            "texture_pack": {"fields": ["file", "path_id", "data_size"],
+                             "records": [["assets", 1, 140], ["assets", 2, 140]]},
+        }
+        self.assertEqual(builder.split_work(plan, 2), [["assets"], ["level0", "level1"]])
+        self.assertEqual(builder.split_work(plan, 1), [["assets", "level0", "level1"]])
+
+    def test_merge_matches_serial_and_rejects_missing_duplicate_or_damaged_parts(self):
+        pack = {"build": "player example", "containers": [subst.CONTAINER],
+                "fields": ["file", "path_id"], "records": [["b.assets", 2], ["a.assets", 1]]}
+        plan = {"texture_pack": pack}
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            serial = subst.Writer(pack["build"])
+            for i, (name, pid) in enumerate(pack["records"]):
+                pixels = bytes([pid] * 256) if i else bytes(range(256))
+                asset = subst.AssetInfo(name, 8, 8, 4, 1, len(pixels), subst.INLINE, None, 0, len(pixels),
+                                        hashlib.sha256(pixels).digest())
+                part = subst.Writer(pack["build"])
+                for writer in (serial, part):
+                    writer.add(name, pid, asset, subst.RGBA8, 8, 8, 1, pixels)
+                part.write(root / f"source-{1 - i}")
+            serial.write(root / "serial")
+
+            def merge(n, damage=False):
+                for i in range(n):
+                    shutil.copytree(root / f"source-{i % 2}", root / f"part-{i}", dirs_exist_ok=True)
+                if damage:
+                    (root / "part-0" / subst.CONTAINER).write_bytes(b"damaged")
+                builder.merge_parts(plan, root, n, lambda *_: None)
+
+            merge(2)
+            self.assertFalse(list(root.glob("part-*")))
+            for name in ("manifest.bin", subst.CONTAINER):
+                self.assertEqual((root / "serial" / name).read_bytes(),
+                                 (root / "data" / "radical-textures" / name).read_bytes())
+            with self.assertRaisesRegex(builder.Refused, "missing textures"):
+                merge(1)
+            with self.assertRaisesRegex(builder.Refused, "duplicate texture"):
+                merge(3)
+            with self.assertRaisesRegex(builder.Refused, "damaged texture"):
+                merge(2, damage=True)
 
 
 class TestBuilderRefusals(unittest.TestCase):
@@ -368,6 +466,11 @@ class TestBuilderRefusals(unittest.TestCase):
                 m_StreamData = _SD()
 
             self.assertEqual(texture_build.read_stream(root, _Tex()), b"456789")
+            index = texture_build._stream_index(root)
+            self.assertEqual(texture_build.read_stream(root, _Tex(), index), b"456789")
+            index["sharedassets0.assets.ress"].append(root / "sharedassets0.assets.resS")
+            with self.assertRaisesRegex(ValueError, "ambiguous"):
+                texture_build.read_stream(root, _Tex(), index)
 
 
 class TestStageWebHelpers(unittest.TestCase):
@@ -580,7 +683,7 @@ class TestJsModules(unittest.TestCase):
         node = shutil.which("node")
         if not node:
             self.skipTest("node not installed")
-        js_files = [str(REPO / "web" / f) for f in ("app.js", "worker.js", "pyrun.js", "vpk.js")]
+        js_files = [str(REPO / "web" / f) for f in ("app.js", "worker.js", "pyrun.js", "vpk.js", "dxt.js")]
         for f in js_files:
             r = subprocess.run([node, "--check", f], capture_output=True, text=True, check=False)
             self.assertEqual(r.returncode, 0, f"{f}: {r.stderr}")

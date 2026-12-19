@@ -3,9 +3,10 @@
 // into browser RAM) and runs web/builder.py to convert 5.3 -> 6000.3 data, build the Vita texture pack, compose
 // LiveArea art, and pack TROPHY.TRP. Generic RPC comes from Radical's tools/web-builder/worker_helpers.js.
 // Adapted from xob0t/rubinite-radical's web/worker.js (MIT, (c) 2026 xob0t).
+import { encode } from './dxt.js';
 import { loadPyodide } from 'https://cdn.jsdelivr.net/pyodide/v314.0.8/full/pyodide.mjs';
 import { bindWorkerApi, downloadBytes } from './worker_helpers.js';
-import { PACKAGES, checkInstall, installPython, runBuild } from './pyrun.js';
+import { PACKAGES, checkInstall, installPython, runBuild } from './pyrun.js?v=2';
 
 const HINT = 'Stage the site with: python -I scripts/vita/stage_web.py';
 const fetchBytes = (url) => downloadBytes(url, HINT);
@@ -13,11 +14,18 @@ let pyPromise = null;
 let mounted = false;
 let verified = null;
 
-function python() {
+const scripts = new Map();
+function python(sources) {
   pyPromise ??= (async () => {
     const py = await loadPyodide();
+    py.registerJsModule('mrb_dxt', { encode });
     await py.loadPackage(PACKAGES, { messageCallback() {} });
-    await installPython(py, fetchBytes);
+    await installPython(py, async (url) => {
+      if (sources) return sources.get(url);
+      const bytes = await fetchBytes(url);
+      scripts.set(url, bytes);
+      return bytes;
+    });
     py.FS.mkdirTree('/out');
     return py;
   })().catch((e) => {
@@ -49,7 +57,107 @@ function mountGame(py, files) {
   mounted = true;
 }
 
+// Each helper needs its own Python heap. Leave room for the tab, the final pack
+// and the rest of the system. Use the original serial build on small machines.
+function workerCount() {
+  const cores = navigator.hardwareConcurrency || 1;
+  const memory = navigator.deviceMemory || 4;
+  return Math.max(1, Math.min(4, Math.floor(cores / 2), Math.floor(memory / 2)));
+}
+
+function clearOutput(py) {
+  py.runPython('import shutil\nshutil.rmtree("/out", ignore_errors=True)');
+  py.FS.mkdirTree('/out');
+}
+
+class BuildFailure extends Error {}
+
+async function prepareParts(py, files, log, progress) {
+  const count = workerCount();
+  if (count === 1) return 0;
+  const workers = [];
+  const fractions = Array(count).fill(0);
+  // Share the checked conversion inputs, never the decryption key. Game files
+  // are structured-cloned File handles, not copies of the 2.7 GiB streams.
+  const base = ['plan.json', 'layouts-5.3.json', 'layouts-6000.3.json']
+    .map((name) => [name, py.FS.readFile('/base/' + name)]);
+  log(`Converting game data and packing textures with ${count} workers`);
+  const start = performance.now();
+  progress(0.08, 'Starting conversion workers');
+  function run(index) {
+    return new Promise((resolve, reject) => {
+      const helper = new Worker(import.meta.url, { type: 'module' });
+      workers.push(helper);
+      helper.onerror = (event) => {
+        event.preventDefault();
+        reject(new Error(event.message || 'Worker stopped'));
+      };
+      helper.onmessageerror = () => reject(new Error('Could not read worker result'));
+      helper.onmessage = ({ data }) => {
+        if (data.event === 'line') {
+          log(`Worker ${index + 1}: ${data.text}`);
+        } else if (data.event === 'step') {
+          fractions[index] = data.fraction;
+          const done = fractions.reduce((a, b) => a + b, 0);
+          const label = fractions.every((f) => f >= 0.25) ? 'Packing textures' : 'Converting game data';
+          progress(0.08 + 0.82 * done / count, label);
+        } else if (data.result?.unavailable) {
+          reject(new Error(data.result.unavailable));
+        } else if (data.failure) {
+          // A rejected game file or failed texture check will also fail serially.
+          reject(new BuildFailure(data.failure));
+        } else {
+          helper.terminate();
+          resolve(data.result.outputs);
+        }
+      };
+      helper.postMessage({ id: 1, fn: 'part', args: [files, base, scripts, index, count] });
+    });
+  }
+  try {
+    const parts = await Promise.all(fractions.map((_, i) => run(i)));
+    // Drop each transferred buffer once the filesystem has its own copy.
+    while (parts.length) {
+      for (const [path, bytes] of parts.pop()) {
+        py.FS.mkdirTree(path.slice(0, path.lastIndexOf('/')));
+        py.FS.writeFile(path, bytes);
+      }
+    }
+    log(`Converted and packed in ${((performance.now() - start) / 1000).toFixed(1)} s`);
+    return count;
+  } catch (error) {
+    if (error instanceof BuildFailure) throw error;
+    log(`Parallel build stopped (${error.message}). Retrying with one worker.`);
+    clearOutput(py);
+    progress(0.08, 'Restarting conversion with one worker');
+    return 0;
+  } finally {
+    for (const worker of workers) worker.terminate();
+  }
+}
+
+const log = (text) => self.postMessage({ event: 'line', text });
+const progress = (fraction, text) => self.postMessage({ event: 'step', fraction, text });
+
 bindWorkerApi({
+  async part(files, base, sources, index, count) {
+    try {
+      const py = await python(sources);
+      mountGame(py, files);
+      py.FS.mkdirTree('/base');
+      for (const [name, bytes] of base) py.FS.writeFile('/base/' + name, bytes);
+      const builder = py.globals.get('builder');
+      const paths = builder.prepare_part('/game', '/base', '/out', index, count, log, progress).toJs();
+      const outputs = paths.map((path) => [path, py.FS.readFile(path)]);
+      return { outputs, transfer: outputs.map(([, bytes]) => bytes.buffer) };
+    } catch (error) {
+      // Pyodide exposes the Python exception class as type. Refused means the
+      // input failed validation. Resource failures can occur even after startup.
+      if (error.type === 'Refused') throw error;
+      return { unavailable: error.message || String(error) };
+    }
+  },
+
   async ping() {
     await python();
     return { ok: true };
@@ -70,7 +178,7 @@ bindWorkerApi({
       },
     });
     if (!verdict.ok) return verdict;
-    verified = verdict.build;
+    verified = files;
     const key = verdict.key.slice().buffer;
     return { ...verdict, key, transfer: [key] };
   },
@@ -78,11 +186,10 @@ bindWorkerApi({
   async build() {
     if (!verified) throw new Error('Select and verify the game folder first.');
     const py = await python();
-    const log = (text) => self.postMessage({ event: 'line', text });
-    const res = runBuild(py, {
-      gameDir: '/game',
-      log,
-      progress: (fraction, text) => self.postMessage({ event: 'step', fraction, text }),
+    clearOutput(py);
+    const res = await runBuild(py, {
+      gameDir: '/game', log, progress,
+      prepare: () => prepareParts(py, verified, log, progress),
     });
     const outputs = [];
     const game = [];
@@ -90,16 +197,13 @@ bindWorkerApi({
     for (const [dst, kind, path] of res.entries) {
       if (kind === 'out') {
         const bytes = py.FS.readFile(path);
-        const copy = new Uint8Array(bytes.byteLength);
-        copy.set(bytes);
-        outputs.push([dst, copy.buffer]);
-        transfer.push(copy.buffer);
+        outputs.push([dst, bytes.buffer]);
+        transfer.push(bytes.buffer);
       } else {
         game.push([dst, path]);
       }
     }
-    py.runPython('import shutil\nshutil.rmtree("/out", ignore_errors=True)');
-    py.FS.mkdirTree('/out');
+    clearOutput(py);
     return { summary: res.summary, outputs, game, transfer };
   },
 });

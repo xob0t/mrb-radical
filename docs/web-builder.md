@@ -21,10 +21,23 @@ everything `scripts/vita/stage_data.py` stages into `app0:/data` inside the VPK:
 | Game code & shaders | Prebuilt `dn2cpp` ARMv7 `eboot.bin`, `param.sfo`, `cg/`, `cg-jobs.bin` or `shader-cache.bin`, `typetrees/6000.3.23f1.bin`, `radical-game.txt` (`app0:/data`) | Exported from the CLI VPK by `export_base.py`; `eboot.bin` and the shader bundle are served encrypted and decrypted in-browser with a key derived from the player's shipped Steam `Managed/*.dll` files (`radical/steam-builds.json`) |
 | Unity 5.3 -> 6000.3 data | `Mother Russia Bleeds_Data` serialized files (`51.3 MiB`) | Converted in-browser by U2's pure-Python converter (`tools/upgrade/convert/stage.py`) using decrypted `layouts-5.3.json` and `layouts-6000.3.json`, verified byte-for-byte against `plan.json` |
 | U2 metadata & first-use | `RuntimeInitializeOnLoads.json`, `ScriptingAssemblies.json`, `app.info`, `radical-first-use.txt` | Decrypted from `base/` and verified by SHA-256 against `plan.json` |
-| Texture substitution pack | Converted serialized files + `.resS` byte ranges read on demand from `WORKERFS` | Built by `tools/textures/texture_build.py` + `tools/textures/rules.py` + pure-NumPy `tools/textures/texture_codecs.py`, verified texture-by-texture against `plan.json`; all 48 `.resS` files (`2.7 GiB`) are omitted from the VPK |
+| Texture substitution pack | Converted serialized files + `.resS` byte ranges read on demand from `WORKERFS` | Built by `tools/textures/texture_build.py` using the port's texture rules and verified texture by texture against `plan.json`. The VPK omits all 48 `.resS` files (`2.7 GiB`). |
 | Audio streams (`.resource`) | Player's `Mother Russia Bleeds_Data/*.resource` (`504.7 MiB`) | Verified by SHA-256 against `plan.json` and streamed directly from disk into `data/` in 4 MiB chunks |
 | LiveArea artwork | Site-hosted `base/store/` copies of Steam store art pinned by `radical/livearea.json` | Composed and validated in-browser by `tools/mrb_livearea.py` + Radical's `livearea.py` |
 | Native PS Vita trophies | Site-hosted `base/trophies.json` + `base/trophy_icons.zip` | Packed into `sce_sys/trophy/MRBR00001_00/TROPHY.TRP` by `tools/mrb_trophies.py` + Radical's `trp.py` |
+
+### Conversion and texture packing
+
+After checking the audio streams, the builder divides the serialized files among up to four Web Workers.
+It keeps each file with its textures and assigns larger jobs first. Each worker has a separate Pyodide heap,
+so the builder limits the count to half the reported logical CPUs and one worker per 2 GiB of reported RAM.
+It uses a single worker on smaller machines and retries with one worker if a helper cannot start or runs
+out of memory. Failed game file checks stop the build.
+
+For single-level DXT1, DXT1A and DXT5 textures with dimensions divisible by four, `web/dxt.js` encodes
+4×4 blocks directly from Pyodide memory. The NumPy implementation in `tools/textures/texture_codecs.py`
+handles padded textures and mip chains. Workers verify each converted file and texture against the release
+plan. The main worker assembles the compressed blocks in release order and verifies the finished pack.
 
 ## Encrypted base
 
@@ -98,5 +111,6 @@ python -I tools/test_web_builder.py
 node --check web/app.js
 node --check web/worker.js
 node --check web/pyrun.js
+node --check web/dxt.js
 node --check web/vpk.js
 ```

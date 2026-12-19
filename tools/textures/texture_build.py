@@ -11,10 +11,21 @@ mounted Steam install without copying 2.7 GiB into memory.
 import hashlib
 import importlib.util
 import re
+import sys
 import time
 from pathlib import Path
 
 import subst  # noqa: E402  (Radical's tools/texture-subst/subst.py, on sys.path by caller)
+
+
+# The browser worker supplies a zero-copy block encoder. The CLI, tests and
+# standalone Pyodide callers can still use the shared reference implementation.
+mrb_dxt = None
+if sys.platform == "emscripten":
+    try:
+        import mrb_dxt
+    except ImportError:
+        pass
 
 
 def _load_rules():
@@ -42,17 +53,27 @@ FORMATS = {
 }
 
 
-def read_stream(stream_dir: Path, tex) -> bytes:
+def _stream_index(root):
+    # WORKERFS directory/stat calls cross the Python/JS boundary. Scan once per job,
+    # keeping collisions so even exact-case requests still reject ambiguous names.
+    index = {}
+    if root.is_dir():
+        for p in root.iterdir():
+            if p.is_file():
+                index.setdefault(p.name.lower(), []).append(p)
+    return index
+
+
+def read_stream(stream_dir: Path, tex, index=None) -> bytes:
     sd = tex.m_StreamData
     rel = sd.path.replace("\\", "/")
     root = Path(stream_dir)
     base = rel.rsplit("/", 1)[-1]
-    if root.is_dir():
-        matches = [p for p in root.iterdir() if p.is_file() and p.name.lower() == base.lower()]
-        if len(matches) > 1:
-            raise ValueError(f"{sd.path}: ambiguous case-folded stream files in {root}")
-    else:
-        matches = []
+    if index is None:
+        index = _stream_index(root)
+    matches = index.get(base.lower(), ())
+    if len(matches) > 1:
+        raise ValueError(f"{sd.path}: ambiguous case-folded stream files in {root}")
     target = root / rel
     if not target.is_file():
         # Unity 5.3 / 6000.3 stream paths may carry archive:/ prefixes; resolve by basename when present.
@@ -69,10 +90,10 @@ def read_stream(stream_dir: Path, tex) -> bytes:
     return data
 
 
-def texture_bytes(data_dir: Path, tex, stream_dir: Path | None = None) -> bytes:
+def texture_bytes(data_dir: Path, tex, stream_dir: Path | None = None, index=None) -> bytes:
     sd = tex.m_StreamData
     if sd is not None and sd.size:
-        return read_stream(stream_dir if stream_dir is not None else data_dir, tex)
+        return read_stream(stream_dir if stream_dir is not None else data_dir, tex, index)
     return bytes(tex.image_data or b"")
 
 
@@ -111,6 +132,7 @@ def build_file(job):
 
     data_path = Path(data_dir)
     stream_path = Path(stream_dir) if stream_dir is not None else data_path
+    streams = _stream_index(stream_path)
     env = UnityPy.load(str(data_path / name))
     out = []
     for obj in env.objects:
@@ -125,8 +147,10 @@ def build_file(job):
             continue
         t0 = time.time()
         try:
-            raw = texture_bytes(data_path, tex, stream_dir=stream_path)
+            raw = texture_bytes(data_path, tex, stream_dir=stream_path, index=streams)
             rgba = decode_rgba(tex, raw)
+        except MemoryError:
+            raise  # Let the browser retry with a single Python heap.
         except Exception as e:  # noqa: BLE001
             out.append(((name, obj.path_id), None, None, 0, 0, 0, None, {"name": tex.m_Name, "error": str(e)}))
             continue
@@ -137,7 +161,13 @@ def build_file(job):
             tex.m_MipCount, tex.m_TextureSettings.m_FilterMode, rgba,
         )
         level = rules.resample(rgba, w, h)
-        texels = subst.mip_chain(level, FORMATS[fmt], mips)
+        if mrb_dxt is not None and mips == 1 and fmt in ("DXT1", "DXT1A", "DXT5") and not (w % 4 or h % 4):
+            # Borrow the contiguous bottom-first RGBA array directly in JS. Multi-level
+            # and padded textures still use the shared reference encoder.
+            texels = bytearray(subst.level_bytes(FORMATS[fmt], w, h))
+            mrb_dxt.encode(memoryview(level), w, h, fmt, memoryview(texels))
+        else:
+            texels = subst.mip_chain(level, FORMATS[fmt], mips)
         decision = {
             "name": tex.m_Name,
             "logical": [tex.m_Width, tex.m_Height],
