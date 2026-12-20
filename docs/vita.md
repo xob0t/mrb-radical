@@ -14,7 +14,8 @@ RADICAL_ROOT=<radical> MRB_PLAYER=<u2 player> python -I tools/textures/build_pac
 RADICAL_ROOT=<radical> MRB_PLAYER=<u2 player> python -I scripts/vita/stage_data.py \
     --schemas <radical>/work/typetrees
 
-# 3. Build the ARMv7 VPK (the wrapper defaults --vita-heap-mb 128 and auto-builds LiveArea art + TROPHY.TRP for vpk;
+# 3. Build the ARMv7 VPK (the wrapper defaults --vita-heap-mb 128 as Radical's soft speculative C-heap budget
+#    — normal allocations grow dynamically in hosts/vita/heap.cpp — and auto-builds LiveArea art + TROPHY.TRP for vpk;
 #    pass --no-livearea / --no-trophies to omit them, or --vita-livearea <dir> / --vita-trophy MRBR00001_00=<trp>)
 RADICAL_ROOT=<radical> MRB_PLAYER=<u2 player> python -I radical/build.py \
     --arch armv7 --dn2cpp-trim-reflection --precompile-shaders
@@ -132,7 +133,7 @@ Run across four consecutive Vita3K batches (`RADICAL_FIXED_DT=60`, `--clear-save
 - **`survival-extras`** (`-mrb-diag -mrb-no-shots` across `Menu@120;Level 8-6@180;EndScore@120;Credits@120;Survival 0@180..Survival 9@180`): `RESULT exit 0`, `2,392` frames, `0` exceptions, `0` errors, `0` OOMs, `0` `drawn with no Cg program` warnings, `132` precompiled GXPs loaded (`0` misses, `libshacccg.suprx` not loaded), `819` pack textures (`0` failed), peak CDRAM `76.6 MiB`, peak LPDDR `10.0 MiB` (`0.0 MiB` texture spill).
 - **`Loading`** runs on every scene transition across `story-1..3` (`0` exceptions, `0` errors).
 
-Per-scene memory peaks across all 48 playable/UI scenes (`C heap` of `128 MiB`, `GC heap` steady at `15.5 MiB`, `LPDDR texture spill` `0.0 MiB`, `0` exceptions/errors on every row):
+Per-scene memory peaks across all 48 playable/UI scenes (dynamic C heap with `128 MiB` soft speculative budget, `GC heap` steady at `15.5 MiB`, `LPDDR texture spill` `0.0 MiB`, `0` exceptions/errors on every row):
 
 | Scene | Batch | Frames | End | C heap used / taken (MiB) | GC (MiB) | CDRAM peak (MiB) | LPDDR (MiB) | Min kernel free (MiB) |
 |---|---|---:|---|---:|---:|---:|---:|---:|
@@ -220,7 +221,7 @@ Real PS Vita hardware (`MRBR00001`, `--screen off`, `1200` frames, `RADICAL_FIXE
 - **Texture substitution:** `438` textures served from pack (`16.0 MiB` read, `58.4 MiB` texels), `0` failed.
 - **Audio:** `3` Vorbis clips played (`1,910` grains, `0` underruns, `0.0 ms` silence), `0.87 MiB` RAM.
 - **Memory (at end of Level 1-1):**
-  - C heap: `24.9 MiB` used / `33.4 MiB` taken (of `128 MiB`)
+  - C heap: `24.9 MiB` used / `33.4 MiB` taken (dynamic heap, `128 MiB` soft speculative budget)
   - GC heap: `15.6 MiB` (`12.6 MiB` used)
   - GXM CDRAM: `56.8 MiB` peak (`26.0 MiB` free CDRAM)
   - GXM LPDDR: `10.0 MiB` (`0.0 MiB` texture spill), `177.0 MiB` free kernel user RAM

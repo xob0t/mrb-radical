@@ -370,6 +370,7 @@ def main(argv=None):
         args = ["--arch", "x64"] + args
     is_armv7 = is_armv7_args(args)
     head = args[: args.index("--")] if "--" in args else args
+    # Soft live-byte C-heap budget for speculative caches (hosts/vita/heap.cpp grows dynamically and reserves nothing at boot).
     if is_armv7 and not any(a == "--vita-heap-mb" or a.startswith("--vita-heap-mb=") for a in head):
         args = prepend_generated_opts(args, ["--vita-heap-mb", "128"])
     auto_livearea = want_livearea(args, is_armv7=is_armv7, no_livearea=no_livearea)
