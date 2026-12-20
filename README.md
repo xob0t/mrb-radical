@@ -7,9 +7,8 @@ You'll need your own copy of the Windows version on Steam (build `1390163`). No 
 
 ## [Build the game for your Vita in the browser →](https://xob0t.github.io/mrb-radical/web/)
 
-The [web builder](https://xob0t.github.io/mrb-radical/web/) turns your Steam copy into an installable VPK in
-a few minutes. It reads your Steam folder without changing or uploading any files. There's nothing else to install
-on your computer.
+The [web builder](https://xob0t.github.io/mrb-radical/web/) turns your Steam copy into an installable VPK.
+It reads your Steam folder without changing or uploading any files. There's nothing else to install on your computer.
 
 1. On a Vita with HENkaku or Ensō and VitaShell, [install `libshacccg.suprx`](https://cimmerian.gitbook.io/vita-troubleshooting-guide/shader-compiler/extract-libshacccg.suprx)
    in `ur0:data/` or `ur0:data/external/`. You don't need kubridge or FdFix.
@@ -36,7 +35,7 @@ You can't copy progress between Steam and Vita.
 
 There are [34 PS Vita trophies](docs/trophies.md), including a Platinum. To enable them on retail firmware, install
 [NoTrpDrm](https://github.com/Rinnegatamante/NoTrpDrm) under `*main` in `ur0:tai/config.txt` and reboot.
-The game runs fine without it. Keep homebrew trophies local and don't sync them to PSN.
+The game runs fine without it.
 
 ## About the port
 
