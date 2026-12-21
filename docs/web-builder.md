@@ -115,9 +115,13 @@ The Pages workflow (`.github/workflows/web-builder.yml`) publishes **[https://xo
 | Steam | `web/base-release.txt` | `mrb-web-base.tar.gz` | `web/base/` |
 | GOG | `web/gog-release.txt` | `mrb-web-base-gog.tar.gz` | `web/base-gog/` |
 
-Publish only the encrypted bundle and its checksum on a new `vX.Y.Z` GitHub Release. Update the corresponding
-tag file. Local staging places the selected store's bundle under `web/base/` and generates a single-store
-`builds.json`. Pages assembles both stores together.
+For a new game build, publish the encrypted bundle and its checksum on a new `vX.Y.Z` GitHub Release.
+Update that store's tag file on `main` to deploy it. Publishing a release only triggers a Pages build if
+`main` already points to that tag. This lets a release branch publish its assets before the builder changes
+land. For a builder-only patch, keep both store tags and let the push to `main` deploy the site.
+
+Local staging places the selected store's bundle under `web/base/` and generates a single-store `builds.json`.
+Pages assembles both stores together.
 
 ## Tests
 
