@@ -683,7 +683,7 @@ class TestJsModules(unittest.TestCase):
         node = shutil.which("node")
         if not node:
             self.skipTest("node not installed")
-        js_files = [str(REPO / "web" / f) for f in ("app.js", "worker.js", "pyrun.js", "vpk.js", "dxt.js")]
+        js_files = [str(REPO / "web" / f) for f in ("app.js", "install.js", "worker.js", "pyrun.js", "vpk.js", "dxt.js")]
         for f in js_files:
             r = subprocess.run([node, "--check", f], capture_output=True, text=True, check=False)
             self.assertEqual(r.returncode, 0, f"{f}: {r.stderr}")
@@ -808,13 +808,13 @@ console.log('JS_OK');
 
 
 class TestBaseBundleAndPages(unittest.TestCase):
-    def _make_encrypted_base(self, root: Path, shader_files=("cg-jobs.bin",)) -> Path:
+    def _make_encrypted_base(self, root: Path, shader_files=("cg-jobs.bin",), pins=stage_web.STEAM_BUILDS_PATH) -> Path:
         base = root / "base"
         base.mkdir(parents=True, exist_ok=True)
         game = root / "steam"
-        builds_doc = stage_web.load_builds()
+        builds_doc = stage_web.load_builds(pins)
         build_name = builds_doc["builds"][-1]["name"]
-        kfiles = stage_web.key_files()
+        kfiles = stage_web.key_files(pins)
         for idx, rel in enumerate(kfiles):
             p = game / rel
             p.parent.mkdir(parents=True, exist_ok=True)
@@ -864,7 +864,7 @@ class TestBaseBundleAndPages(unittest.TestCase):
         )
 
         plain_payloads = {
-            "steam-builds.json": stage_web.STEAM_BUILDS_PATH.read_bytes(),
+            "steam-builds.json": pins.read_bytes(),
             "livearea.json": (json.dumps(la_cfg) + "\n").encode("utf-8"),
             "trophies.json": trophies_json,
             "trophy_icons.zip": trophy_icons_zip,
@@ -874,9 +874,36 @@ class TestBaseBundleAndPages(unittest.TestCase):
         for name, blob in sorted(store_blobs.items()):
             add_file(f"store/{name}", blob)
 
-        stage_web.encrypt_base(base, manifest, game, base_crypto)
+        stage_web.encrypt_base(base, manifest, game, base_crypto, pins)
         (base / "base-manifest.json").write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
         return base
+
+    def test_gog_bundle_requires_exact_store_pins(self):
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            pins = stage_web.GOG_BUILDS_PATH
+            doc = stage_web.load_builds(pins)
+            self.assertEqual(doc["game_id"], 1230154140)
+            self.assertEqual(len(doc["builds"][-1]["files"]), 6)
+            self.assertEqual(stage_web.key_files(pins), stage_web.key_files())
+            bundle, dest = root / "gog.tar.gz", root / "dest"
+            stage_web.pack_base_bundle(self._make_encrypted_base(root, pins=pins), bundle)
+            for store in ("steam", "other"):
+                with self.assertRaises(ValueError):
+                    stage_web.verify_and_extract_base_bundle(bundle, dest, store=store)
+            stage_web.verify_and_extract_base_bundle(bundle, dest, store="gog")
+            for case in ("fewer_keys", "duplicate_name"):
+                changed = stage_web.load_builds(pins)
+                if case == "fewer_keys":
+                    changed["key_files"] = [stage_web.ASSEMBLY]
+                else:
+                    changed["builds"].insert(0, dict(changed["builds"][0]))
+                alternate = root / "alternate.json"
+                alternate.write_text(json.dumps(changed), encoding="utf-8")
+                stage_web.pack_base_bundle(self._make_encrypted_base(root / case, pins=alternate), bundle)
+                with self.assertRaisesRegex(ValueError, "exact file pins"):
+                    stage_web.verify_and_extract_base_bundle(bundle, dest, store="gog")
+                self.assertEqual(stage_web.load_builds(dest / "steam-builds.json"), doc)
 
     def test_pack_verify_and_extract_round_trip(self):
         with tempfile.TemporaryDirectory() as td:

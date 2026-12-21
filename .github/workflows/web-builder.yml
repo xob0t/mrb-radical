@@ -26,6 +26,11 @@ on:
         required: false
         default: ''
 
+      gog_release_tag:
+        description: 'Optional GOG release tag (blank uses web/gog-release.txt)'
+        required: false
+        default: ''
+
 permissions:
   contents: read
 
@@ -94,6 +99,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           REPO: ${{ github.repository }}
+          GOG_TAG: ${{ inputs.gog_release_tag }}
           INPUT_TAG: ${{ inputs.base_release_tag }}
           RADICAL_ROOT: ${{ github.workspace }}/radical
         run: |
@@ -115,7 +121,10 @@ jobs:
           if [ -z "$steam_tag" ]; then
             steam_tag=$(tr -d '[:space:]' < mrb-radical/web/base-release.txt)
           fi
-          gog_tag=$(tr -d '[:space:]' < mrb-radical/web/gog-release.txt)
+          gog_tag="$GOG_TAG"
+          if [ -z "$gog_tag" ]; then
+            gog_tag=$(tr -d '[:space:]' < mrb-radical/web/gog-release.txt)
+          fi
           fetch_base steam "$steam_tag" mrb-web-base.tar.gz base
           fetch_base gog "$gog_tag" mrb-web-base-gog.tar.gz base-gog
 

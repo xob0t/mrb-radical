@@ -183,7 +183,16 @@ async function walkDroppedDir(dirEntry, prefix, out) {
 async function loadBase(assembly) {
   const routes = await fetch('builds.json', { cache: 'no-cache' });
   if (!routes.ok) throw new Error('Could not load the supported builds. Reload the page.');
-  const folder = selectBase(await sha256Hex(await assembly.arrayBuffer()), await routes.json());
+  let builds;
+  try {
+    builds = await routes.json();
+  } catch (e) {
+    throw new Error(`Invalid builds.json: ${e.message}`);
+  }
+  return loadManifest(selectBase(await sha256Hex(await assembly.arrayBuffer()), builds));
+}
+
+async function loadManifest(folder) {
   const res = await fetch(`${folder}/base-manifest.json`, { cache: 'no-cache' });
   if (!res.ok) {
     throw new Error(
@@ -247,6 +256,7 @@ async function startFromEntries(rootName, fileEntries) {
   }
 
   ui.base = base;
+  el.version.textContent = base.version;
   ui.key = new Uint8Array(verdict.key);
   ui.files = new Map(picked.map((e) => [e.relPath.toLowerCase(), e.file]));
   ui.log.push(`Verified ${verdict.build}; Vita base unlocked`);
@@ -415,6 +425,6 @@ document.addEventListener('drop', async (e) => {
 
 render();
 
-loadBase()
-  .then((b) => { el.version.textContent = b.version; })
+loadManifest('base')
+  .then((b) => { if (!ui.base) el.version.textContent = b.version; })
   .catch(() => {});

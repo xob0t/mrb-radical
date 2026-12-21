@@ -968,12 +968,14 @@ def verify_and_extract_base_bundle(bundle_path: Path, dest_dir: Path, *,
                     shutil.copyfileobj(extracted, out_fh)
 
         manifest = validate_base_dir(tmp_dir)
-        if store:
-            pins = GOG_BUILDS_PATH if store == "gog" else STEAM_BUILDS_PATH
-            expected = load_builds(pins)["builds"][-1]
-            actual = load_builds(tmp_dir / "steam-builds.json")
-            if manifest["build"] != expected["name"] or expected not in actual["builds"]:
-                raise ValueError(f"expected {expected['name']} for {store}")
+        if store is not None:
+            pins = {"steam": STEAM_BUILDS_PATH, "gog": GOG_BUILDS_PATH}.get(store)
+            if pins is None:
+                raise ValueError(f"unknown store {store!r}")
+            expected = load_builds(pins)
+            name = expected["builds"][-1]["name"]
+            if manifest["build"] != name or load_builds(tmp_dir / "steam-builds.json") != expected:
+                raise ValueError(f"expected {name} and its exact file pins for {store}")
         _replace_dir_atomically(tmp_dir, dest)
         tmp_dir = None
         return manifest
@@ -1215,7 +1217,7 @@ def main(argv=None) -> int:
     if a.bundle:
         bundle_path = Path(a.bundle).resolve()
         base = out / "web" / "base"
-        if bundle_path == DEFAULT_BUNDLE and load_builds(base / "steam-builds.json") == load_builds(GOG_BUILDS_PATH):
+        if bundle_path == DEFAULT_BUNDLE.resolve() and load_builds(base / "steam-builds.json") == load_builds(GOG_BUILDS_PATH):
             bundle_path = bundle_path.with_name("mrb-web-base-gog.tar.gz")
         info = pack_base_bundle(base, bundle_path)
         print(

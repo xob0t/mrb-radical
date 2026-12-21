@@ -38,6 +38,14 @@ test('only known assemblies select a release and local staging can serve either 
   assert.equal(selectBase('steam', routes), 'base');
   assert.equal(selectBase('gog', routes), 'base-gog');
   assert.equal(selectBase('gog', { gog: 'base' }), 'base');
+  assert.throws(() => selectBase('gog', null), /Unsupported/);
   assert.throws(() => selectBase('x86', routes), /Unsupported/);
   assert.throws(() => selectBase('gog', { gog: '../other' }), /Unsupported/);
+});
+
+test('a nested player does not replace a complete top-level install', () => {
+  const flat = player('');
+  const nested = player('windows_x64/');
+  const { assembly } = scanFileEntries('game', [...flat, ...nested]);
+  assert.equal(assembly, flat[2].file);
 });

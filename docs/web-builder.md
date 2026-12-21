@@ -125,6 +125,7 @@ tag file. Local staging places the selected store's bundle under `web/base/` and
 python -I tools/test_web_builder.py
 node --test tools/test_web_install.mjs
 node --check web/app.js
+node --check web/install.js
 node --check web/worker.js
 node --check web/pyrun.js
 node --check web/dxt.js

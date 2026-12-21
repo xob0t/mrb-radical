@@ -21,7 +21,8 @@ function canonicalDataInner(inner) {
 export function scanFileEntries(rootName, fileEntries) {
   // GOG ships two complete players. Only mount the x64 one, also accepted on its own.
   const prefix = 'windows_x64/';
-  if (fileEntries.some((e) => e.relPath.toLowerCase() === prefix + EXE_NAME.toLowerCase())) {
+  const hasPlayer = (dir) => fileEntries.some((e) => e.relPath.toLowerCase() === dir + EXE_NAME.toLowerCase());
+  if (!hasPlayer('') && hasPlayer(prefix)) {
     fileEntries = fileEntries.filter((e) => e.relPath.toLowerCase().startsWith(prefix))
       .map(({ relPath, file }) => ({ relPath: relPath.slice(prefix.length), file }));
   }
@@ -68,7 +69,7 @@ export function scanFileEntries(rootName, fileEntries) {
 
 // Routing is only a hint. The worker checks every pin in the selected release before building.
 export function selectBase(sha, routes) {
-  const folder = routes[sha];
+  const folder = routes && Object.hasOwn(routes, sha) ? routes[sha] : null;
   if (folder !== 'base' && folder !== 'base-gog') {
     throw new Error('Unsupported game files. Select an unmodified Steam build 1390163 or GOG 2.4.0.6 (windows_x64).');
   }
