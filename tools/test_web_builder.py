@@ -59,7 +59,7 @@ def make_png_bytes(size, color) -> bytes:
 
 class TestSteamBuildsPin(unittest.TestCase):
     def test_steam_builds_schema_and_key_files(self):
-        doc = stage_web.load_steam_builds()
+        doc = stage_web.load_builds()
         self.assertEqual(doc["format"], 1)
         self.assertEqual(doc["app_id"], 361300)
         newest = doc["builds"][-1]
@@ -312,10 +312,10 @@ class TestBuilderRefusals(unittest.TestCase):
             for i, doc in enumerate(bad_docs):
                 p = root / f"bad-{i}.json"
                 p.write_text(json.dumps(doc), encoding="utf-8")
-                with self.assertRaises(SystemExit, msg=f"load_steam_builds accepted bad doc {i}"):
-                    stage_web.load_steam_builds(p)
-                with self.assertRaises(SystemExit, msg=f"verify_steam_install accepted bad doc {i}"):
-                    stage_web.verify_steam_install(game, doc)
+                with self.assertRaises(SystemExit, msg=f"load_builds accepted bad doc {i}"):
+                    stage_web.load_builds(p)
+                with self.assertRaises(SystemExit, msg=f"verify_install accepted bad doc {i}"):
+                    stage_web.verify_install(game, doc)
                 res = builder.inspect(game, p, "Steam build 1")
                 self.assertFalse(res["ok"], f"builder.inspect accepted bad doc {i}: {res}")
 
@@ -510,7 +510,7 @@ class TestStageWebHelpers(unittest.TestCase):
             self.assertEqual(r.returncode, 0, f"stdout={r.stdout}\nstderr={r.stderr}")
             self.assertEqual(r.stdout.strip(), "OK")
 
-    def test_verify_steam_install_and_builder_inspect(self):
+    def test_verify_install_and_builder_inspect(self):
         with tempfile.TemporaryDirectory() as td:
             root = Path(td)
             game = root / "game"
@@ -531,7 +531,7 @@ class TestStageWebHelpers(unittest.TestCase):
             builds_path = root / "steam-builds.json"
             builds_path.write_text(json.dumps(builds_doc), encoding="utf-8")
 
-            self.assertEqual(stage_web.verify_steam_install(game, builds_doc), "Steam build 999")
+            self.assertEqual(stage_web.verify_install(game, builds_doc), "Steam build 999")
             self.assertEqual(builder.inspect(game, builds_path, "Steam build 999"), {"ok": True, "build": "Steam build 999"})
 
             bad_site = builder.inspect(game, builds_path, "Steam build 000")
@@ -539,7 +539,7 @@ class TestStageWebHelpers(unittest.TestCase):
 
             (game / f"{builder.DATA_DIR}/Managed/Assembly-CSharp.dll").write_bytes(b"tampered")
             with self.assertRaises(SystemExit):
-                stage_web.verify_steam_install(game, builds_doc)
+                stage_web.verify_install(game, builds_doc)
             bad_copy = builder.inspect(game, builds_path, "Steam build 999")
             self.assertFalse(bad_copy["ok"])
             self.assertIn("Assembly-CSharp.dll differs", bad_copy["error"])
@@ -683,7 +683,7 @@ class TestJsModules(unittest.TestCase):
         node = shutil.which("node")
         if not node:
             self.skipTest("node not installed")
-        js_files = [str(REPO / "web" / f) for f in ("app.js", "worker.js", "pyrun.js", "vpk.js", "dxt.js")]
+        js_files = [str(REPO / "web" / f) for f in ("app.js", "install.js", "worker.js", "pyrun.js", "vpk.js", "dxt.js")]
         for f in js_files:
             r = subprocess.run([node, "--check", f], capture_output=True, text=True, check=False)
             self.assertEqual(r.returncode, 0, f"{f}: {r.stderr}")
@@ -808,13 +808,13 @@ console.log('JS_OK');
 
 
 class TestBaseBundleAndPages(unittest.TestCase):
-    def _make_encrypted_base(self, root: Path, shader_files=("cg-jobs.bin",)) -> Path:
+    def _make_encrypted_base(self, root: Path, shader_files=("cg-jobs.bin",), pins=stage_web.STEAM_BUILDS_PATH) -> Path:
         base = root / "base"
         base.mkdir(parents=True, exist_ok=True)
         game = root / "steam"
-        builds_doc = stage_web.load_steam_builds()
+        builds_doc = stage_web.load_builds(pins)
         build_name = builds_doc["builds"][-1]["name"]
-        kfiles = stage_web.key_files()
+        kfiles = stage_web.key_files(pins)
         for idx, rel in enumerate(kfiles):
             p = game / rel
             p.parent.mkdir(parents=True, exist_ok=True)
@@ -864,7 +864,7 @@ class TestBaseBundleAndPages(unittest.TestCase):
         )
 
         plain_payloads = {
-            "steam-builds.json": stage_web.STEAM_BUILDS_PATH.read_bytes(),
+            "steam-builds.json": pins.read_bytes(),
             "livearea.json": (json.dumps(la_cfg) + "\n").encode("utf-8"),
             "trophies.json": trophies_json,
             "trophy_icons.zip": trophy_icons_zip,
@@ -874,9 +874,36 @@ class TestBaseBundleAndPages(unittest.TestCase):
         for name, blob in sorted(store_blobs.items()):
             add_file(f"store/{name}", blob)
 
-        stage_web.encrypt_base(base, manifest, game, base_crypto)
+        stage_web.encrypt_base(base, manifest, game, base_crypto, pins)
         (base / "base-manifest.json").write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
         return base
+
+    def test_gog_bundle_requires_exact_store_pins(self):
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            pins = stage_web.GOG_BUILDS_PATH
+            doc = stage_web.load_builds(pins)
+            self.assertEqual(doc["game_id"], 1230154140)
+            self.assertEqual(len(doc["builds"][-1]["files"]), 6)
+            self.assertEqual(stage_web.key_files(pins), stage_web.key_files())
+            bundle, dest = root / "gog.tar.gz", root / "dest"
+            stage_web.pack_base_bundle(self._make_encrypted_base(root, pins=pins), bundle)
+            for store in ("steam", "other"):
+                with self.assertRaises(ValueError):
+                    stage_web.verify_and_extract_base_bundle(bundle, dest, store=store)
+            stage_web.verify_and_extract_base_bundle(bundle, dest, store="gog")
+            for case in ("fewer_keys", "duplicate_name"):
+                changed = stage_web.load_builds(pins)
+                if case == "fewer_keys":
+                    changed["key_files"] = [stage_web.ASSEMBLY]
+                else:
+                    changed["builds"].insert(0, dict(changed["builds"][0]))
+                alternate = root / "alternate.json"
+                alternate.write_text(json.dumps(changed), encoding="utf-8")
+                stage_web.pack_base_bundle(self._make_encrypted_base(root / case, pins=alternate), bundle)
+                with self.assertRaisesRegex(ValueError, "exact file pins"):
+                    stage_web.verify_and_extract_base_bundle(bundle, dest, store="gog")
+                self.assertEqual(stage_web.load_builds(dest / "steam-builds.json"), doc)
 
     def test_pack_verify_and_extract_round_trip(self):
         with tempfile.TemporaryDirectory() as td:
@@ -896,7 +923,10 @@ class TestBaseBundleAndPages(unittest.TestCase):
 
             # Verify and extract with .sha256 sidecar.
             dest = root / "site" / "web" / "base"
-            manifest = stage_web.verify_and_extract_base_bundle(bundle, dest, sha256_file=sha_file)
+            with self.assertRaisesRegex(ValueError, "expected GOG"):
+                stage_web.verify_and_extract_base_bundle(bundle, dest, sha256_file=sha_file, store="gog")
+            self.assertFalse(dest.exists())
+            manifest = stage_web.verify_and_extract_base_bundle(bundle, dest, sha256_file=sha_file, store="steam")
             self.assertEqual(manifest["title_id"], "MRBR00001")
             self.assertEqual(manifest["aot_backend"], "dn2cpp")
             self.assertTrue((dest / "eboot.bin.enc").is_file())
@@ -1201,6 +1231,12 @@ class TestBaseBundleAndPages(unittest.TestCase):
             self.assertTrue((site / "web" / "py" / "packages.zip").is_file())
             self.assertTrue((site / "web" / "py" / "files.json").is_file())
             self.assertFalse((site / "web" / "base").exists())
+            self.assertTrue((site / "web" / "install.js").is_file())
+            routes = json.loads((site / "web" / "builds.json").read_text())
+            self.assertEqual(len(routes), 2)
+            for pins, folder in [(stage_web.STEAM_BUILDS_PATH, "base"), (stage_web.GOG_BUILDS_PATH, "base-gog")]:
+                build = stage_web.load_builds(pins)["builds"][-1]
+                self.assertEqual(routes[build["files"][stage_web.ASSEMBLY]], folder)
             # Re-assembling over an already-assembled site directory succeeds cleanly.
             stage_web.assemble_site(site, radical_root=RADICAL)
             self.assertTrue((site / "web" / "index.html").is_file())

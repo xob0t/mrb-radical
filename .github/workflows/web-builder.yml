@@ -8,21 +8,26 @@ on:
     branches: ['main']
     paths: ['web/**', 'scripts/vita/stage_web.py', 'scripts/vita/build_web_base.py', 'scripts/locate.py',
             'tools/upgrade/paths.py', 'tools/textures/**', 'tools/upgrade/convert/**',
-            'tools/mrb_livearea.py', 'tools/mrb_trophies.py', 'tools/test_web_builder.py',
-            'radical/livearea.json', 'radical/steam-builds.json', 'radical/vita/radical-first-use.txt',
+            'tools/mrb_livearea.py', 'tools/mrb_trophies.py', 'tools/test_web_builder.py', 'tools/test_web_install.mjs',
+            'radical/livearea.json', 'radical/steam-builds.json', 'radical/gog-builds.json', 'radical/vita/radical-first-use.txt',
             'trophies.lock', '.github/workflows/web-builder.yml']
   pull_request:
     paths: ['web/**', 'scripts/vita/stage_web.py', 'scripts/vita/build_web_base.py', 'scripts/locate.py',
             'tools/upgrade/paths.py', 'tools/textures/**', 'tools/upgrade/convert/**',
-            'tools/mrb_livearea.py', 'tools/mrb_trophies.py', 'tools/test_web_builder.py',
-            'radical/livearea.json', 'radical/steam-builds.json', 'radical/vita/radical-first-use.txt',
+            'tools/mrb_livearea.py', 'tools/mrb_trophies.py', 'tools/test_web_builder.py', 'tools/test_web_install.mjs',
+            'radical/livearea.json', 'radical/steam-builds.json', 'radical/gog-builds.json', 'radical/vita/radical-first-use.txt',
             'trophies.lock', '.github/workflows/web-builder.yml']
   release:
     types: [published]
   workflow_dispatch:
     inputs:
       base_release_tag:
-        description: 'Optional GitHub Release tag holding mrb-web-base.tar.gz (blank = the one web/base-release.txt names)'
+        description: 'Optional Steam release tag holding mrb-web-base.tar.gz (blank = the one web/base-release.txt names)'
+        required: false
+        default: ''
+
+      gog_release_tag:
+        description: 'Optional GOG release tag (blank uses web/gog-release.txt)'
         required: false
         default: ''
 
@@ -73,6 +78,8 @@ jobs:
           python -I -B tools/test_web_builder.py
           python -I -m py_compile scripts/vita/build_web_base.py
           node --check web/app.js
+          node --check web/install.js
+          node --test tools/test_web_install.mjs
           node --check web/worker.js
           node --check web/pyrun.js
           node --check web/dxt.js
@@ -92,39 +99,34 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           REPO: ${{ github.repository }}
-          EVENT_NAME: ${{ github.event_name }}
-          RELEASE_TAG: ${{ github.event.release.tag_name }}
+          GOG_TAG: ${{ inputs.gog_release_tag }}
           INPUT_TAG: ${{ inputs.base_release_tag }}
           RADICAL_ROOT: ${{ github.workspace }}/radical
         run: |
           set -euo pipefail
-          TAG="$INPUT_TAG"
-          if [ -z "$TAG" ]; then
-            TAG=$(tr -d '[:space:]' < mrb-radical/web/base-release.txt)
+          fetch_base() {
+            local store="$1" tag="$2" asset="$3" folder="$4"
+            if ! printf '%s' "$tag" | grep -Eq '^v[0-9]+\.[0-9]+\.[0-9]+$'; then
+              echo "::error::Invalid $store release tag"
+              exit 1
+            fi
+            gh api "repos/$REPO/releases/tags/$tag" --jq '.draft == false' | grep -qx true
+            gh release download "$tag" --repo "$REPO" \
+              --pattern "$asset" --pattern "$asset.sha256" --dir base-dl
+            python -I mrb-radical/scripts/vita/stage_web.py \
+              --verify-bundle "base-dl/$asset" --sha256-file "base-dl/$asset.sha256" \
+              --store "$store" --extract-to "site/web/$folder"
+          }
+          steam_tag="$INPUT_TAG"
+          if [ -z "$steam_tag" ]; then
+            steam_tag=$(tr -d '[:space:]' < mrb-radical/web/base-release.txt)
           fi
-          if ! printf '%s' "$TAG" | grep -Eq '^v[0-9]+\.[0-9]+\.[0-9]+$'; then
-            echo "::error::web/base-release.txt names '$TAG', not a vMAJOR.MINOR.PATCH release tag"
-            exit 1
+          gog_tag="$GOG_TAG"
+          if [ -z "$gog_tag" ]; then
+            gog_tag=$(tr -d '[:space:]' < mrb-radical/web/gog-release.txt)
           fi
-          if [ "$EVENT_NAME" = "release" ] && [ -n "$RELEASE_TAG" ] && [ "$RELEASE_TAG" != "$TAG" ]; then
-            echo "::notice::Release $RELEASE_TAG published; deploying the pinned base $TAG (web/base-release.txt)."
-          fi
-          HAS_ASSET=$(gh api "repos/$REPO/releases/tags/$TAG" \
-            --jq '.draft == false and ([.assets[].name] | index("mrb-web-base.tar.gz") != null) and ([.assets[].name] | index("mrb-web-base.tar.gz.sha256") != null)' 2>/dev/null || echo false)
-          if [ "$HAS_ASSET" != "true" ]; then
-            echo "::error::Release $TAG (web/base-release.txt) isn't published with mrb-web-base.tar.gz + .sha256; publish it, or pass base_release_tag."
-            exit 1
-          fi
-          echo "Downloading encrypted dn2cpp web-base bundle from release $TAG"
-          mkdir -p base-dl
-          gh release download "$TAG" --repo "$REPO" \
-            --pattern "mrb-web-base.tar.gz" \
-            --pattern "mrb-web-base.tar.gz.sha256" \
-            --dir base-dl
-          python -I mrb-radical/scripts/vita/stage_web.py \
-            --verify-bundle base-dl/mrb-web-base.tar.gz \
-            --sha256-file base-dl/mrb-web-base.tar.gz.sha256 \
-            --extract-to site/web/base
+          fetch_base steam "$steam_tag" mrb-web-base.tar.gz base
+          fetch_base gog "$gog_tag" mrb-web-base-gog.tar.gz base-gog
 
       - uses: actions/upload-pages-artifact@v3
         with:

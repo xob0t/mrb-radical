@@ -3,17 +3,20 @@
 PS Vita port of [Mother Russia Bleeds](https://store.steampowered.com/app/361300/). You can play the full story and
 all 10 Survival arenas in single player. Co-op isn't supported.
 
-You'll need your own copy of the Windows version on Steam (build `1390163`). No game files are included.
+You'll need your own Windows copy from **Steam** (build `1390163`) or **GOG** (installer `2.4.0.6`, 64-bit).
+No game files are included.
 
 ## [Build the game for your Vita in the browser →](https://xob0t.github.io/mrb-radical/web/)
 
-The [web builder](https://xob0t.github.io/mrb-radical/web/) turns your Steam copy into an installable VPK.
-It reads your Steam folder without changing or uploading any files. There's nothing else to install on your computer.
+The [web builder](https://xob0t.github.io/mrb-radical/web/) turns your copy into an installable VPK.
+It reads your game folder without changing or uploading any files. There's nothing else to install on your computer.
 
 1. On a Vita with HENkaku or Ensō and VitaShell, [install `libshacccg.suprx`](https://cimmerian.gitbook.io/vita-troubleshooting-guide/shader-compiler/extract-libshacccg.suprx)
    in `ur0:data/` or `ur0:data/external/`. You don't need kubridge or FdFix.
-2. In Steam, right-click **Mother Russia Bleeds** and choose **Manage → Browse local files**. Go up one folder
-   so you can see the `Mother Russia Bleeds` folder.
+2. Find your game folder.
+   - **Steam** — Right-click **Mother Russia Bleeds** and choose **Manage → Browse local files**. Go up one
+     folder so you can see the `Mother Russia Bleeds` folder.
+   - **GOG** — Select `Mother Russia Bleeds` or its `windows_x64` subfolder. The builder ignores `windows_x86`.
 3. Open the web builder in desktop Chrome or Edge and drop that folder onto the page. You can also click
    **Select game folder**. When it's ready, click **Save VPK**.
 4. Copy `MotherRussiaBleeds.vpk` to `ux0:VPK/` over USB or FTP and install it with VitaShell. Leave **1.6 GB free**
@@ -28,8 +31,8 @@ Later launches reuse the shaders.
 To update, build a new VPK and install it over the old one. Your progress stays in
 `ux0:data/radical/Mother Russia Bleeds/Savegame.nekro`.
 
-The Steam version also calls its save `Savegame.nekro`, but the two versions use different formats.
-You can't copy progress between Steam and Vita.
+The Windows version also calls its save `Savegame.nekro`, but the two versions use different formats.
+You can't copy progress between Windows and Vita.
 
 ### Trophies
 
@@ -60,6 +63,8 @@ the game code for PC or Vita. See [Vita builds](docs/vita.md) and [how to build 
 
 Follow the [PC setup guide](docs/radical.md) for the prerequisites. Put your built Radical checkout next to
 this repository as `../radical` or set `RADICAL_ROOT` to its location. Run these commands from this repository.
+The converter finds Steam installs automatically. For GOG, first run
+`export MRB_GAME="/path/to/Mother Russia Bleeds/windows_x64"` in Git Bash.
 
 ```sh
 python -I tools/upgrade/convert/runtime.py work/unity-runtime

@@ -21,7 +21,7 @@ export const PY_BASE_FILES = [
   'trophy_icons.zip',
 ];
 
-// Plain base files installed before deriving the decryption key from the player's Steam Managed/*.dll files.
+// Plain base files installed before deriving the decryption key from the player's Managed/*.dll files.
 // plan.json, first-use.txt, layouts-*.json, and U2 metadata JSONs are served encrypted (docs/web-builder.md).
 export const PY_PLAIN_BASE_FILES = [
   'steam-builds.json',
@@ -76,7 +76,7 @@ export async function installPython(py, fetchBytes) {
 }
 
 // Writes `names` (and optionally all `store/` images) from base-manifest.json into /base, verifying each file's
-// size/SHA-256 and decrypting encrypted entries with `master` (derived from the player's Steam Managed DLLs).
+// size/SHA-256 and decrypting encrypted entries with `master` (derived from the player's Managed DLLs).
 export async function installBase(py, fetchBytes, pinned, { names = PY_BASE_FILES, master = null, store = false } = {}) {
   py.FS.mkdirTree('/base');
   const files = Object.fromEntries((pinned.files || []).map((e) => [e.path, e]));
@@ -91,14 +91,14 @@ export async function installBase(py, fetchBytes, pinned, { names = PY_BASE_FILE
       throw new Error(`base-manifest.json serves ${rel} unencrypted; the site needs staging again.`);
     }
     const bytes = spec.encrypted
-      ? await readBaseFile((p) => fetchBytes(`base/${p}`), spec, master)
-      : await checked(await fetchBytes(`base/${rel}`), spec, `base/${rel}`);
+      ? await readBaseFile(fetchBytes, spec, master)
+      : await checked(await fetchBytes(rel), spec, rel);
     return [rel, bytes];
   }));
   for (const [rel, bytes] of inputs) writeFsFile(py, `/base/${rel}`, bytes);
 }
 
-// Checks the player's mounted Steam install against steam-builds.json, derives the base decryption key from its
+// Checks the player's mounted install against steam-builds.json, derives the base decryption key from its
 // shipped Managed/*.dll files, and decrypts the remaining base files into /base.
 export async function checkInstall(py, { fetchBytes, pinned, gameDir, readKeyFile }) {
   await installBase(py, fetchBytes, pinned, { names: PY_PLAIN_BASE_FILES, store: true });
@@ -131,11 +131,9 @@ export async function readBaseChecked(fetchBase, entry, key) {
 export function baseCryptoMessage(err) {
   const kind = typeof err === 'string' ? err : err && err.kind;
   if (kind === 'wrong-key') {
-    return 'This site needs the supported Steam build of Mother Russia Bleeds: your copy\'s game code doesn\'t unlock '
-      + 'its Vita base (it is built from, and encrypted with, that build). Verify the game files in Steam and try again.';
+    return 'The game files do not match the selected Vita base. Verify your installation and try again.';
   }
-  return `The site's Vita base didn't decrypt (${(err && err.message) || err}): a file changed or got damaged on the `
-    + 'server, or this site needs the supported Steam build of Mother Russia Bleeds. Reload the page and try again.';
+  return `The Vita base failed to decrypt (${(err && err.message) || err}). Reload the page and try again.`;
 }
 
 // Keep the checked Python inputs alive while the helpers convert the files.
