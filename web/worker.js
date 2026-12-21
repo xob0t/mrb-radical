@@ -1,12 +1,12 @@
 // Mother Russia Bleeds browser builder: Pyodide Web Worker.
-// Mounts the player's Steam folder read-only at /game via WORKERFS (so 2.7 GiB of .resS streams are never copied
+// Mounts the player's game folder read-only at /game via WORKERFS (so 2.7 GiB of .resS streams are never copied
 // into browser RAM) and runs web/builder.py to convert 5.3 -> 6000.3 data, build the Vita texture pack, compose
 // LiveArea art, and pack TROPHY.TRP. Generic RPC comes from Radical's tools/web-builder/worker_helpers.js.
 // Adapted from xob0t/rubinite-radical's web/worker.js (MIT, (c) 2026 xob0t).
 import { encode } from './dxt.js';
 import { loadPyodide } from 'https://cdn.jsdelivr.net/pyodide/v314.0.8/full/pyodide.mjs';
 import { bindWorkerApi, downloadBytes } from './worker_helpers.js';
-import { PACKAGES, checkInstall, installPython, runBuild } from './pyrun.js?v=2';
+import { PACKAGES, checkInstall, installPython, runBuild } from './pyrun.js?v=3';
 
 const HINT = 'Stage the site with: python -I scripts/vita/stage_web.py';
 const fetchBytes = (url) => downloadBytes(url, HINT);
@@ -163,13 +163,13 @@ bindWorkerApi({
     return { ok: true };
   },
 
-  async check(files, pinned) {
+  async check(files, pinned, folder) {
     verified = null;
     const py = await python();
     mountGame(py, files);
     const byLower = new Map(files.map(({ relPath, file }) => [relPath.toLowerCase(), file]));
     const verdict = await checkInstall(py, {
-      fetchBytes,
+      fetchBytes: (path) => fetchBytes(`${folder}/${path}`),
       pinned,
       gameDir: '/game',
       readKeyFile: async (rel) => {

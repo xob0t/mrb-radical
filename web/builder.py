@@ -1,6 +1,6 @@
 # Layout after xob0t/rubinite-radical's web/builder.py and xob0t/t2d-radical's web/builder.py (MIT, (c) 2026 xob0t).
 """Builds Mother Russia Bleeds' PS Vita data, texture pack, LiveArea art, and 34-trophy TRP in the browser
-from the player's own Steam copy of the game (docs/web-builder.md).
+from the player's own Windows copy of the game (docs/web-builder.md).
 
 web/worker.js runs this under Pyodide next to:
 - tools/textures/{texture_build, rules, texture_codecs}.py
@@ -15,7 +15,7 @@ What it makes is what scripts/vita/stage_data.py stages, for the self-contained 
 - "convert": Unity 5.3.6p5 -> 6000.3.23f1 serialized files converted in-browser by U2's pure-Python converter
   (tools/upgrade/convert/stage.py) using the decrypted layouts-5.3.json / layouts-6000.3.json from base/;
 - "pack": the texture substitution pack (radical-textures/manifest.bin + textures.bin), reading converted serialized
-  files from out_dir/data and streaming `.resS` texel byte ranges on demand from the mounted Steam folder (never
+  files from out_dir/data and streaming `.resS` texel byte ranges on demand from the mounted game folder (never
   copying 2.7 GiB of .resS streams into memory), checked texture-by-texture against plan.json;
 - "required": radical-textures.required (the manifest's SHA-256);
 - "first-use": radical-first-use.txt (from encrypted base/first-use.txt);
@@ -103,7 +103,7 @@ def _resolve_game_file(index: dict[str, Path], root: Path, rel: str) -> Path | N
 
 
 def inspect(game_dir, steam_builds_path, site_build):
-    """Checks the player's Steam install against the pinned build `site_build` in `steam-builds.json`.
+    """Checks the player's install against the pinned build `site_build` in `steam-builds.json`.
 
     Returns {"ok": True, "build": name} or {"ok": False, "error": why}.
     """
@@ -147,9 +147,8 @@ def inspect(game_dir, steam_builds_path, site_build):
         return {
             "ok": False,
             "error": (
-                f"This builder supports {site_build} of Mother Russia Bleeds. Your copy doesn't match ({why}). "
-                "Verify the game files in Steam (Library, Mother Russia Bleeds, Properties, Installed Files) "
-                "and select the folder again."
+                f"Your copy doesn't match {site_build} ({why}). "
+                "Verify your game files and select the folder again."
             ),
         }
     return {"ok": True, "build": site_build}
@@ -453,7 +452,7 @@ def make_trophies(base_dir, out_dir, log=print):
 
 
 def build(game_dir, base_dir, out_dir, log=print, progress=lambda f, t: None, only_textures=None):
-    """Builds all VPK data, LiveArea art, and trophy entries from the mounted Steam install + decrypted base.
+    """Builds all VPK data, LiveArea art, and trophy entries from the mounted game install + decrypted base.
 
     Returns {"entries": [[vpk_path, "game"|"out", path], ...], "summary": {...}}.
     """

@@ -1,9 +1,14 @@
 # Mother Russia Bleeds browser VPK builder
 
-A static web page (`web/`) where a player picks or drops their own Steam PC copy of Mother Russia Bleeds
-(`Mother Russia Bleeds`, build `1390163`, app `361300`) and the browser builds a complete, self-contained
-`MotherRussiaBleeds.vpk` locally using Pyodide and the Chromium File System Access API. Nothing is uploaded, and no
-toolchain or Unity editor is needed.
+The [browser builder](https://xob0t.github.io/mrb-radical/web/) accepts Steam build `1390163` and GOG
+Windows installer `2.4.0.6`. Select the GOG game folder or its `windows_x64` subfolder. The builder ignores
+`windows_x86`. Pyodide and the Chromium File System Access API build `MotherRussiaBleeds.vpk` locally.
+No game files are uploaded.
+
+The browser looks up the SHA-256 of `Assembly-CSharp.dll` in `builds.json` to choose the release directory.
+The worker checks all six file hashes for that build before using its encrypted files. Steam and GOG have
+different assemblies and serialized data, so each has its own executable, conversion plan and encrypted base.
+Both bundles use the original internal filename `steam-builds.json` for their respective store's pins.
 
 The page uses the verified Steam artwork already staged in `base/store/`. The encrypted-base / texture-pack
 pipeline follows Rubinite's builder (`xob0t/rubinite-radical`, `web/`), reusing Radical's shared `tools/web-builder/`
@@ -13,12 +18,12 @@ pipeline follows Rubinite's builder (`xob0t/rubinite-radical`, `web/`), reusing 
 
 Mother Russia Bleeds shipped on **Unity 5.3.6p5 (Mono)** with `3.2 GiB` of data (`2.7 GiB` of `.resS` textures,
 `505 MiB` of `.resource` audio, `51 MiB` of serialized scene/asset files). The browser builder mounts the player's
-Steam folder read-only via `WORKERFS` (so `.resS` files are never copied whole into browser RAM) and reproduces
+game folder read-only via `WORKERFS` (so `.resS` files are never copied whole into browser RAM) and reproduces
 everything `scripts/vita/stage_data.py` stages into `app0:/data` inside the VPK:
 
 | Piece | Source | How the browser handles it |
 |---|---|---|
-| Game code & shaders | Prebuilt `dn2cpp` ARMv7 `eboot.bin`, `param.sfo`, `cg/`, `cg-jobs.bin` or `shader-cache.bin`, `typetrees/6000.3.23f1.bin`, `radical-game.txt` (`app0:/data`) | Exported from the CLI VPK by `export_base.py`; `eboot.bin` and the shader bundle are served encrypted and decrypted in-browser with a key derived from the player's shipped Steam `Managed/*.dll` files (`radical/steam-builds.json`) |
+| Game code & shaders | Prebuilt `dn2cpp` ARMv7 `eboot.bin`, `param.sfo`, `cg/`, `cg-jobs.bin` or `shader-cache.bin`, `typetrees/6000.3.23f1.bin`, `radical-game.txt` (`app0:/data`) | Exported from the CLI VPK by `export_base.py`; `eboot.bin` and the shader bundle are served encrypted and decrypted in-browser with a key derived from the player's shipped `Managed/*.dll` files (`radical/steam-builds.json` or `radical/gog-builds.json`) |
 | Unity 5.3 -> 6000.3 data | `Mother Russia Bleeds_Data` serialized files (`51.3 MiB`) | Converted in-browser by U2's pure-Python converter (`tools/upgrade/convert/stage.py`) using decrypted `layouts-5.3.json` and `layouts-6000.3.json`, verified byte-for-byte against `plan.json` |
 | U2 metadata & first-use | `RuntimeInitializeOnLoads.json`, `ScriptingAssemblies.json`, `app.info`, `radical-first-use.txt` | Decrypted from `base/` and verified by SHA-256 against `plan.json` |
 | Texture substitution pack | Converted serialized files + `.resS` byte ranges read on demand from `WORKERFS` | Built by `tools/textures/texture_build.py` using the port's texture rules and verified texture by texture against `plan.json`. The VPK omits all 48 `.resS` files (`2.7 GiB`). |
@@ -44,8 +49,8 @@ plan. The main worker assembles the compressed blocks in release order and verif
 Nothing the game ships is served readable in the static site. At staging time, `scripts/vita/stage_web.py` encrypts
 every game-derived file in `web/base/` (`eboot.bin`, `cg-jobs.bin` or `shader-cache.bin`, `plan.json`, `first-use.txt`,
 `layouts-5.3.json`, `layouts-6000.3.json`, `RuntimeInitializeOnLoads.json`, `ScriptingAssemblies.json`, `app.info`)
-using Radical's `tools/web-builder/base_crypto.py` with a key derived from the four pinned Steam `Managed/*.dll` files
-listed in `radical/steam-builds.json` (`Assembly-CSharp.dll`, `Assembly-CSharp-firstpass.dll`, `Rewired_Core.dll`,
+using Radical's `tools/web-builder/base_crypto.py` with a key derived from the four pinned `Managed/*.dll` files
+listed in `radical/steam-builds.json` or `radical/gog-builds.json` (`Assembly-CSharp.dll`, `Assembly-CSharp-firstpass.dll`, `Rewired_Core.dll`,
 `UnityEngine.UI.dll`).
 
 Plain files in `web/base/` are limited to non-game-asset metadata and publicly redistributable inputs:
@@ -55,7 +60,9 @@ Plain files in `web/base/` are limited to non-game-asset metadata and publicly r
 ## Building a release base
 
 On a trusted Windows build machine with the game, the port prerequisites and a built
-Radical checkout, set `RADICAL_ROOT` and run
+Radical checkout, set `RADICAL_ROOT`. For GOG set `MRB_GAME` to the installed `windows_x64` folder.
+Use a clean worktree for each store so the converted player, VPK and texture pack all come from the same copy.
+Run
 `python -I scripts/vita/build_web_base.py`. This runs the steps below with
 `--bundle`. For releases the Vita compiles the exported shader list on first launch
 with `libshacccg.suprx`. The game saves a checkpoint every 24 new compilations.
@@ -99,15 +106,24 @@ The Pages workflow (`.github/workflows/web-builder.yml`) publishes **[https://xo
 
 1. Runs Radical's `tools/web-builder/tests` and MRB's `tools/test_web_builder.py` + `node --check`.
 2. Runs `scripts/vita/stage_web.py --assemble-site site` to assemble the clean static UI and `web/py/` bundle.
-3. Reads the pinned release tag from `web/base-release.txt` (semantic version `vMAJOR.MINOR.PATCH`), downloads `mrb-web-base.tar.gz` and `mrb-web-base.tar.gz.sha256` from that GitHub Release, and verifies and extracts them into `site/web/base` via `scripts/vita/stage_web.py --verify-bundle ... --sha256-file ... --extract-to site/web/base`.
+3. Downloads each bundle and its `.sha256` sidecar, verifies the checksum, manifest and store pins with
+   `stage_web.py --verify-bundle --store steam` or `--store gog`, then extracts it into the site.
 4. Uploads and deploys `site/` to GitHub Pages.
 
-To ship a new base release: upload `mrb-web-base.tar.gz` and `mrb-web-base.tar.gz.sha256` to the next `vX.Y.Z` GitHub Release (keep it a draft if it requires a `web/` change not yet on `main`), update `web/base-release.txt` on `main`, and publish the release. Publishing triggers the workflow to verify and deploy the pinned base.
+| Store | Release tag file | Release asset | Pages directory |
+|---|---|---|---|
+| Steam | `web/base-release.txt` | `mrb-web-base.tar.gz` | `web/base/` |
+| GOG | `web/gog-release.txt` | `mrb-web-base-gog.tar.gz` | `web/base-gog/` |
+
+Publish only the encrypted bundle and its checksum on a new `vX.Y.Z` GitHub Release. Update the corresponding
+tag file. Local staging places the selected store's bundle under `web/base/` and generates a single-store
+`builds.json`. Pages assembles both stores together.
 
 ## Tests
 
 ```
 python -I tools/test_web_builder.py
+node --test tools/test_web_install.mjs
 node --check web/app.js
 node --check web/worker.js
 node --check web/pyrun.js

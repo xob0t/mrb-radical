@@ -1,0 +1,26 @@
+{
+  "format": 1,
+  "exe": "Mother Russia Bleeds.exe",
+  "data_dir": "Mother Russia Bleeds_Data",
+  "managed_dir": "Mother Russia Bleeds_Data/Managed",
+  "key_files": [
+    "Mother Russia Bleeds_Data/Managed/Assembly-CSharp.dll",
+    "Mother Russia Bleeds_Data/Managed/Assembly-CSharp-firstpass.dll",
+    "Mother Russia Bleeds_Data/Managed/Rewired_Core.dll",
+    "Mother Russia Bleeds_Data/Managed/UnityEngine.UI.dll"
+  ],
+  "builds": [
+    {
+      "name": "GOG 2.4.0.6 (Windows x64)",
+      "files": {
+        "Mother Russia Bleeds.exe": "23f33adf0ca79607ef103dcc7dcab9344aae41abb25d61deed0fd0722c1fc044",
+        "Mother Russia Bleeds_Data/globalgamemanagers": "ba4752329e6a1d2b18b9e8154d3f3bd3b6ea9972f777a62ed5d18bf4212f8b8a",
+        "Mother Russia Bleeds_Data/Managed/Assembly-CSharp.dll": "c951810b75ed6b14e40fc31ca7d7f762c081319dd0fb4324969872e32d15661f",
+        "Mother Russia Bleeds_Data/Managed/Assembly-CSharp-firstpass.dll": "e04599cff961c1d6c5834938d99d384ca593cae34a5e104f7209b5eff947b891",
+        "Mother Russia Bleeds_Data/Managed/Rewired_Core.dll": "7860e2f0d0574caf5c1b4d64636971b7b304d3c5369eab5e076e09bda523d454",
+        "Mother Russia Bleeds_Data/Managed/UnityEngine.UI.dll": "4e269761fc9caca117eeb5afc9f4bf07bf0c60104574ee48815d5514353c0807"
+      }
+    }
+  ],
+  "game_id": 1230154140
+}

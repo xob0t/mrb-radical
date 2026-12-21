@@ -5,14 +5,14 @@
     RADICAL_ROOT=<radical> python -I scripts/vita/stage_web.py --staged <folder holding Mother Russia Bleeds_Data>
         [--vpk work/radical/recovered-build/armv7-dn2cpp/vpk/radical_vita_game.vpk]
         [--pack work/radical/pack] [--u2 work/u2] [--texture-pack work/textures/pack]
-        [--schemas <radical>/work/typetrees] [--game <Steam MRB folder>] [--out work/web-site]
+        [--schemas <radical>/work/typetrees] [--game <Windows game folder>] [--out work/web-site]
         [--store-images <folder>] [--trophies-cache <folder>] [--offline-trophies]
         [--allow-stale-radical] [--serve PORT]
 
 Nothing the game ships goes into the site readable: all game-derived files in web/base/ (eboot.bin, shader-cache.bin,
 plan.json, first-use.txt, layouts-5.3.json, layouts-6000.3.json, RuntimeInitializeOnLoads.json,
 ScriptingAssemblies.json, app.info) are encrypted with Radical's tools/web-builder/base_crypto.py under a key derived
-from the player's own shipped Steam Managed/*.dll files (radical/steam-builds.json). The browser derives the same key
+from the player's own shipped Managed/*.dll files (radical/steam-builds.json). The browser derives the same key
 from the player's local copy, converts the Unity 5.3 serialized files to Unity 6000.3 with U2's pure-Python converter,
 builds the Vita texture pack, composes LiveArea art and TROPHY.TRP, and streams MotherRussiaBleeds.vpk to disk.
 """
@@ -54,6 +54,8 @@ import paths as mrb_paths  # noqa: E402
 DEFAULT_OUT = REPO / "work" / "web-site"
 DEFAULT_BUNDLE = REPO / "work" / "web-base" / "mrb-web-base.tar.gz"
 STEAM_BUILDS_PATH = REPO / "radical" / "steam-builds.json"
+GOG_BUILDS_PATH = REPO / "radical" / "gog-builds.json"
+ASSEMBLY = f"{mrb_paths.DATA_DIR_NAME}/Managed/Assembly-CSharp.dll"
 LIVEAREA_JSON = REPO / "radical" / "livearea.json"
 FIRST_USE_PATH = REPO / "radical" / "vita" / "radical-first-use.txt"
 SCHEMAS = ("6000.3.23f1",)
@@ -121,7 +123,7 @@ RADICAL_PY = {
     "trp.py": "tools/web-builder/trp.py",
 }
 RADICAL_JS = ("zip_stream.js", "worker_helpers.js", "base_crypto.js")
-WEB_FILES = ("index.html", "style.css", "favicon.svg", "favicon-rec.svg", "app.js", "worker.js", "pyrun.js", "vpk.js", "dxt.js")
+WEB_FILES = ("index.html", "style.css", "favicon.svg", "favicon-rec.svg", "app.js", "install.js", "worker.js", "pyrun.js", "vpk.js", "dxt.js")
 ENCRYPTED = (
     "eboot.bin",
     "shader-cache.bin",
@@ -163,7 +165,7 @@ class StoreImagesChanged(SystemExit):
     pass
 
 
-def load_steam_builds(path: Path = STEAM_BUILDS_PATH) -> dict:
+def load_builds(path: Path = STEAM_BUILDS_PATH) -> dict:
     doc = json.loads(Path(path).read_text(encoding="utf-8"))
     if not isinstance(doc, dict) or doc.get("format") != 1:
         raise SystemExit(f"{path}: malformed steam-builds.json")
@@ -190,10 +192,21 @@ def load_steam_builds(path: Path = STEAM_BUILDS_PATH) -> dict:
     return doc
 
 
-def verify_steam_install(game_dir: Path, builds_doc: dict | None = None) -> str:
-    """Verifies `game_dir` against the newest pinned Steam build in `radical/steam-builds.json`."""
+def install_pins(game: Path) -> Path:
+    """Select a pin set by assembly. The full install is still checked before staging."""
+    assembly = game / ASSEMBLY
+    if assembly.is_file():
+        digest = sha256_file(assembly)
+        for pins in (STEAM_BUILDS_PATH, GOG_BUILDS_PATH):
+            if digest == load_builds(pins)["builds"][-1]["files"][ASSEMBLY]:
+                return pins
+    raise SystemExit(f"{assembly} is missing or does not match a supported Steam or GOG build")
+
+
+def verify_install(game_dir: Path, builds_doc: dict | None = None) -> str:
+    """Verify every pin of the selected store build."""
     if builds_doc is None:
-        doc = load_steam_builds()
+        doc = load_builds(install_pins(game_dir))
     else:
         doc = builds_doc
         if not isinstance(doc, dict) or doc.get("format") != 1 or not isinstance(doc.get("builds"), list) or not doc["builds"]:
@@ -223,13 +236,13 @@ def verify_steam_install(game_dir: Path, builds_doc: dict | None = None) -> str:
                 mismatches.append(f"{rel}: sha256 {got} != expected {want}")
     if mismatches:
         raise SystemExit(
-            f"Steam install {game} does not match pinned {newest['name']}:\n  " + "\n  ".join(mismatches)
+            f"Game install {game} does not match pinned {newest['name']}:\n  " + "\n  ".join(mismatches)
         )
     return newest["name"]
 
 
 def key_files(builds_path: Path = STEAM_BUILDS_PATH) -> list[str]:
-    doc = load_steam_builds(builds_path)
+    doc = load_builds(builds_path)
     return sorted(doc["key_files"])
 
 
@@ -315,7 +328,7 @@ def texture_records(pack_dir: Path, subst):
     return m, out
 
 
-def make_plan(staged: Path, steam_game: Path, u2_dir: Path, pack_dir: Path, steam_build: str, subst,
+def make_plan(staged: Path, game_dir: Path, u2_dir: Path, pack_dir: Path, game_build: str, subst,
               first_use_path: Path = FIRST_USE_PATH) -> dict:
     """Builds `plan.json` classifying every file of `staged` (`Mother Russia Bleeds_Data`) by how the browser makes it."""
     staging = json.loads((pack_dir / "staging.json").read_text(encoding="utf-8"))
@@ -326,12 +339,12 @@ def make_plan(staged: Path, steam_game: Path, u2_dir: Path, pack_dir: Path, stea
     if staging.get("build") != m.build:
         raise SystemExit(f"texture pack manifest build {m.build!r} != staging.json {staging.get('build')!r}")
 
-    steam_data = Path(steam_game) / mrb_paths.DATA_DIR_NAME
+    game_data = Path(game_dir) / mrb_paths.DATA_DIR_NAME
     u2_player_data = Path(u2_dir) / "player" / mrb_paths.DATA_DIR_NAME
     sys.path.insert(0, str(REPO / "tools" / "upgrade" / "convert"))
     import inventory as conv_inv
 
-    convertible = {f.relative_to(steam_data).as_posix().lower(): f for f in conv_inv.data_files(steam_data)}
+    convertible = {f.relative_to(game_data).as_posix().lower(): f for f in conv_inv.data_files(game_data)}
     base_data_map = {n.lower(): n for n in BASE_DATA_FILES}
     if not first_use_path.is_file():
         raise SystemExit(f"missing required first-use list {first_use_path}")
@@ -347,11 +360,11 @@ def make_plan(staged: Path, steam_game: Path, u2_dir: Path, pack_dir: Path, stea
     expected_pack_lower = {k.lower(): (k, v) for k, v in expected_pack.items()}
     expected_required_bytes = (manifest_sha + "\n").encode("ascii")
 
-    # Compute the complete expected untouched Steam stream files (matching convert/stage.py's copy_streams(), minus
+    # Compute the complete expected untouched game stream files (matching convert/stage.py's copy_streams(), minus
     # streams left out by the texture pack's staging.json).
     skipped_streams = {s.lower() for s in (staging.get("streams") or ())} | {s.lower() for s in (staging.get("video") or ())}
     expected_game = {}
-    for p in sorted(steam_data.iterdir()):
+    for p in sorted(game_data.iterdir()):
         if not p.is_file():
             continue
         if p.suffix.lower() not in STREAM_SUFFIXES:
@@ -397,9 +410,9 @@ def make_plan(staged: Path, steam_game: Path, u2_dir: Path, pack_dir: Path, stea
             src_53 = convertible[low]
             e.update(how="convert", source_size=src_53.stat().st_size, source_sha256=sha256_file(src_53))
         else:
-            src = steam_data / rel
+            src = game_data / rel
             if not src.is_file() or src.stat().st_size != e["size"] or sha256_file(src) != e["sha256"]:
-                raise SystemExit(f"{rel}: staged, but neither an untouched Steam file nor a U2-converted file")
+                raise SystemExit(f"{rel}: staged, but neither an untouched game file nor a U2-converted file")
             e["how"] = "game"
         entries.append(e)
 
@@ -417,7 +430,7 @@ def make_plan(staged: Path, steam_game: Path, u2_dir: Path, pack_dir: Path, stea
             missing.append(name)
     for low, src_53 in sorted(convertible.items()):
         if low not in seen_lower:
-            missing.append(src_53.relative_to(steam_data).as_posix())
+            missing.append(src_53.relative_to(game_data).as_posix())
     for low, rel in sorted(expected_game.items()):
         if low not in seen_lower:
             missing.append(rel)
@@ -428,7 +441,7 @@ def make_plan(staged: Path, steam_game: Path, u2_dir: Path, pack_dir: Path, stea
 
     return {
         "format": PLAN_FORMAT,
-        "build": steam_build,
+        "build": game_build,
         "texture_pack": {
             "build": m.build,
             "manifest_sha256": manifest_sha,
@@ -466,11 +479,11 @@ def python_bundle() -> tuple[bytes, dict]:
     return buf.getvalue(), versions
 
 
-def encrypt_base(base: Path, manifest: dict, steam_game: Path, base_crypto,
+def encrypt_base(base: Path, manifest: dict, game_dir: Path, base_crypto,
                  builds_path: Path = STEAM_BUILDS_PATH) -> list[str]:
-    """Encrypts all game-derived files in `base/` under the key derived from `steam_game`'s pinned Managed DLLs."""
+    """Encrypts all game-derived files in `base/` under the key derived from `game_dir`'s pinned Managed DLLs."""
     files = key_files(builds_path)
-    master, check = base_crypto.derive_key_from_files(steam_game, files)
+    master, check = base_crypto.derive_key_from_files(game_dir, files)
     encrypted_lower = {p.lower() for p in ENCRYPTED}
     paths = [
         e["path"] for e in manifest["files"]
@@ -496,10 +509,14 @@ def encrypt_base(base: Path, manifest: dict, steam_game: Path, base_crypto,
     return paths
 
 
-def _populate_static_site(tmp: Path, radical: Path, bundle: bytes, versions: dict):
+def _populate_static_site(tmp: Path, radical: Path, bundle: bytes, versions: dict, *, local_pins=None):
     """Writes web/, web/py/ (with packages.zip + files.json), index.html, and .nojekyll into `tmp`."""
     web = tmp / "web"
     web.mkdir(parents=True, exist_ok=True)
+    # Local staging serves one release under base/. Pages installs both independently verified bundles.
+    pins = {"base": local_pins} if local_pins else {"base": STEAM_BUILDS_PATH, "base-gog": GOG_BUILDS_PATH}
+    routes = {load_builds(path)["builds"][-1]["files"][ASSEMBLY]: folder for folder, path in pins.items()}
+    (web / "builds.json").write_text(json.dumps(routes, indent=2) + "\n", encoding="utf-8")
     for name in WEB_FILES:
         shutil.copy2(REPO / "web" / name, web / name)
     for name in RADICAL_JS:
@@ -791,7 +808,7 @@ def validate_base_dir(base_dir: Path, *, allow_stale_radical: bool = False) -> d
 
     # Validate pre-decryption plaintext inputs consumed by the browser.
     try:
-        builds_doc = load_steam_builds(base / "steam-builds.json")
+        builds_doc = load_builds(base / "steam-builds.json")
     except SystemExit as exc:
         raise ValueError(str(exc)) from None
     if kfiles != sorted(builds_doc["key_files"]):
@@ -897,7 +914,7 @@ def parse_sha256_file(sha256_path: Path) -> str:
 
 def verify_and_extract_base_bundle(bundle_path: Path, dest_dir: Path, *,
                                    expected_sha256: str | None = None,
-                                   sha256_file: Path | None = None) -> dict:
+                                   sha256_file: Path | None = None, store: str | None = None) -> dict:
     """Verifies a release `mrb-web-base.tar.gz` bundle and atomically extracts it into `dest_dir`."""
     bundle = Path(bundle_path)
     if not bundle.is_file():
@@ -951,6 +968,12 @@ def verify_and_extract_base_bundle(bundle_path: Path, dest_dir: Path, *,
                     shutil.copyfileobj(extracted, out_fh)
 
         manifest = validate_base_dir(tmp_dir)
+        if store:
+            pins = GOG_BUILDS_PATH if store == "gog" else STEAM_BUILDS_PATH
+            expected = load_builds(pins)["builds"][-1]
+            actual = load_builds(tmp_dir / "steam-builds.json")
+            if manifest["build"] != expected["name"] or expected not in actual["builds"]:
+                raise ValueError(f"expected {expected['name']} for {store}")
         _replace_dir_atomically(tmp_dir, dest)
         tmp_dir = None
         return manifest
@@ -985,9 +1008,10 @@ def stage_site(a) -> Path:
     import export_base
     import subst
 
-    steam_game = (Path(a.game) if a.game else mrb_paths.game()).resolve()
-    steam_build = verify_steam_install(steam_game)
-    print(f"Steam build identity: {steam_build} ({steam_game})", flush=True)
+    game_dir = (Path(a.game) if a.game else mrb_paths.game()).resolve()
+    pins = install_pins(game_dir)
+    game_build = verify_install(game_dir, load_builds(pins))
+    print(f"Game build identity: {game_build} ({game_dir})", flush=True)
 
     vpk = Path(a.vpk).resolve()
     u2_dir = Path(a.u2).resolve()
@@ -1010,7 +1034,7 @@ def stage_site(a) -> Path:
     out_cand = Path(a.out).resolve()
     work_roots = [mrb_paths.work().resolve(), (REPO / "work").resolve()]
     work_root = next((r for r in work_roots if out_cand.is_relative_to(r)), work_roots[0])
-    forbidden = [vpk.parent, staged, pack_dir, schemas, u2_dir, game_pack_dir, steam_game]
+    forbidden = [vpk.parent, staged, pack_dir, schemas, u2_dir, game_pack_dir, game_dir]
     if a.store_images:
         forbidden.append(Path(a.store_images).resolve())
     if a.trophies_cache:
@@ -1033,12 +1057,12 @@ def stage_site(a) -> Path:
         )
 
         # 3. Build plan.json + pure-Python UnityPy/tpk_ar bundle.
-        plan = make_plan(staged, steam_game, u2_dir, pack_dir, steam_build, subst)
+        plan = make_plan(staged, game_dir, u2_dir, pack_dir, game_build, subst)
         player_build = plan["texture_pack"]["build"]
         bundle, versions = python_bundle()
 
         def populate(tmp: Path):
-            _populate_static_site(tmp, radical, bundle, versions)
+            _populate_static_site(tmp, radical, bundle, versions, local_pins=pins)
             web = tmp / "web"
 
             base = web / "base"
@@ -1053,7 +1077,7 @@ def stage_site(a) -> Path:
             if any(e["path"].lower().startswith("il2cpp_data/") for e in manifest.get("files", ())):
                 raise SystemExit("exported dn2cpp base must not contain Unity il2cpp_data/ files")
             manifest["player_build"] = player_build
-            manifest["build"] = steam_build
+            manifest["build"] = game_build
 
             def record(rel: str, data: bytes):
                 (base / rel).parent.mkdir(parents=True, exist_ok=True)
@@ -1063,7 +1087,7 @@ def stage_site(a) -> Path:
             record("plan.json", (json.dumps(plan, separators=(",", ":")) + "\n").encode("utf-8"))
             record("first-use.txt", FIRST_USE_PATH.read_bytes())
             record("livearea.json", LIVEAREA_JSON.read_bytes())
-            record("steam-builds.json", STEAM_BUILDS_PATH.read_bytes())
+            record("steam-builds.json", pins.read_bytes())
             record("layouts-5.3.json", (u2_dir / "layouts-5.3.json").read_bytes())
             record("layouts-6000.3.json", (u2_dir / "layouts-6000.3.json").read_bytes())
             for name in BASE_DATA_FILES:
@@ -1074,10 +1098,10 @@ def stage_site(a) -> Path:
                 record(f"{STORE_DIR}/{name}", data)
 
             manifest["web"] = {"version": version, "python": versions, "stale_radical": bool(a.allow_stale_radical)}
-            encrypted = encrypt_base(base, manifest, steam_game, base_crypto)
+            encrypted = encrypt_base(base, manifest, game_dir, base_crypto, pins)
             print(
                 f"encrypted {len(encrypted)} base files ({', '.join(encrypted)}) with key of "
-                f"{len(manifest['encryption']['key_files'])} Steam Managed DLLs",
+                f"{len(manifest['encryption']['key_files'])} Managed DLLs",
                 flush=True,
             )
             (base / "base-manifest.json").write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
@@ -1131,7 +1155,7 @@ def main(argv=None) -> int:
     ap.add_argument("--staged", help="folder stage_data.py --local wrote (holding Mother Russia Bleeds_Data)")
     ap.add_argument("--texture-pack", default=str(work_root / "textures" / "pack"))
     ap.add_argument("--schemas", help="Radical type-tree schemas folder (default <radical>/work/typetrees)")
-    ap.add_argument("--game", help="Steam Mother Russia Bleeds install (default: auto-detected from Steam)")
+    ap.add_argument("--game", help="Steam game folder or GOG windows_x64 (default: auto-detected from Steam)")
     ap.add_argument("--out", default=str(work_root / "web-site"))
     ap.add_argument("--allow-stale-radical", action="store_true",
                     help="export a VPK built from other Radical sources (test site only)")
@@ -1144,6 +1168,7 @@ def main(argv=None) -> int:
                     help="pack staged web/base/ into a deterministic .tar.gz + .sha256 release asset")
     ap.add_argument("--verify-bundle", metavar="TAR_GZ",
                     help="verify a prebuilt mrb-web-base.tar.gz release asset and extract it to --extract-to")
+    ap.add_argument("--store", choices=("steam", "gog"), help="require the expected release pins when verifying a bundle")
     ap.add_argument("--extract-to", metavar="DIR",
                     help="destination directory for --verify-bundle (e.g. site/web/base)")
     ap.add_argument("--sha256-file", metavar="SHA256",
@@ -1164,7 +1189,7 @@ def main(argv=None) -> int:
         try:
             manifest = verify_and_extract_base_bundle(
                 Path(a.verify_bundle), Path(a.extract_to),
-                sha256_file=Path(a.sha256_file) if a.sha256_file else None,
+                sha256_file=Path(a.sha256_file) if a.sha256_file else None, store=a.store,
             )
         except (OSError, ValueError, tarfile.TarError) as exc:
             sys.exit(f"refusing web-base bundle {a.verify_bundle}: {exc}")
@@ -1189,7 +1214,10 @@ def main(argv=None) -> int:
     out = stage_site(a)
     if a.bundle:
         bundle_path = Path(a.bundle).resolve()
-        info = pack_base_bundle(out / "web" / "base", bundle_path)
+        base = out / "web" / "base"
+        if bundle_path == DEFAULT_BUNDLE and load_builds(base / "steam-builds.json") == load_builds(GOG_BUILDS_PATH):
+            bundle_path = bundle_path.with_name("mrb-web-base-gog.tar.gz")
+        info = pack_base_bundle(base, bundle_path)
         print(
             f"bundled {info['files']} base files -> {info['bundle']} ({info['size'] / 2**20:.2f} MiB, "
             f"sha256={info['sha256'][:12]}...)",

@@ -1,17 +1,14 @@
 // Mother Russia Bleeds PS Vita browser builder (Chrome / Edge / Chromium File System Access API).
 // Builder flow adapted from xob0t/t2d-radical's web/app.js and encrypted-base pipeline from
 // xob0t/rubinite-radical's web/app.js (MIT, (c) 2026 xob0t).
+import { scanFileEntries, selectBase } from './install.js';
 import { ZipStreamWriter } from './zip_stream.js';
-import { readBaseChecked } from './pyrun.js?v=2';
+import { readBaseChecked, sha256Hex } from './pyrun.js?v=3';
 import { readBaseManifest, writeVpk } from './vpk.js';
 
 const el = Object.fromEntries([...document.querySelectorAll('[id]')].map((n) => [n.id, n]));
 
-const EXE_NAME = 'Mother Russia Bleeds.exe';
-const DATA_DIR = 'Mother Russia Bleeds_Data';
 const VPK_NAME = 'MotherRussiaBleeds.vpk';
-// Subfolders of Mother Russia Bleeds_Data never read by the Vita builder (Windows Mono runtime & native plugins).
-const EXCLUDED_DATA_DIRS = new Set(['mono', 'plugins']);
 const CHROMIUM_SUPPORTED = typeof window.showSaveFilePicker === 'function';
 
 // state: idle -> scanning -> (rejected | building -> (ready -> saving -> saved | failed))
@@ -23,7 +20,7 @@ const ui = {
   step: [0, ''],
   started: 0,
   base: null,
-  key: null,    // Uint8Array base key derived from the player's Steam Managed/*.dll files
+  key: null,    // Uint8Array base key derived from the player's Managed/*.dll files
   files: null,  // Map<lowerRelPath, File> of the selected Mother Russia Bleeds folder
   result: null, // { summary, outputs: [[vpkPath, ArrayBuffer]], game: [[vpkPath, relPath]] }
   log: [],
@@ -122,7 +119,7 @@ function onWorkerCrash(event) {
 
 function call(fn, ...args) {
   if (!worker) {
-    worker = new Worker('worker.js?v=2', { type: 'module' });
+    worker = new Worker('worker.js?v=3', { type: 'module' });
     worker.addEventListener('message', onWorkerMessage);
     worker.addEventListener('error', onWorkerCrash);
   }
@@ -135,64 +132,6 @@ function call(fn, ...args) {
 
 // --- folder scanning (webkitdirectory FileList + drag-and-drop FileSystemEntry) ----------------------------------
 // Both APIs work on C:\Program Files (x86)\Steam\... without hitting showDirectoryPicker()'s system-files block.
-
-function canonicalDataInner(inner) {
-  const slash = inner.indexOf('/');
-  if (slash < 0) {
-    const low = inner.toLowerCase();
-    if (low === 'globalgamemanagers' || low === 'globalgamemanagers.assets') return low;
-    return inner;
-  }
-  const head = inner.slice(0, slash);
-  const rest = inner.slice(slash + 1);
-  const low = head.toLowerCase();
-  if (low === 'managed') return `Managed/${rest}`;
-  if (low === 'resources') return `Resources/${rest}`;
-  return inner;
-}
-
-function scanFileEntries(rootName, fileEntries) {
-  const byLower = new Map();
-  for (const entry of fileEntries) {
-    const low = entry.relPath.toLowerCase();
-    if (byLower.has(low)) {
-      throw new Error(`Folder "${rootName}" contains case-colliding files: ${byLower.get(low).relPath} and ${entry.relPath}.`);
-    }
-    byLower.set(low, entry);
-  }
-
-  if (!byLower.has(EXE_NAME.toLowerCase())) {
-    if (byLower.has('globalgamemanagers')) {
-      throw new Error(`You selected the inner "${DATA_DIR}" folder. Please select the parent "Mother Russia Bleeds" folder instead.`);
-    }
-    throw new Error(`${EXE_NAME} not found in "${rootName}". Select your Steam "Mother Russia Bleeds" folder `
-      + '(Steam: right-click Mother Russia Bleeds, Manage, Browse local files).');
-  }
-
-  const dataPrefixLower = `${DATA_DIR.toLowerCase()}/`;
-  if (!byLower.has(`${dataPrefixLower}globalgamemanagers`)) {
-    throw new Error(`Missing ${DATA_DIR}/globalgamemanagers: the install is incomplete.`);
-  }
-  if (!byLower.has(`${dataPrefixLower}managed/assembly-csharp.dll`)) {
-    throw new Error(`Missing ${DATA_DIR}/Managed/Assembly-CSharp.dll: the install is incomplete.`);
-  }
-
-  const picked = [];
-  for (const { relPath, file } of fileEntries) {
-    const low = relPath.toLowerCase();
-    if (low === EXE_NAME.toLowerCase()) {
-      picked.push({ relPath: EXE_NAME, file });
-      continue;
-    }
-    if (low.startsWith(dataPrefixLower)) {
-      const inner = relPath.slice(dataPrefixLower.length);
-      const firstSeg = inner.split('/', 1)[0].toLowerCase();
-      if (EXCLUDED_DATA_DIRS.has(firstSeg)) continue;
-      picked.push({ relPath: `${DATA_DIR}/${canonicalDataInner(inner)}`, file });
-    }
-  }
-  return picked;
-}
 
 function entriesFromFileList(fileList) {
   const files = [...fileList];
@@ -241,11 +180,14 @@ async function walkDroppedDir(dirEntry, prefix, out) {
   }
 }
 
-async function loadBase() {
-  const res = await fetch('base/base-manifest.json', { cache: 'no-cache' });
+async function loadBase(assembly) {
+  const routes = await fetch('builds.json', { cache: 'no-cache' });
+  if (!routes.ok) throw new Error('Could not load the supported builds. Reload the page.');
+  const folder = selectBase(await sha256Hex(await assembly.arrayBuffer()), await routes.json());
+  const res = await fetch(`${folder}/base-manifest.json`, { cache: 'no-cache' });
   if (!res.ok) {
     throw new Error(
-      `Prebuilt Vita base manifest is missing (base/base-manifest.json HTTP ${res.status}). `
+      `Prebuilt Vita base manifest is missing (${folder}/base-manifest.json HTTP ${res.status}). `
       + 'Stage the site with: python -I scripts/vita/stage_web.py',
     );
   }
@@ -253,9 +195,9 @@ async function loadBase() {
   try {
     manifest = await res.json();
   } catch (e) {
-    throw new Error(`Invalid base/base-manifest.json: ${e.message}`);
+    throw new Error(`Invalid ${folder}/base-manifest.json: ${e.message}`);
   }
-  return readBaseManifest(manifest);
+  return { ...readBaseManifest(manifest), folder };
 }
 
 // --- build & save actions ----------------------------------------------------------------------------------------
@@ -277,8 +219,9 @@ async function startFromEntries(rootName, fileEntries) {
   let base;
   let picked;
   try {
-    base = await loadBase();
-    picked = scanFileEntries(rootName, fileEntries);
+    const install = scanFileEntries(rootName, fileEntries);
+    picked = install.picked;
+    base = await loadBase(install.assembly);
   } catch (e) {
     Object.assign(ui, { state: 'rejected', note: ['err', e.message] });
     render();
@@ -288,12 +231,12 @@ async function startFromEntries(rootName, fileEntries) {
   ui.log.push(`Vita base: ${base.titleId} · dn2cpp · ${base.build} (VPK ${base.vpkSha256.slice(0, 12)}..., Radical ${base.radicalSources.slice(0, 12)}...)`
     + (base.stale ? ' [test site: stale Radical sources]' : ''));
   ui.log.push(`Folder "${rootName}": ${picked.length} files mounted via WORKERFS`);
-  ui.note = ['', 'Verifying your Steam installation…'];
+  ui.note = ['', 'Verifying your installation…'];
   render();
 
   let verdict;
   try {
-    verdict = await call('check', picked, base.raw);
+    verdict = await call('check', picked, base.raw, base.folder);
   } catch (e) {
     verdict = { ok: false, error: e.message };
   }
@@ -344,8 +287,8 @@ async function startFromEntries(rootName, fileEntries) {
 }
 
 async function fetchBase(path) {
-  const res = await fetch(`base/${path}`, { cache: 'no-cache' });
-  if (!res.ok) throw new Error(`Could not fetch base/${path} (HTTP ${res.status}).`);
+  const res = await fetch(`${ui.base.folder}/${path}`, { cache: 'no-cache' });
+  if (!res.ok) throw new Error(`Could not fetch ${ui.base.folder}/${path} (HTTP ${res.status}).`);
   return new Uint8Array(await res.arrayBuffer());
 }
 

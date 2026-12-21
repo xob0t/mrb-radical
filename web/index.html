@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Mother Russia Bleeds for PS Vita · VPK builder</title>
-<meta name="description" content="Build a PS Vita package for Mother Russia Bleeds from your Steam copy. Your game files stay on your computer.">
+<meta name="description" content="Build a PS Vita package for Mother Russia Bleeds from your Steam or GOG copy. Your game files stay on your computer.">
 <meta name="color-scheme" content="dark">
 <link rel="stylesheet" href="style.css?v=2">
 <link rel="icon" id="favicon" href="favicon.svg?v=2" type="image/svg+xml">
@@ -33,7 +33,7 @@
       <div class="controls">
         <div>
           <h2 id="heading">Build your VPK</h2>
-          <p id="hint">Select the <strong>Mother Russia Bleeds</strong> folder from your Steam library.</p>
+          <p id="hint">Select the <strong>Mother Russia Bleeds</strong> folder from Steam or GOG.</p>
           <p id="status" role="status" hidden></p>
         </div>
         <div class="actions">
@@ -56,7 +56,7 @@
       <details id="log-box" hidden><summary>Build log</summary><pre id="log"></pre></details>
       <div class="requirements">
         <span><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="5" y="10" width="14" height="11" rx="2"/><path d="M8 10V7a4 4 0 0 1 8 0v3M12 14v3"/></svg>Files stay on your computer</span>
-        <span>Steam build 1390163</span>
+        <span>Steam 1390163 · GOG 2.4.0.6</span>
         <span>Desktop Chrome or Edge</span>
       </div>
     </section>
@@ -74,7 +74,8 @@
       <h2>Help &amp; game info</h2>
       <details>
         <summary>Where is my game folder?</summary>
-        <p>Right-click Mother Russia Bleeds in your Steam library and choose <strong>Manage → Browse local files</strong>. Select the folder containing <code>Mother Russia Bleeds.exe</code>.</p>
+        <p>For GOG, select the game folder or its <code>windows_x64</code> subfolder. The 32-bit version is unsupported.</p>
+        <p>For Steam, right-click Mother Russia Bleeds in your library and choose <strong>Manage → Browse local files</strong>. Select the folder containing <code>Mother Russia Bleeds.exe</code>.</p>
       </details>
       <details>
         <summary>Requirements and storage</summary>
@@ -104,6 +105,6 @@
 </main>
 <footer>Unofficial fan project. Not affiliated with Le Cartel Studio or Devolver Digital.</footer>
 <div class="release" aria-hidden="true">Drop the game folder to begin</div>
-<script type="module" src="app.js?v=3"></script>
+<script type="module" src="app.js?v=4"></script>
 </body>
 </html>
