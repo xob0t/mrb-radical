@@ -35,15 +35,43 @@ permissions:
   contents: read
 
 jobs:
+  release-pin:
+    if: github.event_name == 'release'
+    runs-on: ubuntu-latest
+    outputs:
+      revision: ${{ steps.pins.outputs.revision }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+          sparse-checkout: web
+      - id: pins
+        name: Check whether main uses this release
+        env:
+          TAG: ${{ github.event.release.tag_name }}
+        run: |
+          set -euo pipefail
+          for pin in web/base-release.txt web/gog-release.txt; do
+            if [[ -f "$pin" && "$(tr -d '[:space:]' < "$pin")" == "$TAG" ]]; then
+              echo "revision=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+              exit 0
+            fi
+          done
+          echo "No store on main uses $TAG. A pin change on main will deploy it."
+
   build:
+    needs: release-pin
+    # Non-release events skip release-pin. A release must build the exact main revision checked above.
+    if: >-
+      !cancelled() && (github.event_name != 'release' ||
+      (needs.release-pin.result == 'success' && needs.release-pin.outputs.revision != ''))
     runs-on: ubuntu-latest
     steps:
       - name: Checkout mrb-radical
         uses: actions/checkout@v4
         with:
           path: mrb-radical
-          # A published release deploys main's builder (its tag may name another commit, e.g. a release branch head).
-          ref: ${{ github.event_name == 'release' && 'main' || '' }}
+          ref: ${{ needs.release-pin.outputs.revision || '' }}
 
       - name: Checkout radical
         uses: actions/checkout@v4
@@ -133,7 +161,10 @@ jobs:
           path: site
 
   deploy:
-    if: github.event_name == 'push' && github.ref == 'refs/heads/main' || github.event_name == 'release' || github.event_name == 'workflow_dispatch'
+    if: >-
+      !cancelled() && needs.build.result == 'success' &&
+      ((github.event_name == 'push' && github.ref == 'refs/heads/main') ||
+      github.event_name == 'release' || github.event_name == 'workflow_dispatch')
     needs: build
     runs-on: ubuntu-latest
     permissions:
