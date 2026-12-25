@@ -3,32 +3,24 @@
 'use strict';
 
 // Base files exported by Radical's tools/web-builder/export_base.py that go into the VPK as-is.
-// LiveArea (including template.xml) and TROPHY.TRP are generated in-browser; cg/, typetrees/, and
-// optional shader-cache* are discovered from base-manifest.json.
+// LiveArea (including template.xml), TROPHY.TRP, and cg-jobs.bin are generated in-browser; cg/, typetrees/,
+// and optional local shader-cache* are discovered from base-manifest.json.
 const BASE_FIXED = [
   ['eboot.bin', 'eboot.bin'],
   ['sce_sys/param.sfo', 'param.sfo'],
   ['radical-game.txt', 'radical-game.txt'],
 ];
 
-// Game-derived base files that must always be present and served encrypted.
-const REQUIRED_ENCRYPTED_BASE = [
-  'eboot.bin',
-  'plan.json',
-  'first-use.txt',
-  'layouts-5.3.json',
-  'layouts-6000.3.json',
-  'RuntimeInitializeOnLoads.json',
-  'ScriptingAssemblies.json',
-  'app.info',
-];
+// Only eboot.bin (and local dev shader-cache*, if present) is encrypted; every other base file is plain
+// open-source / zero-IP recipe data and all game-derived files are computed locally in the browser.
+const REQUIRED_ENCRYPTED_BASE = ['eboot.bin'];
+const REQUIRED_PLAIN_BASE = ['builtin-cg.json', 'first-use-hints.json', 'cg/cg-programs.txt'];
 
 const REQUIRED_ENCRYPTED_BASE_LOWER = new Set(REQUIRED_ENCRYPTED_BASE.map((p) => p.toLowerCase()));
 
 function mustBeEncrypted(path) {
   const low = path.toLowerCase();
-  return REQUIRED_ENCRYPTED_BASE_LOWER.has(low)
-    || low === 'cg-jobs.bin' || low.startsWith('shader-cache');
+  return REQUIRED_ENCRYPTED_BASE_LOWER.has(low) || low.startsWith('shader-cache');
 }
 
 export function readBaseManifest(manifest) {
@@ -66,7 +58,7 @@ export function readBaseManifest(manifest) {
     throw new Error('base/base-manifest.json for dn2cpp must not contain Unity il2cpp_data/ files.');
   }
   const extra = Object.keys(files)
-    .filter((p) => p.startsWith('cg/') || p.startsWith('typetrees/') || p === 'shader-cache.bin' || p === 'cg-jobs.bin'
+    .filter((p) => p.startsWith('cg/') || p.startsWith('typetrees/') || p === 'shader-cache.bin'
       || p.startsWith('shader-cache/'))
     .sort()
     .map((p) => [p, p]);
@@ -80,13 +72,13 @@ export function readBaseManifest(manifest) {
       throw new Error(`the base serves ${rel} unencrypted; it needs staging again.`);
     }
   }
+  for (const rel of REQUIRED_PLAIN_BASE) {
+    if (!files[rel]) throw new Error(`base/base-manifest.json doesn't list required ${rel}.`);
+  }
   for (const [rel, entry] of Object.entries(files)) {
     if (mustBeEncrypted(rel) && !entry.encrypted) {
       throw new Error(`the base serves ${rel} unencrypted; it needs staging again.`);
     }
-  }
-  if (!files['cg/cg-programs.txt']) {
-    throw new Error("the base has no cg/cg-programs.txt (MRB's shader programs).");
   }
   if (!Object.keys(files).some((p) => p.startsWith('typetrees/'))) {
     throw new Error('the base has no type-tree schema.');
@@ -106,7 +98,7 @@ export function readBaseManifest(manifest) {
   };
 }
 
-// Streams the self-contained VPK: verified/decrypted base files, then browser-built data/LiveArea/trophies,
+// Streams the self-contained VPK: verified/decrypted base files, then browser-built data/LiveArea/trophies/cg-jobs,
 // then untouched player audio streams (.resource) read directly from disk in 4 MiB chunks.
 export async function writeVpk(zip, { base, readBase, outputs, gameFiles, onStep = () => {} }) {
   const seenVpkLower = new Set();

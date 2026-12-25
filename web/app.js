@@ -3,7 +3,7 @@
 // xob0t/rubinite-radical's web/app.js (MIT, (c) 2026 xob0t).
 import { scanFileEntries, selectBase } from './install.js';
 import { ZipStreamWriter } from './zip_stream.js';
-import { readBaseChecked, sha256Hex } from './pyrun.js?v=3';
+import { readBaseChecked, sha256Hex } from './pyrun.js?v=4';
 import { readBaseManifest, writeVpk } from './vpk.js';
 
 const el = Object.fromEntries([...document.querySelectorAll('[id]')].map((n) => [n.id, n]));
@@ -119,7 +119,7 @@ function onWorkerCrash(event) {
 
 function call(fn, ...args) {
   if (!worker) {
-    worker = new Worker('worker.js?v=3', { type: 'module' });
+    worker = new Worker('worker.js?v=4', { type: 'module' });
     worker.addEventListener('message', onWorkerMessage);
     worker.addEventListener('error', onWorkerCrash);
   }
@@ -347,11 +347,13 @@ async function saveVpk() {
     writable = null;
 
     ui.log.push(`Wrote ${fileHandle.name}: ${MB(totalSize)} (${zip.entries.length} entries)`);
+    const hasCgJobs = Boolean(ui.base.files['cg-jobs.bin'])
+      || ui.result.outputs.some(([dst]) => dst.toLowerCase() === 'cg-jobs.bin');
     Object.assign(ui, {
       state: 'saved',
       step: [1, 'Done'],
       note: ['ok', `${fileHandle.name} saved (${MB(totalSize)}). Copy it to ux0:VPK/ and install in VitaShell. ${
-        ui.base.files['cg-jobs.bin'] ? 'Install libshacccg.suprx before playing. The first launch prepares shaders.'
+        hasCgJobs ? 'Install libshacccg.suprx before playing. The first launch prepares shaders.'
           : ui.base.files['shader-cache.bin'] ? 'Shaders are already compiled.' : 'This build needs libshacccg.suprx.'}`],
     });
   } catch (e) {

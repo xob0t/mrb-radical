@@ -83,6 +83,8 @@ REQUIRED_PLAIN_BASE_FILES = (
     "radical-game.txt",
     "version.txt",
     "cg/cg-programs.txt",
+    "builtin-cg.json",
+    "first-use-hints.json",
     "typetrees/6000.3.23f1.bin",
     "livearea.json",
     "steam-builds.json",
@@ -91,11 +93,6 @@ REQUIRED_PLAIN_BASE_FILES = (
 )
 REQUIRED_ENCRYPTED_BASE_FILES = (
     "eboot.bin",
-    "plan.json",
-    "first-use.txt",
-    "layouts-5.3.json",
-    "layouts-6000.3.json",
-    *BASE_DATA_FILES,
 )
 
 # Python modules copied into web/py/ (site relative path -> this repo's path).
@@ -106,6 +103,8 @@ PORT_PY = {
     "rules.py": "tools/textures/rules.py",
     "mrb_livearea.py": "tools/mrb_livearea.py",
     "mrb_trophies.py": "tools/mrb_trophies.py",
+    "convert/cil_layouts.py": "tools/upgrade/convert/cil_layouts.py",
+    "convert/first_use_hints.py": "tools/upgrade/convert/first_use_hints.py",
     "convert/inventory.py": "tools/upgrade/convert/inventory.py",
     "convert/layouts.py": "tools/upgrade/convert/layouts.py",
     "convert/md4.py": "tools/upgrade/convert/md4.py",
@@ -121,20 +120,13 @@ RADICAL_PY = {
     "subst.py": "tools/texture-subst/subst.py",
     "livearea.py": "tools/web-builder/livearea.py",
     "trp.py": "tools/web-builder/trp.py",
+    "cg_jobs.py": "tools/web-builder/cg_jobs.py",
 }
 RADICAL_JS = ("zip_stream.js", "worker_helpers.js", "base_crypto.js")
 WEB_FILES = ("index.html", "style.css", "favicon.svg", "favicon-rec.svg", "app.js", "install.js", "worker.js", "pyrun.js", "vpk.js", "dxt.js")
 ENCRYPTED = (
     "eboot.bin",
     "shader-cache.bin",
-    "cg-jobs.bin",
-    "plan.json",
-    "first-use.txt",
-    "layouts-5.3.json",
-    "layouts-6000.3.json",
-    "RuntimeInitializeOnLoads.json",
-    "ScriptingAssemblies.json",
-    "app.info",
 )
 ENCRYPTED_DIRS = ("shader-cache/",)
 PY_PACKAGES = ("UnityPy", "tpk_ar")
@@ -490,14 +482,7 @@ def encrypt_base(base: Path, manifest: dict, game_dir: Path, base_crypto,
         if e["path"].lower() in encrypted_lower or e["path"].lower().startswith("shader-cache")
     ]
     paths_lower = {p.lower() for p in paths}
-    required_encrypted = (
-        "eboot.bin",
-        "plan.json",
-        "first-use.txt",
-        "layouts-5.3.json",
-        "layouts-6000.3.json",
-        *BASE_DATA_FILES,
-    )
+    required_encrypted = REQUIRED_ENCRYPTED_BASE_FILES
     for must in required_encrypted:
         if must.lower() not in paths_lower:
             raise SystemExit(f"the base has no {must} to encrypt")
@@ -806,6 +791,20 @@ def validate_base_dir(base_dir: Path, *, allow_stale_radical: bool = False) -> d
             logical_rel, plain_size, enc_size = encrypted_served[rel]
             _validate_rweb_file(p, logical_rel, plain_size, enc_size)
 
+    # Validate plain zero-IP first-use hints (zero game scene/asset names) and builtin-cg.json.
+    sys.path.insert(0, str(REPO / "tools" / "upgrade" / "convert"))
+    import first_use_hints as fu_hints
+    try:
+        fu_hints.validate_hints(json.loads((base / "first-use-hints.json").read_text(encoding="utf-8")))
+    except (OSError, ValueError, json.JSONDecodeError) as exc:
+        raise ValueError(f"{base / 'first-use-hints.json'}: invalid first-use hints ({exc})") from None
+    try:
+        builtin_cg_doc = json.loads((base / "builtin-cg.json").read_text(encoding="utf-8"))
+        if not isinstance(builtin_cg_doc, dict) or not builtin_cg_doc.get("programs"):
+            raise ValueError("missing built-in Cg programs list")
+    except (OSError, ValueError, json.JSONDecodeError) as exc:
+        raise ValueError(f"{base / 'builtin-cg.json'}: invalid builtin-cg.json ({exc})") from None
+
     # Validate pre-decryption plaintext inputs consumed by the browser.
     try:
         builds_doc = load_builds(base / "steam-builds.json")
@@ -852,8 +851,10 @@ def pack_base_bundle(base_dir: Path, bundle_path: Path) -> dict:
     files = {e["path"]: e for e in manifest["files"]}
     if any(path.lower().startswith("shader-cache") for path in files):
         raise ValueError("Precompiled shaders are for local builds only. Rebuild with --first-launch-shaders.")
-    if "cg-jobs.bin" not in files or not files["cg-jobs.bin"]["size"]:
-        raise ValueError("Release bundle needs cg-jobs.bin. Rebuild with --first-launch-shaders.")
+    if "cg-jobs.bin" in files:
+        raise ValueError("Release bundle must not ship cg-jobs.bin; it is generated client-side from builtin-cg.json.")
+    if "builtin-cg.json" not in files or not files["builtin-cg.json"]["size"]:
+        raise ValueError("Release bundle needs plain builtin-cg.json for client-side shader job generation.")
     out = Path(bundle_path)
     out.parent.mkdir(parents=True, exist_ok=True)
 
@@ -1005,10 +1006,10 @@ def assemble_site(out_dir: Path, radical_root: Path | None = None) -> Path:
 def stage_site(a) -> Path:
     radical = locate.radical(needs=("pipeline", "vita_target", "texture_subst", "web_builder"), exe=False)
     sys.path.insert(0, str(radical / "tools" / "web-builder"))
-    sys.path.insert(0, str(radical / "tools" / "texture-subst"))
+    sys.path.insert(0, str(REPO / "tools" / "upgrade" / "convert"))
     import base_crypto
     import export_base
-    import subst
+    import first_use_hints
 
     game_dir = (Path(a.game) if a.game else mrb_paths.game()).resolve()
     pins = install_pins(game_dir)
@@ -1016,27 +1017,23 @@ def stage_site(a) -> Path:
     print(f"Game build identity: {game_build} ({game_dir})", flush=True)
 
     vpk = Path(a.vpk).resolve()
-    u2_dir = Path(a.u2).resolve()
-    pack_dir = Path(a.texture_pack).resolve()
     game_pack_dir = Path(a.pack).resolve() if a.pack else (vpk.parents[3] / "pack").resolve()
     if not (game_pack_dir / "game-pack.json").is_file():
         raise SystemExit(f"no game-pack.json in {game_pack_dir}: pass --pack pointing to the VPK build's pack folder")
-    for req in ("layouts-5.3.json", "layouts-6000.3.json"):
-        if not (u2_dir / req).is_file():
-            raise SystemExit(f"missing {u2_dir / req}: run tools/upgrade/pipeline.py u2 first")
-    u2_player_data = u2_dir / "player" / mrb_paths.DATA_DIR_NAME
-    for req in BASE_DATA_FILES:
-        if not (u2_player_data / req).is_file():
-            raise SystemExit(f"missing {u2_player_data / req}: run tools/upgrade/pipeline.py u2 first")
+    bi_path = vpk.parents[1] / "build-info.json"
+    if not bi_path.is_file():
+        raise SystemExit(f"missing {bi_path}: build the VPK with radical/build.py --arch armv7 first")
+    player_build = json.loads(bi_path.read_text(encoding="utf-8")).get("game_build")
+    if not isinstance(player_build, str) or not player_build:
+        raise SystemExit(f"{bi_path}: missing game_build")
 
-    staged = Path(a.staged).resolve()
-    if (staged / mrb_paths.DATA_DIR_NAME).is_dir():
-        staged = staged / mrb_paths.DATA_DIR_NAME
     schemas = Path(a.schemas).resolve() if a.schemas else radical / "work" / "typetrees"
     out_cand = Path(a.out).resolve()
     work_roots = [mrb_paths.work().resolve(), (REPO / "work").resolve()]
     work_root = next((r for r in work_roots if out_cand.is_relative_to(r)), work_roots[0])
-    forbidden = [vpk.parent, staged, pack_dir, schemas, u2_dir, game_pack_dir, game_dir]
+    forbidden = [vpk.parent, schemas, game_pack_dir, game_dir]
+    if a.staged:
+        forbidden.append(Path(a.staged).resolve())
     if a.store_images:
         forbidden.append(Path(a.store_images).resolve())
     if a.trophies_cache:
@@ -1058,9 +1055,9 @@ def stage_site(a) -> Path:
             stage_tmp / "trophies", cache_dir=a.trophies_cache, offline=a.offline_trophies,
         )
 
-        # 3. Build plan.json + pure-Python UnityPy/tpk_ar bundle.
-        plan = make_plan(staged, game_dir, u2_dir, pack_dir, game_build, subst)
-        player_build = plan["texture_pack"]["build"]
+        # 3. Encode zero-IP anonymized first-use preload hints + pure-Python UnityPy/tpk_ar bundle.
+        hints_doc = first_use_hints.encode_hints(FIRST_USE_PATH, game_dir / mrb_paths.DATA_DIR_NAME)
+        hints_bytes = (json.dumps(hints_doc, separators=(",", ":")) + "\n").encode("utf-8")
         bundle, versions = python_bundle()
 
         def populate(tmp: Path):
@@ -1070,7 +1067,7 @@ def stage_site(a) -> Path:
             base = web / "base"
             manifest = export_base.export_web_base(
                 game_pack_dir, vpk, player_build, schemas, SCHEMAS, base, radical_root=radical, version=version,
-                require_current_radical=not a.allow_stale_radical, layout="app0", env=env,
+                require_current_radical=not a.allow_stale_radical, layout="app0", env=env, client_cg_jobs=True,
             )
             if manifest.get("aot_backend") != "dn2cpp" or manifest.get("layout") != "app0":
                 raise SystemExit(
@@ -1086,14 +1083,9 @@ def stage_site(a) -> Path:
                 (base / rel).write_bytes(data)
                 manifest["files"].append({"path": rel, "size": len(data), "sha256": sha256_bytes(data)})
 
-            record("plan.json", (json.dumps(plan, separators=(",", ":")) + "\n").encode("utf-8"))
-            record("first-use.txt", FIRST_USE_PATH.read_bytes())
+            record("first-use-hints.json", hints_bytes)
             record("livearea.json", LIVEAREA_JSON.read_bytes())
             record("steam-builds.json", pins.read_bytes())
-            record("layouts-5.3.json", (u2_dir / "layouts-5.3.json").read_bytes())
-            record("layouts-6000.3.json", (u2_dir / "layouts-6000.3.json").read_bytes())
-            for name in BASE_DATA_FILES:
-                record(name, (u2_player_data / name).read_bytes())
             record("trophies.json", trophies_json)
             record("trophy_icons.zip", trophy_icons_zip)
             for name, data in sorted(art.items()):
@@ -1102,7 +1094,7 @@ def stage_site(a) -> Path:
             manifest["web"] = {"version": version, "python": versions, "stale_radical": bool(a.allow_stale_radical)}
             encrypted = encrypt_base(base, manifest, game_dir, base_crypto, pins)
             print(
-                f"encrypted {len(encrypted)} base files ({', '.join(encrypted)}) with key of "
+                f"encrypted {len(encrypted)} base file(s) ({', '.join(encrypted)}) with key of "
                 f"{len(manifest['encryption']['key_files'])} Managed DLLs",
                 flush=True,
             )
@@ -1112,17 +1104,6 @@ def stage_site(a) -> Path:
 
         manifest = export_base.stage_into_temp_and_swap(out, populate)
     files = [f for f in out.rglob("*") if f.is_file()]
-    hows = {}
-    for e in plan["data"]:
-        hows.setdefault(e["how"], [0, 0])
-        hows[e["how"]][0] += 1
-        hows[e["how"]][1] += e["size"]
-    print(
-        f"plan: {len(plan['data'])} data files, {sum(e['size'] for e in plan['data']) / 2**20:.1f} MiB: "
-        + ", ".join(f"{k} {n} ({b / 2**20:.1f} MiB)" for k, (n, b) in sorted(hows.items()))
-        + f"; {len(plan['texture_pack']['records'])} textures",
-        flush=True,
-    )
     print(
         f"staged {len(files)} files ({sum(f.stat().st_size for f in files) / 2**20:.1f} MiB) into {out} "
         f"(title {manifest['title_id']}, backend {manifest.get('aot_backend')}, version {version}"
@@ -1210,9 +1191,7 @@ def main(argv=None) -> int:
         print(f"assembled static site into {out}", flush=True)
         return 0
 
-    if not a.staged:
-        sys.exit("--staged is required unless using --verify-bundle or --assemble-site")
-
+    # --staged is now optional (retained for backwards compatibility with build_web_base.py).
     out = stage_site(a)
     if a.bundle:
         bundle_path = Path(a.bundle).resolve()

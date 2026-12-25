@@ -169,31 +169,26 @@ class TestParallelBuild(unittest.TestCase):
                 texture_build.build_file((tmp, "sprites", None, None))
 
     def test_split_keeps_textures_with_their_source_file(self):
-        plan = {
-            "data": [{"path": name, "how": "convert", "source_size": size}
-                     for name, size in (("level0", 7), ("assets", 1), ("level1", 3))]
-                    + [{"path": "stream", "how": "game"}],
-            "texture_pack": {"fields": ["file", "path_id", "data_size"],
-                             "records": [["assets", 1, 140], ["assets", 2, 140]]},
-        }
-        self.assertEqual(builder.split_work(plan, 2), [["assets"], ["level0", "level1"]])
-        self.assertEqual(builder.split_work(plan, 1), [["assets", "level0", "level1"]])
+        entries = [{"path": name, "source_size": size} for name, size in (("level0", 7), ("assets", 1), ("level1", 3))]
+        stream_sizes = {"assets.ress": 280}
+        self.assertEqual(builder.split_work(entries, 2, stream_sizes), [["assets"], ["level0", "level1"]])
+        self.assertEqual(builder.split_work(entries, 1, stream_sizes), [["assets", "level0", "level1"]])
 
-    def test_merge_matches_serial_and_rejects_missing_duplicate_or_damaged_parts(self):
-        pack = {"build": "player example", "containers": [subst.CONTAINER],
-                "fields": ["file", "path_id"], "records": [["b.assets", 2], ["a.assets", 1]]}
-        plan = {"texture_pack": pack}
+    def test_merge_matches_serial_and_rejects_duplicate_or_damaged_parts(self):
+        pack_build = "player example"
+        records = [["b.assets", 2], ["a.assets", 1]]
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
-            serial = subst.Writer(pack["build"])
-            for i, (name, pid) in enumerate(pack["records"]):
+            serial = subst.Writer(pack_build)
+            for i, (name, pid) in enumerate(records):
                 pixels = bytes([pid] * 256) if i else bytes(range(256))
                 asset = subst.AssetInfo(name, 8, 8, 4, 1, len(pixels), subst.INLINE, None, 0, len(pixels),
                                         hashlib.sha256(pixels).digest())
-                part = subst.Writer(pack["build"])
+                part = subst.Writer(pack_build)
                 for writer in (serial, part):
                     writer.add(name, pid, asset, subst.RGBA8, 8, 8, 1, pixels)
                 part.write(root / f"source-{1 - i}")
+            serial.items.sort(key=lambda it: (it[0].lower(), it[1]))
             serial.write(root / "serial")
 
             def merge(n, damage=False):
@@ -201,15 +196,13 @@ class TestParallelBuild(unittest.TestCase):
                     shutil.copytree(root / f"source-{i % 2}", root / f"part-{i}", dirs_exist_ok=True)
                 if damage:
                     (root / "part-0" / subst.CONTAINER).write_bytes(b"damaged")
-                builder.merge_parts(plan, root, n, lambda *_: None)
+                builder.merge_parts(pack_build, root, n, lambda *_: None)
 
             merge(2)
             self.assertFalse(list(root.glob("part-*")))
             for name in ("manifest.bin", subst.CONTAINER):
                 self.assertEqual((root / "serial" / name).read_bytes(),
                                  (root / "data" / "radical-textures" / name).read_bytes())
-            with self.assertRaisesRegex(builder.Refused, "missing textures"):
-                merge(1)
             with self.assertRaisesRegex(builder.Refused, "duplicate texture"):
                 merge(3)
             with self.assertRaisesRegex(builder.Refused, "damaged texture"):
@@ -217,79 +210,51 @@ class TestParallelBuild(unittest.TestCase):
 
 
 class TestBuilderRefusals(unittest.TestCase):
-    def test_unknown_how_and_tampered_game_file_refused(self):
+    def test_first_use_hints_refuses_game_strings_and_bad_rows(self):
+        sys.path.insert(0, str(REPO / "tools" / "upgrade" / "convert"))
+        import first_use_hints
+
+        valid = {
+            "format": 1,
+            "kinds": ["tex", "obj", "var"],
+            "flags": ["-", "L", "LP", "S"],
+            "files": ["resources.assets", "sharedassets0.assets"],
+            "var_specs": ["vs PIXELSNAP_ON"],
+            "rows": [
+                [0, 0, 1, 42, 2, 28, 152, -1],
+                [0, 2, 0, 520, 1, 48, 0, 0],
+            ],
+        }
+        first_use_hints.validate_hints(valid)
+
+        # Non-standard file name (could leak game asset name) must be rejected.
+        bad_file = dict(valid, files=["secret_level.assets"])
+        with self.assertRaisesRegex(ValueError, "non-standard Unity file name"):
+            first_use_hints.validate_hints(bad_file)
+
+        # Non-standard var spec (could leak game shader/asset name) must be rejected.
+        bad_var = dict(valid, var_specs=["Custom/MyGameShader"])
+        with self.assertRaisesRegex(ValueError, "non-standard shader variant spec"):
+            first_use_hints.validate_hints(bad_var)
+
+        # Non-var row with var_spec_idx != -1 must be rejected.
+        bad_row = dict(valid, rows=[[0, 0, 1, 42, 2, 28, 152, 0]])
+        with self.assertRaisesRegex(ValueError, "var_spec_idx == -1"):
+            first_use_hints.validate_hints(bad_row)
+
+    def test_missing_data_dir_or_managed_dir_refused(self):
         with tempfile.TemporaryDirectory() as td:
             root = Path(td)
             game = root / "game"
-            (game / builder.DATA_DIR).mkdir(parents=True)
-            (game / builder.DATA_DIR / "audio.resource").write_bytes(b"real-audio")
+            game.mkdir()
             base = root / "base"
             base.mkdir()
             out = root / "out"
-
-            # Unknown `how` must fail closed before reading anything.
-            bad_plan = {
-                "format": 1,
-                "build": "Steam build 1390163",
-                "texture_pack": {"build": "player 000", "manifest_sha256": "0" * 64, "fields": [], "records": []},
-                "data": [{"path": "x", "size": 1, "sha256": "0" * 64, "how": "mystery"}],
-            }
-            (base / "plan.json").write_text(json.dumps(bad_plan), encoding="utf-8")
-            with self.assertRaisesRegex(builder.Refused, "mystery"):
+            with self.assertRaisesRegex(builder.Refused, "folder is missing"):
                 builder.build(game, base, out, log=lambda *_: None)
-
-            # Tampered `game` audio file must fail closed on SHA-256 check.
-            base_entries = [
-                {"path": "audio.resource", "size": 10, "sha256": "f" * 64, "how": "game"},
-                {"path": "level0", "size": 1, "sha256": "0" * 64, "source_size": 1, "source_sha256": "0" * 64, "how": "convert"},
-                {"path": "RuntimeInitializeOnLoads.json", "size": 1, "sha256": "0" * 64, "how": "base-data"},
-                {"path": "ScriptingAssemblies.json", "size": 1, "sha256": "0" * 64, "how": "base-data"},
-                {"path": "app.info", "size": 1, "sha256": "0" * 64, "how": "base-data"},
-                {"path": "radical-first-use.txt", "size": 1, "sha256": "0" * 64, "how": "first-use"},
-                {"path": "radical-textures.required", "size": 1, "sha256": "0" * 64, "how": "required"},
-            ]
-            tampered_plan = {
-                "format": 1,
-                "build": "Steam build 1390163",
-                "texture_pack": {"build": "player 000", "manifest_sha256": "0" * 64, "containers": ["textures.bin"], "fields": [], "records": []},
-                "data": base_entries,
-            }
-            (base / "plan.json").write_text(json.dumps(tampered_plan), encoding="utf-8")
-            with self.assertRaisesRegex(builder.Refused, "audio.resource"):
+            (game / builder.DATA_DIR).mkdir()
+            with self.assertRaisesRegex(builder.Refused, "Managed is missing"):
                 builder.build(game, base, out, log=lambda *_: None)
-
-            # Partial base-data (only 1 of 3) must fail closed.
-            partial_base = dict(tampered_plan, data=[e for e in base_entries if e["path"] not in ("ScriptingAssemblies.json", "app.info")])
-            (base / "plan.json").write_text(json.dumps(partial_base), encoding="utf-8")
-            with self.assertRaisesRegex(builder.Refused, "base-data"):
-                builder.build(game, base, out, log=lambda *_: None)
-
-            # Wrong first-use marker name must fail closed.
-            bad_first_use = dict(tampered_plan, data=[
-                dict(e, path="wrong-first-use.txt") if e["how"] == "first-use" else e for e in base_entries
-            ])
-            (base / "plan.json").write_text(json.dumps(bad_first_use), encoding="utf-8")
-            with self.assertRaisesRegex(builder.Refused, "first-use"):
-                builder.build(game, base, out, log=lambda *_: None)
-
-            # Wrong required marker name must fail closed.
-            bad_req = dict(tampered_plan, data=[
-                dict(e, path="wrong.required") if e["how"] == "required" else e for e in base_entries
-            ])
-            (base / "plan.json").write_text(json.dumps(bad_req), encoding="utf-8")
-            with self.assertRaisesRegex(builder.Refused, "required"):
-                builder.build(game, base, out, log=lambda *_: None)
-
-    def test_build_texture_pack_requires_build_and_containers(self):
-        with tempfile.TemporaryDirectory() as td:
-            root = Path(td)
-            base_tp = {"manifest_sha256": "0" * 64, "fields": stage_web.TEXTURE_FIELDS, "records": []}
-            # Missing texture_pack.build
-            with self.assertRaisesRegex(builder.Refused, "texture_pack.build"):
-                builder.build_texture_pack(root, root, {"build": "Steam build 1390163", "texture_pack": dict(base_tp, containers=["textures.bin"])}, root / "out", lambda *_: None, lambda *_: None)
-            # Missing texture_pack.containers
-            with self.assertRaisesRegex(builder.Refused, "texture_pack.containers"):
-                builder.build_texture_pack(root, root, {"build": "Steam build 1390163", "texture_pack": dict(base_tp, build="player 000")}, root / "out", lambda *_: None, lambda *_: None)
 
     def test_empty_and_incomplete_steam_pins_refused(self):
         with tempfile.TemporaryDirectory() as td:
@@ -319,57 +284,40 @@ class TestBuilderRefusals(unittest.TestCase):
                 res = builder.inspect(game, p, "Steam build 1")
                 self.assertFalse(res["ok"], f"builder.inspect accepted bad doc {i}: {res}")
 
-    def test_check_texture_validates_all_asset_identity_fields(self):
-        texels = b"\x00" * 16
-        src_sha = bytes.fromhex("ab" * 32)
-        info = {
-            "name": "hero_sheet",
-            "width": 128,
-            "height": 64,
-            "texture_format": 4,
-            "mip_count": 1,
-            "complete_image_size": 32768,
-            "data_kind": subst.STREAM,
-            "stream_path": "sharedassets0.assets.resS",
-            "data_offset": 4096,
-            "data_size": 32768,
-            "source_sha256": src_sha,
-            "readable": False,
-        }
-        rec = {
-            "file": "sharedassets0.assets",
-            "path_id": 42,
-            "name": "hero_sheet",
-            "format": "DXT5",
-            "width": 128,
-            "height": 64,
-            "mips": 1,
-            "texels_sha256": sha256_bytes(texels),
-            "source_sha256": src_sha.hex(),
-            "data_size": 32768,
-            "inline": False,
-            "asset_width": 128,
-            "asset_height": 64,
-            "texture_format": 4,
-            "mip_count": 1,
-            "complete_image_size": 32768,
-            "stream_path": "sharedassets0.assets.resS",
-            "data_offset": 4096,
-            "readable": False,
-        }
-        builder._check_texture(("sharedassets0.assets", 42), rec, "DXT5", 128, 64, 1, texels, info, subst)
-        # Mutating any non-compression asset metadata field must fail closed.
-        for field, bad_val in (
-            ("data_offset", 8192),
-            ("stream_path", "other.resS"),
-            ("asset_width", 256),
-            ("texture_format", 3),
-            ("complete_image_size", 1024),
-            ("readable", True),
-        ):
-            bad_rec = dict(rec, **{field: bad_val})
-            with self.assertRaisesRegex(builder.Refused, field):
-                builder._check_texture(("sharedassets0.assets", 42), bad_rec, "DXT5", 128, 64, 1, texels, info, subst)
+    def test_client_metadata_and_first_use_hints_round_trip(self):
+        rt = json.loads(builder.RUNTIME_INIT_JSON.decode("utf-8"))
+        self.assertEqual(len(rt["root"]), 1)
+        self.assertEqual(rt["root"][0]["assemblyName"], "MrbCompat")
+        sa = json.loads(builder.SCRIPTING_ASSEMBLIES_JSON.decode("utf-8"))
+        self.assertEqual(len(sa["names"]), len(sa["types"]))
+        self.assertIn("MRB.Game.dll", sa["names"])
+
+        # Validate zero-IP first-use hints round-trip against a mocked BuildSettings scene list.
+        sys.path.insert(0, str(REPO / "tools" / "upgrade" / "convert"))
+        import first_use_hints
+        from unittest.mock import patch
+
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            fu = root / "first-use.txt"
+            fu.write_text(
+                "# radical first-use v1\n"
+                "Menu\ttex\tsharedassets0.assets\t42\tLP\t28\t152\tSecretGameAssetName\n"
+                "Level 1-1\tvar\tresources.assets\t520\tL\t48\t0\tvs PIXELSNAP_ON POINT\n",
+                encoding="utf-8",
+            )
+            with patch.object(first_use_hints, "build_settings_scenes", return_value=["Menu", "Level 1-1"]):
+                doc = first_use_hints.encode_hints(fu, root)
+                serialized = json.dumps(doc)
+                self.assertNotIn("SecretGameAssetName", serialized)
+                self.assertNotIn("Menu", serialized)
+                self.assertNotIn("Level 1-1", serialized)
+                expanded = first_use_hints.expand_hints(doc, root).decode("utf-8")
+            rows = [ln.split("\t") for ln in expanded.splitlines() if ln and not ln.startswith("#")]
+            self.assertEqual(len(rows), 2)
+            self.assertEqual(rows[0][:7], ["Menu", "tex", "sharedassets0.assets", "42", "LP", "28", "152"])
+            self.assertEqual(rows[0][7], "-")
+            self.assertEqual(rows[1], ["Level 1-1", "var", "resources.assets", "520", "L", "48", "0", "vs PIXELSNAP_ON POINT"])
 
     def test_make_plan_rejects_incomplete_staged_data(self):
         with tempfile.TemporaryDirectory() as td:
@@ -499,10 +447,10 @@ class TestStageWebHelpers(unittest.TestCase):
 
             code = (
                 f"import sys; sys.path.insert(0, {str(py_dir)!r}); "
-                "import builder, texture_build, rules, texture_codecs, mrb_livearea, mrb_trophies, subst, livearea, trp; "
+                "import builder, texture_build, rules, texture_codecs, mrb_livearea, mrb_trophies, subst, livearea, trp, cg_jobs; "
                 "builder.setup(stand_ins=True); "
                 f"sys.path.insert(0, {str(py_dir / 'convert')!r}); "
-                "import stage, scripts, values, migrate, layouts, inventory, sfile, shaderlab; "
+                "import cil_layouts, first_use_hints, stage, scripts, values, migrate, layouts, inventory, sfile, shaderlab; "
                 "assert (stage.HERE / 'defaults.json').is_file(); "
                 "print('OK')"
             )
@@ -643,16 +591,10 @@ class TestStageWebHelpers(unittest.TestCase):
             plain_files = {
                 "eboot.bin": b"ELF-fake",
                 "shader-cache.bin": b"GXP-cache",
-                "cg-jobs.bin": b"RCGJ",
                 "Shader-Cache.extra.bin": b"GXP-extra",
-                "plan.json": b'{"format":1}\n',
-                "first-use.txt": b"Menu\n",
-                "layouts-5.3.json": b"{}\n",
-                "layouts-6000.3.json": b"{}\n",
-                "RuntimeInitializeOnLoads.json": b"{}\n",
-                "ScriptingAssemblies.json": b"{}\n",
-                "app.info": b"Le Cartel\nMother Russia Bleeds\n",
                 "param.sfo": b"PSF-plain",
+                "builtin-cg.json": b'{"programs":[]}\n',
+                "first-use-hints.json": b'{"format":1}\n',
                 "steam-builds.json": builds_path.read_bytes(),
             }
             manifest = {"format": 1, "files": []}
@@ -664,10 +606,9 @@ class TestStageWebHelpers(unittest.TestCase):
             self.assertEqual(manifest["format"], 2)
             self.assertIn("eboot.bin", encrypted)
             self.assertIn("Shader-Cache.extra.bin", encrypted)
-            self.assertIn("cg-jobs.bin", encrypted)
-            self.assertIn("layouts-5.3.json", encrypted)
-            self.assertIn("layouts-6000.3.json", encrypted)
             self.assertNotIn("param.sfo", encrypted)
+            self.assertNotIn("builtin-cg.json", encrypted)
+            self.assertNotIn("first-use-hints.json", encrypted)
             self.assertTrue((base / "param.sfo").is_file())
             for rel in encrypted:
                 self.assertFalse((base / rel).exists(), f"plaintext {rel} survived encryption")
@@ -714,17 +655,11 @@ function validManifest() {{
     encryption: {{ kdf: 'sha256', key_files: ['Mother Russia Bleeds_Data/Managed/Assembly-CSharp.dll'], check: {{}} }},
     files: [
       encEntry('eboot.bin', '1'),
-      encEntry('plan.json', '2'),
-      encEntry('first-use.txt', '3'),
-      encEntry('layouts-5.3.json', '4'),
-      encEntry('layouts-6000.3.json', '5'),
-      encEntry('RuntimeInitializeOnLoads.json', '6'),
-      encEntry('ScriptingAssemblies.json', '7'),
-      encEntry('app.info', '8'),
-      encEntry('shader-cache.bin', '9'),
       {{ path: 'param.sfo', size: 10, sha256: 'a'.repeat(64) }},
       {{ path: 'radical-game.txt', size: 10, sha256: 'b'.repeat(64) }},
       {{ path: 'cg/cg-programs.txt', size: 10, sha256: 'c'.repeat(64) }},
+      {{ path: 'builtin-cg.json', size: 10, sha256: 'e'.repeat(64) }},
+      {{ path: 'first-use-hints.json', size: 10, sha256: 'f'.repeat(64) }},
       {{ path: 'typetrees/6000.3.23f1.bin', size: 10, sha256: 'd'.repeat(64) }},
     ],
   }};
@@ -732,27 +667,23 @@ function validManifest() {{
 
 const ok = readBaseManifest(validManifest());
 assert.equal(ok.titleId, 'MRBR00001');
-assert.equal(ok.vpkEntries.length, 6);
-const first = validManifest();
-first.files = first.files.filter((f) => f.path !== 'shader-cache.bin');
-first.files.push(encEntry('cg-jobs.bin', '9'));
-const launch = readBaseManifest(first);
-assert.ok(launch.vpkEntries.some(([dest, src]) => dest === 'cg-jobs.bin' && src === dest));
-delete first.files.at(-1).encrypted;
-assert.throws(() => readBaseManifest(first), /unencrypted/);
+assert.equal(ok.vpkEntries.length, 5);
 
-// Reject unencrypted eboot.bin, plan.json, shader-cache.bin, or app.info
-for (const target of ['eboot.bin', 'plan.json', 'shader-cache.bin', 'app.info']) {{
-  const m = validManifest();
-  const ent = m.files.find((f) => f.path === target);
-  delete ent.encrypted;
-  assert.throws(() => readBaseManifest(m), /unencrypted/, 'accepted unencrypted ' + target);
-}}
+// Reject unencrypted eboot.bin or local shader-cache.bin
+const mEb = validManifest();
+delete mEb.files.find((f) => f.path === 'eboot.bin').encrypted;
+assert.throws(() => readBaseManifest(mEb), /unencrypted/, 'accepted unencrypted eboot.bin');
 
-// Reject plaintext Shader-Cache.extra.bin
 const mSc = validManifest();
 mSc.files.push({{ path: 'Shader-Cache.extra.bin', size: 10, sha256: '9'.repeat(64) }});
 assert.throws(() => readBaseManifest(mSc), /unencrypted/);
+
+// Reject missing builtin-cg.json or first-use-hints.json
+for (const req of ['builtin-cg.json', 'first-use-hints.json']) {{
+  const m = validManifest();
+  m.files = m.files.filter((f) => f.path !== req);
+  assert.throws(() => readBaseManifest(m), new RegExp(req.replace('.', '\\\\.')));
+}}
 
 // Reject duplicate case-folded manifest paths
 const mDup = validManifest();
@@ -808,7 +739,7 @@ console.log('JS_OK');
 
 
 class TestBaseBundleAndPages(unittest.TestCase):
-    def _make_encrypted_base(self, root: Path, shader_files=("cg-jobs.bin",), pins=stage_web.STEAM_BUILDS_PATH) -> Path:
+    def _make_encrypted_base(self, root: Path, shader_files=(), pins=stage_web.STEAM_BUILDS_PATH) -> Path:
         base = root / "base"
         base.mkdir(parents=True, exist_ok=True)
         game = root / "steam"
@@ -868,6 +799,15 @@ class TestBaseBundleAndPages(unittest.TestCase):
             "livearea.json": (json.dumps(la_cfg) + "\n").encode("utf-8"),
             "trophies.json": trophies_json,
             "trophy_icons.zip": trophy_icons_zip,
+            "builtin-cg.json": (json.dumps({"format": 1, "programs": [{"shader": "Sprites/Default"}]}) + "\n").encode("utf-8"),
+            "first-use-hints.json": (json.dumps({
+                "format": 1,
+                "kinds": ["tex", "obj", "var"],
+                "flags": ["-", "L", "LP", "S"],
+                "files": ["sharedassets0.assets"],
+                "var_specs": [],
+                "rows": [[0, 0, 0, 1, 2, 28, 152, -1]],
+            }) + "\n").encode("utf-8"),
         }
         for rel in stage_web.REQUIRED_PLAIN_BASE_FILES:
             add_file(rel, plain_payloads.get(rel, f"plain-{rel}".encode("ascii")))
@@ -964,16 +904,18 @@ class TestBaseBundleAndPages(unittest.TestCase):
             bundle = root / "base.tar.gz"
             stage_web.pack_base_bundle(base, bundle)
             with tarfile.open(bundle, "r:gz") as archive:
-                self.assertIn("cg-jobs.bin.enc", archive.getnames())
-                self.assertNotIn("cg-jobs.bin", archive.getnames())
+                names = set(archive.getnames())
+                self.assertIn("eboot.bin.enc", names)
+                self.assertIn("builtin-cg.json", names)
+                self.assertIn("first-use-hints.json", names)
+                # Only eboot.bin is encrypted; zero non-eboot encrypted files in release bundles.
+                self.assertEqual([n for n in names if n.endswith(".enc")], ["eboot.bin.enc"])
 
-    def test_only_first_launch_shaders_can_be_released(self):
-        for shaders in ((), ("shader-cache.bin",), ("cg-jobs.bin", "shader-cache.bin"),
-                        ("cg-jobs.bin", "shader-cache/example.gxp")):
+    def test_only_client_cg_jobs_can_be_released(self):
+        for shaders in (("shader-cache.bin",), ("shader-cache/example.gxp",)):
             with self.subTest(shaders=shaders), tempfile.TemporaryDirectory() as tmp:
                 root = Path(tmp)
                 base = self._make_encrypted_base(root, shaders)
-                # Old bundles and development sites can still be read.
                 stage_web.validate_base_dir(base)
                 bundle = root / "base.tar.gz"
                 with self.assertRaisesRegex(ValueError, "--first-launch-shaders"):

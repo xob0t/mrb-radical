@@ -23,11 +23,12 @@ everything `scripts/vita/stage_data.py` stages into `app0:/data` inside the VPK:
 
 | Piece | Source | How the browser handles it |
 |---|---|---|
-| Game code & shaders | Prebuilt `dn2cpp` ARMv7 `eboot.bin`, `param.sfo`, `cg/`, `cg-jobs.bin` or `shader-cache.bin`, `typetrees/6000.3.23f1.bin`, `radical-game.txt` (`app0:/data`) | Exported from the CLI VPK by `export_base.py`; `eboot.bin` and the shader bundle are served encrypted and decrypted in-browser with a key derived from the player's shipped `Managed/*.dll` files (`radical/steam-builds.json` or `radical/gog-builds.json`) |
-| Unity 5.3 -> 6000.3 data | `Mother Russia Bleeds_Data` serialized files (`51.3 MiB`) | Converted in-browser by U2's pure-Python converter (`tools/upgrade/convert/stage.py`) using decrypted `layouts-5.3.json` and `layouts-6000.3.json`, verified byte-for-byte against `plan.json` |
-| U2 metadata & first-use | `RuntimeInitializeOnLoads.json`, `ScriptingAssemblies.json`, `app.info`, `radical-first-use.txt` | Decrypted from `base/` and verified by SHA-256 against `plan.json` |
-| Texture substitution pack | Converted serialized files + `.resS` byte ranges read on demand from `WORKERFS` | Built by `tools/textures/texture_build.py` using the port's texture rules and verified texture by texture against `plan.json`. The VPK omits all 48 `.resS` files (`2.7 GiB`). |
-| Audio streams (`.resource`) | Player's `Mother Russia Bleeds_Data/*.resource` (`504.7 MiB`) | Verified by SHA-256 against `plan.json` and streamed directly from disk into `data/` in 4 MiB chunks |
+| Game code | Prebuilt `dn2cpp` ARMv7 `eboot.bin`, `param.sfo`, `cg/`, `builtin-cg.json`, `typetrees/6000.3.23f1.bin`, `radical-game.txt` (`app0:/data`) | Exported from the CLI VPK by `export_base.py(..., client_cg_jobs=True)`; **only `eboot.bin`** is served encrypted and decrypted in-browser with a key derived from the player's shipped `Managed/*.dll` files (`radical/steam-builds.json` or `radical/gog-builds.json`) |
+| First-launch shader jobs | Converted 6000.3 serialized files + plain `cg/` + plain `builtin-cg.json` | Generated client-side in-browser as `cg-jobs.bin` by Radical's `cg_jobs.py` (zero game-derived shader bundles hosted) |
+| Unity 5.3 -> 6000.3 data | `Mother Russia Bleeds_Data` serialized files (`51.3 MiB`) + `Managed/*.dll` | `convert/cil_layouts.py` extracts 5.3 & 6000.3 MonoBehaviour layouts directly from the player's 5.3 `Managed/*.dll`; U2's pure-Python converter (`tools/upgrade/convert/stage.py`) converts all serialized files in-browser (no `plan.json` or hosted `layouts-*.json`) |
+| U2 metadata & first-use | Player's `globalgamemanagers` + plain zero-IP `first-use-hints.json` | `app.info` is derived from `PlayerSettings`; `RuntimeInitializeOnLoads.json` & `ScriptingAssemblies.json` come from clean-room port constants; `radical-first-use.txt` is expanded client-side from numeric `first-use-hints.json` via `BuildSettings` |
+| Texture substitution pack | Converted serialized files + `.resS` byte ranges read on demand from `WORKERFS` | Discovered dynamically via `subst.inventory` and built by `tools/textures/texture_build.py` using the port's texture rules. `subst.skippable_streams` omits all substituted `.resS` files (`2.7 GiB`) |
+| Audio streams (`.resource`) | Player's `Mother Russia Bleeds_Data/*.resource` (`504.7 MiB`) | Discovered dynamically and streamed directly from disk into `data/` in 4 MiB chunks |
 | LiveArea artwork | Site-hosted `base/store/` copies of Steam store art pinned by `radical/livearea.json` | Composed and validated in-browser by `tools/mrb_livearea.py` + Radical's `livearea.py` |
 | Native PS Vita trophies | Site-hosted `base/trophies.json` + `base/trophy_icons.zip` | Packed into `sce_sys/trophy/MRBR00001_00/TROPHY.TRP` by `tools/mrb_trophies.py` + Radical's `trp.py` |
 
@@ -46,16 +47,10 @@ plan. The main worker assembles the compressed blocks in release order and verif
 
 ## Encrypted base
 
-Nothing the game ships is served readable in the static site. At staging time, `scripts/vita/stage_web.py` encrypts
-every game-derived file in `web/base/` (`eboot.bin`, `cg-jobs.bin` or `shader-cache.bin`, `plan.json`, `first-use.txt`,
-`layouts-5.3.json`, `layouts-6000.3.json`, `RuntimeInitializeOnLoads.json`, `ScriptingAssemblies.json`, `app.info`)
-using Radical's `tools/web-builder/base_crypto.py` with a key derived from the four pinned `Managed/*.dll` files
-listed in `radical/steam-builds.json` or `radical/gog-builds.json` (`Assembly-CSharp.dll`, `Assembly-CSharp-firstpass.dll`, `Rewired_Core.dll`,
-`UnityEngine.UI.dll`).
+Nothing the game ships is served readable in the static site, and **no non-executable game-derived data files are hosted at all**. At staging time, `scripts/vita/stage_web.py` encrypts only `eboot.bin` (and optional local dev `shader-cache.bin`) using Radical's `tools/web-builder/base_crypto.py` with a key derived from the four pinned `Managed/*.dll` files listed in `radical/steam-builds.json` or `radical/gog-builds.json` (`Assembly-CSharp.dll`, `Assembly-CSharp-firstpass.dll`, `Rewired_Core.dll`, `UnityEngine.UI.dll`).
 
-Plain files in `web/base/` are limited to non-game-asset metadata and publicly redistributable inputs:
-`base-manifest.json`, `param.sfo`, `radical-game.txt`, `cg/`, `typetrees/`, `steam-builds.json`, `livearea.json`,
-`trophies.json`, `trophy_icons.zip`, and `store/` (SHA-256-pinned Steam store images).
+Plain files in `web/base/` are limited to open-source engine/port metadata and publicly redistributable inputs:
+`base-manifest.json`, `param.sfo`, `radical-game.txt`, `cg/`, `builtin-cg.json`, `first-use-hints.json` (zero-IP numeric preload table with no game scene or asset names), `typetrees/`, `steam-builds.json`, `livearea.json`, `trophies.json`, `trophy_icons.zip`, and `store/` (SHA-256-pinned Steam store images).
 
 ## Building a release base
 
