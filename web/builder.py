@@ -418,7 +418,8 @@ def build_texture_pack(converted_data_dir, stream_dir, pack_build, out_dir, log,
         inv = subst.inventory(converted_data_dir)
     textures = [
         t for t in inv["textures"]
-        if only_files is None or t["file"] in only_files
+        if (only_files is None or t["file"] in only_files)
+        and texture_build.substitutable_inventory_entry(t)
     ]
     if not textures:
         return None, None, None, inv["streams"]
@@ -485,6 +486,7 @@ def _stream_file_sizes(steam_data: Path) -> dict[str, int]:
 def prepare_part(game_dir, layouts_53, layouts_6000, pack_build, out_dir, index, count, log, progress):
     """Convert a disjoint batch of 5.3 files and build their partial texture pack in one Web Worker."""
     import subst
+    import texture_build
 
     steam = _canonical_data_dir(Path(game_dir))
     all_entries = discover_convertible(steam)
@@ -498,7 +500,11 @@ def prepare_part(game_dir, layouts_53, layouts_6000, pack_build, out_dir, index,
     pack = Path(out_dir) / f"part-{index}"
     pack.mkdir(parents=True, exist_ok=True)
     inv = subst.inventory(data)
-    expected_keys = sorted([t["file"], int(t["path_id"])] for t in inv["textures"])
+    expected_keys = sorted(
+        [t["file"], int(t["path_id"])]
+        for t in inv["textures"]
+        if texture_build.substitutable_inventory_entry(t)
+    )
     m, _sha, stats, streams = build_texture_pack(
         data, steam, pack_build, pack, log, progress, (0.25, 1), inv=inv,
     )

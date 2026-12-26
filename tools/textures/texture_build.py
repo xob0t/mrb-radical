@@ -113,8 +113,17 @@ def decode_rgba(tex, raw: bytes):
     return np.ascontiguousarray(a[::-1])
 
 
+def substitutable_dims(width: int, height: int, readable: bool) -> bool:
+    return width > 0 and height > 0 and not readable
+
+
 def substitutable(tex) -> bool:
-    return tex.m_Width > 0 and tex.m_Height > 0 and not tex.m_IsReadable
+    return substitutable_dims(tex.m_Width, tex.m_Height, bool(tex.m_IsReadable))
+
+
+def substitutable_inventory_entry(entry: dict) -> bool:
+    info = entry["info"]
+    return substitutable_dims(info["width"], info["height"], bool(info.get("readable", False)))
 
 
 def build_file(job):
@@ -187,19 +196,18 @@ def build_file(job):
 
 
 def plan_jobs(textures, data_dir: Path, only=None, chunk_bytes=64 << 20, stream_dir: Path | None = None):
-    """Groups non-readable Texture2Ds per serialized file into ~chunk_bytes jobs, biggest files first."""
-    files = sorted({t["file"] for t in textures if not t["info"].get("readable", False)})
+    """Groups substitutable Texture2Ds per serialized file into ~chunk_bytes jobs, biggest files first."""
+    eligible = [t for t in textures if substitutable_inventory_entry(t)]
+    files = sorted({t["file"] for t in eligible})
     weight = {f: 0 for f in files}
     sizes = {}
-    for t in textures:
-        if t["info"].get("readable", False):
-            continue
+    for t in eligible:
         weight[t["file"]] += t["info"]["data_size"]
         sizes[(t["file"], t["path_id"])] = t["info"]["data_size"]
     jobs = []
     sdir = str(stream_dir) if stream_dir is not None else None
     for f in sorted(files, key=lambda x: -weight[x]):
-        ids = sorted(t["path_id"] for t in textures if t["file"] == f and not t["info"].get("readable", False))
+        ids = sorted(t["path_id"] for t in eligible if t["file"] == f)
         chunk, size = [], 0
         for pid in ids:
             chunk.append(pid)

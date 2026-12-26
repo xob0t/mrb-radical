@@ -261,6 +261,39 @@ class TestParallelBuild(unittest.TestCase):
                 builder.build_texture_pack(Path(tmp), Path(tmp), "player test", Path(tmp) / "out",
                                            lambda *_: None, lambda *_: None)
 
+        # Readable and zero-dimension textures must be excluded from expected keys while preserving streams.
+        readable_info = dict(info, readable=True)
+        zero_w_info = dict(info, width=0)
+        zero_h_info = dict(info, height=0)
+        stream_ref = {"file": "a.assets", "path_id": 10, "class": "Texture2D",
+                      "path": "a.assets.resS", "offset": 0, "size": 256}
+        mixed_inv = {
+            "textures": [
+                {"file": "a.assets", "path_id": 1, "info": info},
+                {"file": "a.assets", "path_id": 10, "info": readable_info},
+                {"file": "a.assets", "path_id": 11, "info": zero_w_info},
+                {"file": "a.assets", "path_id": 12, "info": zero_h_info},
+            ],
+            "streams": [stream_ref],
+        }
+        self.assertEqual(
+            [t["path_id"] for t in mixed_inv["textures"] if texture_build.substitutable_inventory_entry(t)],
+            [1],
+        )
+        jobs = texture_build.plan_jobs(mixed_inv["textures"], Path("."), stream_dir=Path("."))
+        self.assertEqual(len(jobs), 1)
+        self.assertEqual(jobs[0][3], {1})
+        with tempfile.TemporaryDirectory() as tmp, \
+                patch.object(subst, "inventory", return_value=mixed_inv), \
+                patch.object(texture_build, "build_file", return_value=one_result):
+            m, _sha, stats, streams = builder.build_texture_pack(
+                Path(tmp), Path(tmp), "player test", Path(tmp) / "out",
+                lambda *_: None, lambda *_: None,
+            )
+            self.assertEqual(stats["textures"], 1)
+            self.assertEqual([(r.file, r.path_id) for r in m.textures], [("a.assets", 1)])
+            self.assertEqual(streams, [stream_ref])
+
     def test_discover_convertible_validates_buildsettings_scenes_and_externals(self):
         from types import SimpleNamespace
         from unittest.mock import patch
