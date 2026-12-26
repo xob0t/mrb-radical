@@ -179,12 +179,20 @@ _TABLE_SCHEMAS = {
 
 
 def _read_compressed_uint(buf, pos):
+    if pos >= len(buf):
+        raise ValueError("truncated ECMA-335 compressed uint")
     b0 = buf[pos]
     if (b0 & 0x80) == 0:
         return b0, pos + 1
     if (b0 & 0xC0) == 0x80:
+        if pos + 2 > len(buf):
+            raise ValueError("truncated 2-byte ECMA-335 compressed uint")
         return ((b0 & 0x3F) << 8) | buf[pos + 1], pos + 2
-    return ((b0 & 0x1F) << 24) | (buf[pos + 1] << 16) | (buf[pos + 2] << 8) | buf[pos + 3], pos + 4
+    if (b0 & 0xE0) == 0xC0:
+        if pos + 4 > len(buf):
+            raise ValueError("truncated 4-byte ECMA-335 compressed uint")
+        return ((b0 & 0x1F) << 24) | (buf[pos + 1] << 16) | (buf[pos + 2] << 8) | buf[pos + 3], pos + 4
+    raise ValueError(f"reserved ECMA-335 compressed uint prefix 0x{b0:02x}")
 
 
 class AssemblyMeta:
@@ -213,8 +221,10 @@ class AssemblyMeta:
             streams[name] = self.meta[s_off:s_off + s_size]
         self.strings = bytes(streams["#Strings"])
         self.blob = bytes(streams["#Blob"])
-        tbl = streams.get("#~") or streams.get("#-")
+        tbl = streams.get("#~")
         if tbl is None:
+            if "#-" in streams:
+                raise ValueError("uncompressed #- CLI metadata stream is not supported")
             raise ValueError("CLI metadata missing #~ stream")
         self._parse_tables(tbl)
         self.name = self._assembly_name()
@@ -649,21 +659,55 @@ def _is_valuetype(asm: AssemblyMeta, td: int) -> bool:
     return full in ("System.ValueType", "System.Enum")
 
 
-def _chain(resolver: Resolver, asm: AssemblyMeta, td: int):
+def _subst_gargs(tref, gargs):
+    if not tref or gargs is None:
+        return tref
+    kind = tref[0]
+    if kind == "var" and tref[1] < len(gargs):
+        return gargs[tref[1]]
+    if kind == "array":
+        return ("array", _subst_gargs(tref[1], gargs))
+    if kind == "generic":
+        return ("generic", tref[1], tref[2], tuple(_subst_gargs(a, gargs) for a in tref[3]))
+    return tref
+
+
+def _resolve_base_with_gargs(resolver: Resolver, asm: AssemblyMeta, ext: int, cur_gargs):
+    if not ext:
+        return None
+    tag, idx = ext & 3, ext >> 2
+    if tag == 2:  # TypeSpec (generic base class, e.g. Base<T> or Base<int>)
+        if not (1 <= idx < len(asm.tables[0x1B])):
+            return None
+        blob = asm._get_blob(asm.tables[0x1B][idx][0])
+        tref, _ = _parse_type_sig(asm, blob, 0)
+        if tref and tref[0] == "generic":
+            resolved = resolver.resolve_td_or_ref(tref[1], tref[2])
+            if not resolved:
+                return None
+            next_gargs = tuple(_subst_gargs(a, cur_gargs) for a in tref[3])
+            return resolved[0], resolved[1], next_gargs
+        if tref and tref[0] == "ref":
+            resolved = resolver.resolve_td_or_ref(tref[1], tref[2])
+            return (resolved[0], resolved[1], None) if resolved else None
+        return None
+    resolved = resolver.resolve_td_or_ref(asm, ext)
+    return (resolved[0], resolved[1], None) if resolved else None
+
+
+def _chain(resolver: Resolver, asm: AssemblyMeta, td: int, gargs=None):
     chain = []
-    cur = (asm, td)
+    cur = (asm, td, gargs)
     seen = set()
-    while cur and cur not in seen:
-        seen.add(cur)
-        c_asm, c_td = cur
+    while cur and (cur[0], cur[1]) not in seen:
+        c_asm, c_td, c_gargs = cur
+        seen.add((c_asm, c_td))
         full = c_asm.typedef_fullname(c_td)
         if full in ("UnityEngine.MonoBehaviour", "UnityEngine.ScriptableObject", "System.Object", "System.ValueType"):
             break
-        chain.append((c_asm, c_td))
+        chain.append((c_asm, c_td, c_gargs))
         ext = _base_ref(c_asm, c_td)
-        if not ext:
-            break
-        cur = resolver.resolve_td_or_ref(c_asm, ext)
+        cur = _resolve_base_with_gargs(resolver, c_asm, ext, c_gargs)
     chain.reverse()
     return chain
 
@@ -674,7 +718,7 @@ def _is_list(tref) -> bool:
 
 def _emit_fields(resolver: Resolver, nodes, asm: AssemblyMeta, td: int, level: int, depth: int,
                  unity6: bool, gargs=None):
-    for c_asm, c_td in _chain(resolver, asm, td):
+    for c_asm, c_td, c_gargs in _chain(resolver, asm, td, gargs=gargs):
         c_full = c_asm.typedef_fullname(c_td)
         for fi, flags, fname, fsig in c_asm.typedef_fields(c_td):
             if flags & (FD_STATIC | FD_LITERAL | FD_INIT_ONLY | FD_NOT_SERIALIZED):
@@ -688,9 +732,7 @@ def _emit_fields(resolver: Resolver, nodes, asm: AssemblyMeta, td: int, level: i
                 continue
             if unity6 and c_full == "UnityEngine.Events.PersistentCall" and fname == "m_MethodName":
                 _add_str(nodes, level, "m_TargetAssemblyTypeName")
-            ft = _parse_field_sig(c_asm, fsig)
-            if gargs is not None and ft and ft[0] == "var" and ft[1] < len(gargs):
-                ft = gargs[ft[1]]
+            ft = _subst_gargs(_parse_field_sig(c_asm, fsig), c_gargs)
             _emit_field(resolver, nodes, ft, fname, level, depth, unity6)
 
 

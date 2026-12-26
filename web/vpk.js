@@ -15,8 +15,38 @@ const BASE_FIXED = [
 // open-source / zero-IP recipe data and all game-derived files are computed locally in the browser.
 const REQUIRED_ENCRYPTED_BASE = ['eboot.bin'];
 const REQUIRED_PLAIN_BASE = ['builtin-cg.json', 'first-use-hints.json', 'cg/cg-programs.txt'];
+// Explicit plaintext allowlist matching scripts/vita/stage_web.py: obsolete or unlisted game-derived files
+// (plan.json, layouts-*.json, first-use.txt, cg-jobs.bin, app.info, etc.) are rejected if served unencrypted.
+const ALLOWED_PLAIN_EXACT = new Set([
+  'param.sfo',
+  'radical-game.txt',
+  'version.txt',
+  'builtin-cg.json',
+  'first-use-hints.json',
+  'livearea.json',
+  'steam-builds.json',
+  'trophies.json',
+  'trophy_icons.zip',
+]);
+const FORBIDDEN_LEGACY_BASE = new Set([
+  'plan.json',
+  'first-use.txt',
+  'layouts-5.3.json',
+  'layouts-6000.3.json',
+  'runtimeinitializeonloads.json',
+  'scriptingassemblies.json',
+  'app.info',
+  'cg-jobs.bin',
+]);
 
 const REQUIRED_ENCRYPTED_BASE_LOWER = new Set(REQUIRED_ENCRYPTED_BASE.map((p) => p.toLowerCase()));
+
+function isAllowedPlainPath(path) {
+  if (ALLOWED_PLAIN_EXACT.has(path)) return true;
+  if (path.startsWith('cg/') || path.startsWith('typetrees/')) return true;
+  if (path.startsWith('store/') && !path.slice('store/'.length).includes('/')) return true;
+  return false;
+}
 
 function mustBeEncrypted(path) {
   const low = path.toLowerCase();
@@ -76,8 +106,15 @@ export function readBaseManifest(manifest) {
     if (!files[rel]) throw new Error(`base/base-manifest.json doesn't list required ${rel}.`);
   }
   for (const [rel, entry] of Object.entries(files)) {
+    const low = rel.toLowerCase();
+    if (FORBIDDEN_LEGACY_BASE.has(low)) {
+      throw new Error(`the base contains obsolete game-derived ${rel}; it needs staging again.`);
+    }
     if (mustBeEncrypted(rel) && !entry.encrypted) {
       throw new Error(`the base serves ${rel} unencrypted; it needs staging again.`);
+    }
+    if (!entry.encrypted && !isAllowedPlainPath(rel)) {
+      throw new Error(`the base serves unlisted plaintext ${rel}; it needs staging again.`);
     }
   }
   if (!Object.keys(files).some((p) => p.startsWith('typetrees/'))) {

@@ -59,13 +59,6 @@ ASSEMBLY = f"{mrb_paths.DATA_DIR_NAME}/Managed/Assembly-CSharp.dll"
 LIVEAREA_JSON = REPO / "radical" / "livearea.json"
 FIRST_USE_PATH = REPO / "radical" / "vita" / "radical-first-use.txt"
 SCHEMAS = ("6000.3.23f1",)
-PLAN_FORMAT = 1
-TEXTURE_FIELDS = [
-    "file", "path_id", "name", "format", "width", "height", "mips",
-    "texels_sha256", "source_sha256", "data_size", "inline",
-    "asset_width", "asset_height", "texture_format", "mip_count",
-    "complete_image_size", "stream_path", "data_offset", "readable",
-]
 HEX32_RE = re.compile(r"^[0-9a-f]{32}$")
 HEX64_RE = re.compile(r"^[0-9a-f]{64}$")
 RWEB_HEADER = struct.Struct("<4sB3xIQ16s")
@@ -76,7 +69,6 @@ RWEB_MAX_CHUNK = 64 << 20
 SITE_MARKERS = ("index.html", ".nojekyll", "web/index.html", "web/py/files.json")
 BASE_MARKERS = ("base-manifest.json",)
 STREAM_SUFFIXES = (".ress", ".resource")
-BASE_DATA_FILES = ("RuntimeInitializeOnLoads.json", "ScriptingAssemblies.json", "app.info")
 STORE_DIR = "store"
 REQUIRED_PLAIN_BASE_FILES = (
     "param.sfo",
@@ -298,151 +290,6 @@ def trophy_assets(out_dir: Path, *, cache_dir=None, offline=False) -> tuple[byte
         offline=offline,
     )
     return meta_path.read_bytes(), zip_path.read_bytes()
-
-
-def texture_records(pack_dir: Path, subst):
-    import lz4.block
-
-    m = subst.read_manifest((pack_dir / "manifest.bin").read_bytes())
-    containers = [(pack_dir / name).read_bytes() for name, _ in m.containers]
-    out = []
-    for r in m.textures:
-        stored = containers[r.container][r.offset:r.offset + r.stored_size]
-        texels = lz4.block.decompress(stored, uncompressed_size=r.texel_bytes) if r.codec == subst.CODEC_LZ4 else stored
-        out.append([
-            r.file, r.path_id, r.asset.name, subst.FORMAT_NAMES[r.fmt], r.width, r.height, r.mips,
-            sha256_bytes(texels), r.asset.source_sha256.hex(), r.asset.data_size,
-            r.asset.data_kind == subst.INLINE,
-            r.asset.width, r.asset.height, r.asset.texture_format, r.asset.mip_count,
-            r.asset.complete_image_size, r.asset.stream_path, r.asset.data_offset,
-            bool(r.asset.readable),
-        ])
-    return m, out
-
-
-def make_plan(staged: Path, game_dir: Path, u2_dir: Path, pack_dir: Path, game_build: str, subst,
-              first_use_path: Path = FIRST_USE_PATH) -> dict:
-    """Builds `plan.json` classifying every file of `staged` (`Mother Russia Bleeds_Data`) by how the browser makes it."""
-    staging = json.loads((pack_dir / "staging.json").read_text(encoding="utf-8"))
-    m, records = texture_records(pack_dir, subst)
-    manifest_sha = sha256_file(pack_dir / "manifest.bin")
-    if manifest_sha != staging.get("manifest_sha256"):
-        raise SystemExit("the texture pack's staging.json is from another pack")
-    if staging.get("build") != m.build:
-        raise SystemExit(f"texture pack manifest build {m.build!r} != staging.json {staging.get('build')!r}")
-
-    game_data = Path(game_dir) / mrb_paths.DATA_DIR_NAME
-    u2_player_data = Path(u2_dir) / "player" / mrb_paths.DATA_DIR_NAME
-    sys.path.insert(0, str(REPO / "tools" / "upgrade" / "convert"))
-    import inventory as conv_inv
-
-    convertible = {f.relative_to(game_data).as_posix().lower(): f for f in conv_inv.data_files(game_data)}
-    base_data_map = {n.lower(): n for n in BASE_DATA_FILES}
-    if not first_use_path.is_file():
-        raise SystemExit(f"missing required first-use list {first_use_path}")
-    first_use_sha = sha256_file(first_use_path)
-    first_use_size = first_use_path.stat().st_size
-
-    expected_pack = {f"{subst.DEFAULT_FOLDER}/manifest.bin": pack_dir / "manifest.bin"}
-    for cname, _csize in m.containers:
-        cpath = pack_dir / cname
-        if not cpath.is_file():
-            raise SystemExit(f"texture pack {pack_dir} is missing container {cname}")
-        expected_pack[f"{subst.DEFAULT_FOLDER}/{cname}"] = cpath
-    expected_pack_lower = {k.lower(): (k, v) for k, v in expected_pack.items()}
-    expected_required_bytes = (manifest_sha + "\n").encode("ascii")
-
-    # Compute the complete expected untouched game stream files (matching convert/stage.py's copy_streams(), minus
-    # streams left out by the texture pack's staging.json).
-    skipped_streams = {s.lower() for s in (staging.get("streams") or ())} | {s.lower() for s in (staging.get("video") or ())}
-    expected_game = {}
-    for p in sorted(game_data.iterdir()):
-        if not p.is_file():
-            continue
-        if p.suffix.lower() not in STREAM_SUFFIXES:
-            continue
-        low = p.name.lower()
-        if low in skipped_streams:
-            continue
-        expected_game[low] = p.name
-
-    entries = []
-    seen_lower = set()
-    for p in sorted(Path(staged).rglob("*")):
-        if not p.is_file():
-            continue
-        rel = p.relative_to(staged).as_posix()
-        low = rel.lower()
-        if low in seen_lower:
-            raise SystemExit(f"{staged}: duplicate case-folded staged path {rel!r}")
-        seen_lower.add(low)
-        e = {"path": rel, "size": p.stat().st_size, "sha256": sha256_file(p)}
-        if low.startswith(subst.DEFAULT_FOLDER + "/"):
-            if low not in expected_pack_lower:
-                raise SystemExit(f"{rel}: unexpected file inside staged {subst.DEFAULT_FOLDER}/")
-            _, src_pack = expected_pack_lower[low]
-            if e["size"] != src_pack.stat().st_size or e["sha256"] != sha256_file(src_pack):
-                raise SystemExit(f"{rel}: staged texture pack file doesn't match {src_pack}")
-            e["how"] = "pack"
-        elif low == subst.REQUIRED_NAME.lower():
-            got_bytes = p.read_bytes()
-            if got_bytes != expected_required_bytes:
-                raise SystemExit(f"{rel}: staged {subst.REQUIRED_NAME} doesn't match texture pack manifest {manifest_sha[:12]}...")
-            e["how"] = "required"
-        elif low == "radical-first-use.txt":
-            if e["size"] != first_use_size or e["sha256"] != first_use_sha:
-                raise SystemExit(f"{rel}: staged first-use list doesn't match {first_use_path}")
-            e["how"] = "first-use"
-        elif low in base_data_map:
-            src_u2 = u2_player_data / base_data_map[low]
-            if not src_u2.is_file() or src_u2.stat().st_size != e["size"] or sha256_file(src_u2) != e["sha256"]:
-                raise SystemExit(f"{rel}: staged U2 metadata doesn't match {src_u2}")
-            e["how"] = "base-data"
-        elif low in convertible:
-            src_53 = convertible[low]
-            e.update(how="convert", source_size=src_53.stat().st_size, source_sha256=sha256_file(src_53))
-        else:
-            src = game_data / rel
-            if not src.is_file() or src.stat().st_size != e["size"] or sha256_file(src) != e["sha256"]:
-                raise SystemExit(f"{rel}: staged, but neither an untouched game file nor a U2-converted file")
-            e["how"] = "game"
-        entries.append(e)
-
-    # Verify completeness: nothing expected may be missing from `staged`.
-    missing = []
-    for low, (canonical, _) in sorted(expected_pack_lower.items()):
-        if low not in seen_lower:
-            missing.append(canonical)
-    if subst.REQUIRED_NAME.lower() not in seen_lower:
-        missing.append(subst.REQUIRED_NAME)
-    if "radical-first-use.txt" not in seen_lower:
-        missing.append("radical-first-use.txt")
-    for name in BASE_DATA_FILES:
-        if name.lower() not in seen_lower:
-            missing.append(name)
-    for low, src_53 in sorted(convertible.items()):
-        if low not in seen_lower:
-            missing.append(src_53.relative_to(game_data).as_posix())
-    for low, rel in sorted(expected_game.items()):
-        if low not in seen_lower:
-            missing.append(rel)
-    if missing:
-        raise SystemExit(
-            f"{staged} is incomplete (missing {len(missing)} expected files, e.g. {', '.join(missing[:8])})"
-        )
-
-    return {
-        "format": PLAN_FORMAT,
-        "build": game_build,
-        "texture_pack": {
-            "build": m.build,
-            "manifest_sha256": manifest_sha,
-            "containers": [cname for cname, _ in m.containers],
-            "fields": TEXTURE_FIELDS,
-            "records": records,
-        },
-        "data": entries,
-    }
 
 
 def python_bundle() -> tuple[bytes, dict]:
@@ -1032,6 +879,10 @@ def stage_site(a) -> Path:
     work_roots = [mrb_paths.work().resolve(), (REPO / "work").resolve()]
     work_root = next((r for r in work_roots if out_cand.is_relative_to(r)), work_roots[0])
     forbidden = [vpk.parent, schemas, game_pack_dir, game_dir]
+    if a.u2:
+        forbidden.append(Path(a.u2).resolve())
+    if a.texture_pack:
+        forbidden.append(Path(a.texture_pack).resolve())
     if a.staged:
         forbidden.append(Path(a.staged).resolve())
     if a.store_images:

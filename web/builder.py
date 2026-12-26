@@ -444,17 +444,18 @@ def prepare_part(game_dir, layouts_53, layouts_6000, pack_build, out_dir, index,
     pack = Path(out_dir) / f"part-{index}"
     pack.mkdir(parents=True, exist_ok=True)
     m, _sha, stats, streams = build_texture_pack(data, steam, pack_build, pack, log, progress, (0.25, 1))
-    streams_path = pack / "streams.json"
-    streams_path.write_text(json.dumps(streams, separators=(",", ":")), encoding="utf-8")
-    paths.append(str(streams_path))
+    part_meta = {"textures": len(m.textures) if m is not None else 0, "streams": streams}
+    meta_path = pack / "part.json"
+    meta_path.write_text(json.dumps(part_meta, separators=(",", ":")), encoding="utf-8")
+    paths.append(str(meta_path))
     if m is not None and stats is not None:
         paths.extend(str(pack / name) for name in ["manifest.bin", *stats["containers"]])
     progress(1, "Batch complete")
     return paths
 
 
-def merge_parts(pack_build, out, count, progress):
-    """Join worker partial packs without recompressing LZ4 blocks, and collect their stream inventories."""
+def merge_parts(pack_build, out, count, progress, expected_parts=None):
+    """Join worker partial packs without recompressing LZ4 blocks, verifying part completeness and stream inventories."""
     import subst
 
     start = time.time()
@@ -462,19 +463,34 @@ def merge_parts(pack_build, out, count, progress):
     seen = set()
     by_format = collections.Counter()
     all_streams = []
+    expected_total_textures = 0
+    nonempty = set(range(count)) if expected_parts is None else set(expected_parts)
     for i in range(count):
         folder = out / f"part-{i}"
-        if not folder.exists():
+        if i not in nonempty:
+            if folder.exists():
+                raise Refused(f"unexpected output folder from empty worker batch {i + 1}")
             continue
-        streams_file = folder / "streams.json"
-        if streams_file.is_file():
-            all_streams.extend(json.loads(streams_file.read_text(encoding="utf-8")))
-            streams_file.unlink()
+        meta_file = folder / "part.json"
+        if not folder.is_dir() or not meta_file.is_file():
+            raise Refused(f"missing texture pack metadata from worker {i + 1}")
+        meta = json.loads(meta_file.read_text(encoding="utf-8"))
+        want_tex = meta.get("textures")
+        part_streams = meta.get("streams")
+        if not isinstance(want_tex, int) or want_tex < 0 or not isinstance(part_streams, list):
+            raise Refused(f"malformed part metadata from worker {i + 1}")
+        expected_total_textures += want_tex
+        all_streams.extend(part_streams)
+        meta_file.unlink()
         manifest_file = folder / "manifest.bin"
-        if manifest_file.is_file():
+        if want_tex > 0:
+            if not manifest_file.is_file() or not (folder / subst.CONTAINER).is_file():
+                raise Refused(f"missing texture pack files from worker {i + 1}")
             manifest = subst.read_manifest(manifest_file.read_bytes())
             if manifest.build != writer.build or [name for name, _ in manifest.containers] != [subst.CONTAINER]:
                 raise Refused(f"unexpected texture pack from worker {i + 1}")
+            if len(manifest.textures) != want_tex:
+                raise Refused(f"worker {i + 1} texture count {len(manifest.textures)} != expected {want_tex}")
             with (folder / subst.CONTAINER).open("rb") as f:
                 for r in manifest.textures:
                     key = (r.file, r.path_id)
@@ -490,8 +506,12 @@ def merge_parts(pack_build, out, count, progress):
                     by_format[subst.FORMAT_NAMES[r.fmt]] += r.texel_bytes
             (folder / subst.CONTAINER).unlink()
             manifest_file.unlink()
+        elif manifest_file.is_file():
+            raise Refused(f"unexpected manifest.bin from 0-texture worker {i + 1}")
         folder.rmdir()
         progress(0.28 + 0.42 * (i + 1) / count, "Joining texture packs")
+    if len(writer.items) != expected_total_textures:
+        raise Refused(f"merged {len(writer.items)} textures != expected {expected_total_textures}")
     progress(0.70, "Verifying texture pack")
     m, manifest_sha, stats = _finish_pack(writer, out / "data" / "radical-textures", by_format, start)
     return m, manifest_sha, stats, all_streams
@@ -534,11 +554,12 @@ def make_cg_jobs(base_dir: Path, out_data_dir: Path, out_dir: Path, log=print) -
     if not builtin_cg.is_file():
         raise Refused("the site has no builtin-cg.json; reload the page")
     t0 = time.time()
-    blob, jobs = cg_jobs.generate_cg_jobs_from_data_dir(
+    jobs = cg_jobs.generate_cg_jobs_from_data_dir(
         out_data_dir,
         cg_manifest=cg_manifest,
         builtin_cg=builtin_cg,
     )
+    blob = cg_jobs.encode_cg_jobs(jobs)
     dst = Path(out_dir) / "cg-jobs.bin"
     dst.parent.mkdir(parents=True, exist_ok=True)
     dst.write_bytes(blob)
@@ -587,15 +608,42 @@ def make_trophies(base_dir, out_dir, log=print):
     return [[vpk_name, "out", str(dst)]]
 
 
-def _discover_unskipped_streams(game_dir: Path, steam_data: Path, skippable: set[str]) -> list:
-    out = []
+def _discover_and_verify_streams(game_dir: Path, steam_data: Path, all_streams: list, skippable: set[str], subst_mod) -> list:
+    """Verifies every non-skippable referenced stream exists and covers all referenced byte ranges,
+    and returns VPK stream entries for every untouched non-skippable stream file."""
+    on_disk = {}
     for p in sorted(steam_data.iterdir()):
-        if not p.is_file() or p.suffix.lower() not in STREAM_SUFFIXES:
+        if p.is_file() and p.suffix.lower() in STREAM_SUFFIXES:
+            on_disk[p.name.lower()] = (p, p.stat().st_size)
+
+    # Validate every non-skippable referenced stream range (catches missing or truncated .resource / .resS files).
+    for ref in all_streams:
+        key = subst_mod.stream_key(ref["path"])
+        if key in skippable:
             continue
-        if p.name.lower() in skippable:
+        found = on_disk.get(key)
+        if found is None:
+            raise Refused(f"{DATA_DIR}/{ref['path']} is missing (referenced by {ref['file']} #{ref['path_id']})")
+        _path, fsize = found
+        off = int(ref.get("offset", 0))
+        sz = int(ref.get("size", 0))
+        if off < 0 or sz < 0 or off + sz > fsize:
+            raise Refused(
+                f"{DATA_DIR}/{found[0].name} is truncated ({fsize} bytes < required {off + sz} "
+                f"for {ref['file']} #{ref['path_id']})"
+            )
+
+    out = []
+    has_audio = False
+    for low, (p, _sz) in sorted(on_disk.items()):
+        if low in skippable:
             continue
+        if p.suffix.lower() == ".resource":
+            has_audio = True
         rel_in_game = p.relative_to(game_dir).as_posix()
         out.append([f"data/{p.name}", "game", rel_in_game])
+    if not has_audio:
+        raise Refused(f"{DATA_DIR} has no audio stream files (.resource)")
     return out
 
 
@@ -663,7 +711,11 @@ def finish_build(inputs, out_dir, log, progress, parts=0, only_textures=None):
     # 4. Build Vita texture substitution pack & compute skippable .resS streams dynamically.
     pack_dir = out_data / "radical-textures"
     if parts:
-        manifest, manifest_sha, stats, all_streams = merge_parts(pack_build, out, parts, progress)
+        groups = split_work(entries, parts, _stream_file_sizes(steam_data))
+        expected_parts = [i for i, g in enumerate(groups) if g]
+        manifest, manifest_sha, stats, all_streams = merge_parts(
+            pack_build, out, parts, progress, expected_parts=expected_parts,
+        )
     else:
         manifest, manifest_sha, stats, all_streams = build_texture_pack(
             out_data, steam_data, pack_build, pack_dir, log, progress, (0.26, 0.88), only_files=only_textures,
@@ -683,11 +735,9 @@ def finish_build(inputs, out_dir, log, progress, parts=0, only_textures=None):
     vpk.append([f"data/{REQUIRED_PACK_MARKER}", "out", str(req_path)])
 
     skippable = {s.lower() for s in subst.skippable_streams(manifest, {"streams": all_streams})}
-    stream_entries = _discover_unskipped_streams(game, steam_data, skippable)
-    if not stream_entries:
-        raise Refused(f"{DATA_DIR} has no audio stream files (.resource)")
+    stream_entries = _discover_and_verify_streams(game, steam_data, all_streams, skippable, subst)
     vpk += stream_entries
-    log(f"streams: keeping {len(stream_entries)} files, skipping {len(skippable)} substituted .resS files")
+    log(f"streams: verified {len(stream_entries)} files, skipping {len(skippable)} substituted .resS files")
 
     # 5. Generate first-launch shader jobs (cg-jobs.bin) client-side when builtin-cg.json is present.
     if (base / "builtin-cg.json").is_file():

@@ -174,7 +174,7 @@ class TestParallelBuild(unittest.TestCase):
         self.assertEqual(builder.split_work(entries, 2, stream_sizes), [["assets"], ["level0", "level1"]])
         self.assertEqual(builder.split_work(entries, 1, stream_sizes), [["assets", "level0", "level1"]])
 
-    def test_merge_matches_serial_and_rejects_duplicate_or_damaged_parts(self):
+    def test_merge_matches_serial_and_rejects_missing_duplicate_or_damaged_parts(self):
         pack_build = "player example"
         records = [["b.assets", 2], ["a.assets", 1]]
         with tempfile.TemporaryDirectory() as tmp:
@@ -187,30 +187,39 @@ class TestParallelBuild(unittest.TestCase):
                 part = subst.Writer(pack_build)
                 for writer in (serial, part):
                     writer.add(name, pid, asset, subst.RGBA8, 8, 8, 1, pixels)
-                part.write(root / f"source-{1 - i}")
+                src_dir = root / f"source-{1 - i}"
+                part.write(src_dir)
+                (src_dir / "part.json").write_text(json.dumps({"textures": 1, "streams": []}), encoding="utf-8")
             serial.items.sort(key=lambda it: (it[0].lower(), it[1]))
             serial.write(root / "serial")
 
-            def merge(n, damage=False):
+            def merge(n, damage=False, drop_part=None):
                 for i in range(n):
+                    if i == drop_part:
+                        continue
                     shutil.copytree(root / f"source-{i % 2}", root / f"part-{i}", dirs_exist_ok=True)
                 if damage:
                     (root / "part-0" / subst.CONTAINER).write_bytes(b"damaged")
-                builder.merge_parts(pack_build, root, n, lambda *_: None)
+                builder.merge_parts(pack_build, root, n, lambda *_: None, expected_parts=list(range(n)))
 
             merge(2)
             self.assertFalse(list(root.glob("part-*")))
             for name in ("manifest.bin", subst.CONTAINER):
                 self.assertEqual((root / "serial" / name).read_bytes(),
                                  (root / "data" / "radical-textures" / name).read_bytes())
+            with self.assertRaisesRegex(builder.Refused, "missing texture pack metadata"):
+                merge(2, drop_part=1)
+            shutil.rmtree(root / "part-0", ignore_errors=True)
             with self.assertRaisesRegex(builder.Refused, "duplicate texture"):
                 merge(3)
+            for p in root.glob("part-*"):
+                shutil.rmtree(p, ignore_errors=True)
             with self.assertRaisesRegex(builder.Refused, "damaged texture"):
                 merge(2, damage=True)
 
 
 class TestBuilderRefusals(unittest.TestCase):
-    def test_first_use_hints_refuses_game_strings_and_bad_rows(self):
+    def test_first_use_hints_refuses_game_strings_extra_keys_and_bad_rows(self):
         sys.path.insert(0, str(REPO / "tools" / "upgrade" / "convert"))
         import first_use_hints
 
@@ -227,20 +236,27 @@ class TestBuilderRefusals(unittest.TestCase):
         }
         first_use_hints.validate_hints(valid)
 
-        # Non-standard file name (could leak game asset name) must be rejected.
-        bad_file = dict(valid, files=["secret_level.assets"])
-        with self.assertRaisesRegex(ValueError, "non-standard Unity file name"):
-            first_use_hints.validate_hints(bad_file)
+        # Extra document property must be rejected.
+        with self.assertRaisesRegex(ValueError, "unexpected schema keys"):
+            first_use_hints.validate_hints(dict(valid, extra="SecretScene"))
 
-        # Non-standard var spec (could leak game shader/asset name) must be rejected.
-        bad_var = dict(valid, var_specs=["Custom/MyGameShader"])
+        # Dict instead of list for kinds/flags must be rejected.
+        with self.assertRaisesRegex(ValueError, "invalid kinds"):
+            first_use_hints.validate_hints(dict(valid, kinds={"tex": "leak", "obj": 1, "var": 2}))
+        with self.assertRaisesRegex(ValueError, "invalid flags"):
+            first_use_hints.validate_hints(dict(valid, flags={"-": "leak", "L": 1, "LP": 2, "S": 3}))
+
+        # Non-standard file name (could leak game asset name) must be rejected.
+        with self.assertRaisesRegex(ValueError, "non-standard Unity file name"):
+            first_use_hints.validate_hints(dict(valid, files=["secret_level.assets"]))
+
+        # Arbitrary uppercase keyword outside Unity's built-in allowlist must be rejected.
         with self.assertRaisesRegex(ValueError, "non-standard shader variant spec"):
-            first_use_hints.validate_hints(bad_var)
+            first_use_hints.validate_hints(dict(valid, var_specs=["vs SECRET_GAME_SHADER"]))
 
         # Non-var row with var_spec_idx != -1 must be rejected.
-        bad_row = dict(valid, rows=[[0, 0, 1, 42, 2, 28, 152, 0]])
         with self.assertRaisesRegex(ValueError, "var_spec_idx == -1"):
-            first_use_hints.validate_hints(bad_row)
+            first_use_hints.validate_hints(dict(valid, rows=[[0, 0, 1, 42, 2, 28, 152, 0]]))
 
     def test_missing_data_dir_or_managed_dir_refused(self):
         with tempfile.TemporaryDirectory() as td:
@@ -319,74 +335,67 @@ class TestBuilderRefusals(unittest.TestCase):
             self.assertEqual(rows[0][7], "-")
             self.assertEqual(rows[1], ["Level 1-1", "var", "resources.assets", "520", "L", "48", "0", "vs PIXELSNAP_ON POINT"])
 
-    def test_make_plan_rejects_incomplete_staged_data(self):
+    def test_make_cg_jobs_uses_real_radical_api_and_encodes_rcgj(self):
+        import cg_jobs
+        import export_builtin_cg
+
         with tempfile.TemporaryDirectory() as td:
             root = Path(td)
-            steam_game = root / "steam"
-            steam_data = steam_game / builder.DATA_DIR
-            steam_data.mkdir(parents=True)
-            (steam_data / "audio.resource").write_bytes(b"audio-1234")
-            (steam_data / "level0.resS").write_bytes(b"stream-ignored")
+            base, out_data, out_dir = root / "base", root / "data", root / "out"
+            (base / "cg").mkdir(parents=True)
+            out_data.mkdir()
+            (base / "cg" / "cg-programs.txt").write_text("radical-cg-programs 1\n", encoding="utf-8")
+            doc = export_builtin_cg.extract_builtin_cg(RADICAL)
+            (base / "builtin-cg.json").write_text(json.dumps(doc), encoding="utf-8")
+            entries, n_jobs = builder.make_cg_jobs(base, out_data, out_dir, log=lambda *_: None)
+            self.assertEqual(len(entries), 1)
+            self.assertEqual(entries[0][0], "cg-jobs.bin")
+            blob = Path(entries[0][2]).read_bytes()
+            decoded = cg_jobs.decode_cg_jobs(blob)
+            self.assertEqual(len(decoded), n_jobs)
+            self.assertGreaterEqual(n_jobs, 2)  # at least clear internal jobs
 
-            u2_dir = root / "u2"
-            u2_data = u2_dir / "player" / builder.DATA_DIR
-            u2_data.mkdir(parents=True)
-            for name in stage_web.BASE_DATA_FILES:
-                (u2_data / name).write_bytes(f"{name}-bytes".encode())
+    def test_stream_verification_rejects_missing_and_truncated_audio(self):
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            game = root / "game"
+            data = game / builder.DATA_DIR
+            data.mkdir(parents=True)
+            (data / "sharedassets0.resource").write_bytes(b"0123456789")
+            refs = [{"file": "sharedassets0.assets", "path_id": 7, "class": "AudioClip",
+                     "path": "sharedassets0.resource", "offset": 2, "size": 8}]
+            ok = builder._discover_and_verify_streams(game, data, refs, set(), subst)
+            self.assertEqual(len(ok), 1)
 
-            first_use = root / "first-use.txt"
-            first_use.write_bytes(b"Menu\n")
+            # Truncated audio stream fails closed.
+            (data / "sharedassets0.resource").write_bytes(b"01234")
+            with self.assertRaisesRegex(builder.Refused, "truncated"):
+                builder._discover_and_verify_streams(game, data, refs, set(), subst)
 
-            # Build a minimal real 1-texture pack via subst.Writer
-            pack_dir = root / "pack"
-            pack_dir.mkdir()
-            w = subst.Writer("player test1234", lz4=True)
-            rgba = np.full((4, 4, 4), (200, 10, 20, 255), dtype=np.uint8)
-            texels = subst.mip_chain(rgba, subst.DXT1, 1)
-            asset = subst.AssetInfo(
-                name="t0", width=4, height=4, texture_format=4, mip_count=1, complete_image_size=64,
-                data_kind=subst.STREAM, stream_path="level0.resS", data_offset=0, data_size=14,
-                source_sha256=hashlib.sha256(b"stream-ignored").digest(), readable=False,
-            )
-            w.add("sharedassets0.assets", 1, asset, subst.DXT1, 4, 4, 1, texels, approved_readable=False)
-            manifest_path = w.write(pack_dir)
-            msha = sha256_bytes(manifest_path.read_bytes())
-            (pack_dir / "staging.json").write_text(json.dumps({
-                "build": "player test1234",
-                "manifest_sha256": msha,
-                "streams": ["level0.resS"],
-                "video": [],
-            }), encoding="utf-8")
+            # Missing audio stream fails closed.
+            (data / "sharedassets0.resource").unlink()
+            with self.assertRaisesRegex(builder.Refused, "is missing"):
+                builder._discover_and_verify_streams(game, data, refs, set(), subst)
 
-            def make_complete_staged(dst: Path):
-                dst.mkdir(parents=True)
-                shutil.copy2(steam_data / "audio.resource", dst / "audio.resource")
-                for name in stage_web.BASE_DATA_FILES:
-                    shutil.copy2(u2_data / name, dst / name)
-                shutil.copy2(first_use, dst / "radical-first-use.txt")
-                (dst / subst.DEFAULT_FOLDER).mkdir()
-                shutil.copy2(pack_dir / "manifest.bin", dst / subst.DEFAULT_FOLDER / "manifest.bin")
-                shutil.copy2(pack_dir / "textures.bin", dst / subst.DEFAULT_FOLDER / "textures.bin")
-                (dst / subst.REQUIRED_NAME).write_bytes((msha + "\n").encode("ascii"))
+    def test_cil_layouts_edge_cases(self):
+        sys.path.insert(0, str(REPO / "tools" / "upgrade" / "convert"))
+        import cil_layouts
 
-            complete = root / "staged-ok"
-            make_complete_staged(complete)
-            plan = stage_web.make_plan(complete, steam_game, u2_dir, pack_dir, "Steam build 1390163", subst, first_use_path=first_use)
-            self.assertEqual(plan["texture_pack"]["containers"], ["textures.bin"])
+        # Reserved compressed uint prefix 0xE0..0xFF and truncated buffers must raise ValueError.
+        with self.assertRaisesRegex(ValueError, "reserved"):
+            cil_layouts._read_compressed_uint(b"\xe0\x00\x00\x00", 0)
+        with self.assertRaisesRegex(ValueError, "truncated"):
+            cil_layouts._read_compressed_uint(b"\x80", 0)
+        with self.assertRaisesRegex(ValueError, "truncated"):
+            cil_layouts._read_compressed_uint(b"", 0)
 
-            # Removing any required piece must fail closed.
-            for drop_rel in (
-                f"{subst.DEFAULT_FOLDER}/textures.bin",
-                subst.REQUIRED_NAME,
-                "radical-first-use.txt",
-                "app.info",
-                "audio.resource",
-            ):
-                incomplete = root / f"staged-miss-{drop_rel.replace('/', '_')}"
-                make_complete_staged(incomplete)
-                (incomplete / drop_rel).unlink()
-                with self.assertRaises(SystemExit, msg=f"make_plan accepted staged missing {drop_rel}"):
-                    stage_web.make_plan(incomplete, steam_game, u2_dir, pack_dir, "Steam build 1390163", subst, first_use_path=first_use)
+        # Nested generic substitution inside T[] and List<T>.
+        gargs = (("prim", "System.Int32"),)
+        self.assertEqual(cil_layouts._subst_gargs(("array", ("var", 0)), gargs), ("array", ("prim", "System.Int32")))
+        self.assertEqual(
+            cil_layouts._subst_gargs(("generic", None, 42, (("var", 0),)), gargs),
+            ("generic", None, 42, (("prim", "System.Int32"),)),
+        )
 
     def test_legacy_five_tuple_build_pack_job_dispatches_radical_root(self):
         import build_pack
@@ -684,6 +693,16 @@ for (const req of ['builtin-cg.json', 'first-use-hints.json']) {{
   m.files = m.files.filter((f) => f.path !== req);
   assert.throws(() => readBaseManifest(m), new RegExp(req.replace('.', '\\\\.')));
 }}
+
+// Reject obsolete game-derived entries (encrypted or plain) and unlisted plaintext entries
+for (const legacy of ['plan.json', 'cg-jobs.bin', 'layouts-5.3.json', 'app.info', 'first-use.txt']) {{
+  const m = validManifest();
+  m.files.push({{ path: legacy, size: 10, sha256: '9'.repeat(64) }});
+  assert.throws(() => readBaseManifest(m), /obsolete game-derived/);
+}}
+const mExtra = validManifest();
+mExtra.files.push({{ path: 'random-leak.json', size: 10, sha256: '9'.repeat(64) }});
+assert.throws(() => readBaseManifest(mExtra), /unlisted plaintext/);
 
 // Reject duplicate case-folded manifest paths
 const mDup = validManifest();

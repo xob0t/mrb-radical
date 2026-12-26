@@ -94,8 +94,15 @@ export async function installBase(py, fetchBytes, pinned, {
 // from its shipped Managed/*.dll files.
 export async function checkInstall(py, { fetchBytes, pinned, gameDir, readKeyFile }) {
   await installBase(py, fetchBytes, pinned, { names: PY_PLAIN_BASE_FILES, store: true, cg: true });
-  const verdict = py.globals.get('builder').inspect(gameDir, '/base/steam-builds.json', pinned.build)
-    .toJs({ dict_converter: Object.fromEntries });
+  const builder = py.globals.get('builder');
+  let verdictPy, verdict;
+  try {
+    verdictPy = builder.inspect(gameDir, '/base/steam-builds.json', pinned.build);
+    verdict = verdictPy.toJs({ dict_converter: Object.fromEntries });
+  } finally {
+    verdictPy?.destroy();
+    builder?.destroy();
+  }
   if (!verdict.ok) return verdict;
   try {
     const key = await deriveBaseKey(pinned.encryption, readKeyFile);
@@ -127,19 +134,23 @@ export function baseCryptoMessage(err) {
 // Keep the checked Python inputs alive while the helpers convert the files.
 export async function runBuild(py, { gameDir, buildName, packBuild, log, progress, prepare }) {
   const builder = py.globals.get('builder');
-  let inputs, result;
+  let inputs, l53Proxy, l6Proxy, result;
   try {
     inputs = builder.check_inputs(gameDir, '/base', log, progress, buildName, packBuild);
-    const layouts53 = inputs[6].toJs();
-    const layouts6 = inputs[7].toJs();
-    const effectivePackBuild = inputs[5];
+    l53Proxy = inputs.get(6);
+    l6Proxy = inputs.get(7);
+    const layouts53 = l53Proxy.toJs();
+    const layouts6 = l6Proxy.toJs();
+    const effectivePackBuild = inputs.get(5);
     const parts = await prepare({ layouts53, layouts6, packBuild: effectivePackBuild });
     const finishProgress = parts ? (f, text) => progress(0.88 + 0.12 * f, text) : progress;
     result = builder.finish_build(inputs, '/out', log, finishProgress, parts);
     return result.toJs({ dict_converter: Object.fromEntries });
   } finally {
     result?.destroy();
+    l6Proxy?.destroy();
+    l53Proxy?.destroy();
     inputs?.destroy();
-    builder.destroy();
+    builder?.destroy();
   }
 }

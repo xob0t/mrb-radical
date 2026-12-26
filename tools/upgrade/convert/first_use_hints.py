@@ -6,7 +6,7 @@ human-readable scene names (col 1) and asset names (col 8, which `runtime/player
 (`first-use-hints.json`) using only:
   - BuildSettings scene indices (resolved from the player's own `globalgamemanagers` ClassID 141),
   - Standard Unity serialized file names (`resources.assets`, `sharedassetsN.assets`, etc.),
-  - Standard Unity shader stage + keyword tokens for `var` rows.
+  - Allowlisted standard Unity shader stage + built-in keyword tokens for `var` rows.
 
 Pure Python (Pyodide-safe).
 """
@@ -15,13 +15,51 @@ import re
 from pathlib import Path
 
 FORMAT = 1
+REQUIRED_KEYS = frozenset(("format", "kinds", "flags", "files", "var_specs", "rows"))
 KINDS = ("tex", "obj", "var")
 FLAGS = ("-", "L", "LP", "S")
 UNITY_FILE_RE = re.compile(
     r"^(Resources/unity default resources|Resources/unity_builtin_extra|"
     r"globalgamemanagers(\.assets)?|resources\.assets|sharedassets\d+\.assets|level\d+)$"
 )
-VAR_SPEC_RE = re.compile(r"^(vs|ps)( [A-Z0-9_]+)*$")
+# Explicit allowlist of standard Unity built-in shader keywords (rejects any custom/game shader keyword).
+ALLOWED_UNITY_KEYWORDS = frozenset((
+    "DIRECTIONAL",
+    "DIRECTIONAL_COOKIE",
+    "DIRLIGHTMAP_COMBINED",
+    "DIRLIGHTMAP_OFF",
+    "DIRLIGHTMAP_SEPARATE",
+    "DYNAMICLIGHTMAP_OFF",
+    "DYNAMICLIGHTMAP_ON",
+    "ETC1_EXTERNAL_ALPHA",
+    "FOG_EXP",
+    "FOG_EXP2",
+    "FOG_LINEAR",
+    "LIGHTMAP_OFF",
+    "LIGHTMAP_ON",
+    "PIXELSNAP_ON",
+    "POINT",
+    "POINT_COOKIE",
+    "SHADOWS_CUBE",
+    "SHADOWS_DEPTH",
+    "SHADOWS_OFF",
+    "SHADOWS_SCREEN",
+    "SHADOWS_SOFT",
+    "SOFTPARTICLES_ON",
+    "SPOT",
+    "UNITY_UI_ALPHACLIP",
+    "UNITY_UI_CLIP_RECT",
+    "VERTEXLIGHT_ON",
+))
+
+
+def _is_valid_var_spec(spec: str) -> bool:
+    if not isinstance(spec, str) or not spec or spec != spec.strip() or "  " in spec:
+        return False
+    parts = spec.split(" ")
+    if parts[0] not in ("vs", "ps"):
+        return False
+    return all(tok in ALLOWED_UNITY_KEYWORDS for tok in parts[1:])
 
 
 def build_settings_scenes(steam_data_dir: Path) -> list[str]:
@@ -65,7 +103,7 @@ def encode_hints(first_use_path: Path, steam_data_dir: Path) -> dict:
             raise ValueError(f"{first_use_path}:{lineno}: non-standard Unity file name {fname!r}")
         var_spec = None
         if kind == "var":
-            if not VAR_SPEC_RE.fullmatch(col8):
+            if not _is_valid_var_spec(col8):
                 raise ValueError(f"{first_use_path}:{lineno}: non-standard shader variant spec {col8!r}")
             var_spec = col8
             vars_set.add(var_spec)
@@ -93,17 +131,27 @@ def encode_hints(first_use_path: Path, steam_data_dir: Path) -> dict:
 
 
 def validate_hints(doc: dict) -> dict:
-    """Validates a plain `first-use-hints.json` document contains zero game-specific strings."""
-    if not isinstance(doc, dict) or doc.get("format") != FORMAT:
-        raise ValueError(f"first-use-hints.json: unsupported format {doc.get('format')!r}")
-    if tuple(doc.get("kinds") or ()) != KINDS or tuple(doc.get("flags") or ()) != FLAGS:
-        raise ValueError("first-use-hints.json: invalid kinds/flags table")
-    files = doc.get("files")
-    var_specs = doc.get("var_specs")
-    rows = doc.get("rows")
+    """Validates a plain `first-use-hints.json` document strictly contains zero game-specific strings or extra keys."""
+    if not isinstance(doc, dict):
+        raise ValueError("first-use-hints.json: expected JSON object")
+    extra_keys = set(doc.keys()) - REQUIRED_KEYS
+    missing_keys = REQUIRED_KEYS - set(doc.keys())
+    if extra_keys or missing_keys:
+        raise ValueError(
+            f"first-use-hints.json: unexpected schema keys (extra={sorted(extra_keys)}, missing={sorted(missing_keys)})"
+        )
+    if doc["format"] != FORMAT or isinstance(doc["format"], bool):
+        raise ValueError(f"first-use-hints.json: unsupported format {doc['format']!r}")
+    if not isinstance(doc["kinds"], list) or tuple(doc["kinds"]) != KINDS:
+        raise ValueError("first-use-hints.json: invalid kinds table")
+    if not isinstance(doc["flags"], list) or tuple(doc["flags"]) != FLAGS:
+        raise ValueError("first-use-hints.json: invalid flags table")
+    files = doc["files"]
+    var_specs = doc["var_specs"]
+    rows = doc["rows"]
     if not isinstance(files, list) or not all(isinstance(f, str) and UNITY_FILE_RE.fullmatch(f) for f in files):
         raise ValueError("first-use-hints.json: invalid or non-standard Unity file name")
-    if not isinstance(var_specs, list) or not all(isinstance(v, str) and VAR_SPEC_RE.fullmatch(v) for v in var_specs):
+    if not isinstance(var_specs, list) or not all(_is_valid_var_spec(v) for v in var_specs):
         raise ValueError("first-use-hints.json: invalid or non-standard shader variant spec")
     if not isinstance(rows, list) or not rows:
         raise ValueError("first-use-hints.json: rows must be a non-empty list")

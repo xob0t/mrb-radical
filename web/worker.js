@@ -146,14 +146,21 @@ bindWorkerApi({
       const py = await python(sources);
       mountGame(py, files);
       const builder = py.globals.get('builder');
-      const l53Py = py.toPy(layouts53);
-      const l6Py = py.toPy(layouts6);
-      let paths;
+      let l53Py, l6Py, l53Bytes, l6Bytes, pathsPy, paths;
       try {
-        paths = builder.prepare_part('/game', l53Py.to_bytes(), l6Py.to_bytes(), packBuild, '/out', index, count, log, progress).toJs();
+        l53Py = py.toPy(layouts53);
+        l6Py = py.toPy(layouts6);
+        l53Bytes = l53Py.tobytes();
+        l6Bytes = l6Py.tobytes();
+        pathsPy = builder.prepare_part('/game', l53Bytes, l6Bytes, packBuild, '/out', index, count, log, progress);
+        paths = pathsPy.toJs();
       } finally {
-        l53Py.destroy();
-        l6Py.destroy();
+        pathsPy?.destroy();
+        l6Bytes?.destroy();
+        l53Bytes?.destroy();
+        l6Py?.destroy();
+        l53Py?.destroy();
+        builder?.destroy();
       }
       const outputs = paths.map((path) => [path, py.FS.readFile(path)]);
       return { outputs, transfer: outputs.map(([, bytes]) => bytes.buffer) };

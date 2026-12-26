@@ -42,8 +42,10 @@ out of memory. Failed game file checks stop the build.
 
 For single-level DXT1, DXT1A and DXT5 textures with dimensions divisible by four, `web/dxt.js` encodes
 4×4 blocks directly from Pyodide memory. The NumPy implementation in `tools/textures/texture_codecs.py`
-handles padded textures and mip chains. Workers verify each converted file and texture against the release
-plan. The main worker assembles the compressed blocks in release order and verifies the finished pack.
+handles padded textures and mip chains. Workers convert each batch and encode their partial packs using
+client-extracted layouts and dynamic `subst.inventory()` discovery. The main worker joins the compressed
+blocks, verifies every referenced non-skippable audio/data stream range, generates `cg-jobs.bin` via
+Radical's `cg_jobs.py`, and verifies the finished pack.
 
 ## Encrypted base
 
