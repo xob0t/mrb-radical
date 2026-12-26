@@ -467,6 +467,7 @@ class TestBuilderRefusals(unittest.TestCase):
             self.assertEqual(rows[1], ["Level 1-1", "var", "resources.assets", "520", "L", "48", "0", "vs PIXELSNAP_ON POINT"])
 
     def test_make_cg_jobs_uses_real_radical_api_and_encodes_rcgj(self):
+        from unittest.mock import patch
         import cg_jobs
         import export_builtin_cg
 
@@ -478,7 +479,10 @@ class TestBuilderRefusals(unittest.TestCase):
             (base / "cg" / "cg-programs.txt").write_text("radical-cg-programs 1\n", encoding="utf-8")
             doc = export_builtin_cg.extract_builtin_cg(RADICAL)
             (base / "builtin-cg.json").write_text(json.dumps(doc), encoding="utf-8")
-            entries, n_jobs = builder.make_cg_jobs(base, out_data, out_dir, log=lambda *_: None)
+            with self.assertRaises(cg_jobs.CgJobsError):
+                builder.make_cg_jobs(base, out_data, out_dir, log=lambda *_: None)
+            with patch.object(cg_jobs, "collect_shaders_from_data_dir", return_value=[]):
+                entries, n_jobs = builder.make_cg_jobs(base, out_data, out_dir, log=lambda *_: None)
             self.assertEqual(len(entries), 1)
             self.assertEqual(entries[0][0], "cg-jobs.bin")
             blob = Path(entries[0][2]).read_bytes()
