@@ -447,6 +447,44 @@ class RadicalBuildWrapperTest(unittest.TestCase):
             self.assertIn("--cache-dir", cmd)
             self.assertEqual(Path(cmd[cmd.index("--cache-dir") + 1]), (work_dir / "trophies" / "cache").resolve())
 
+    def test_armv7_does_not_inject_vita_heap_mb_default_and_forwards_explicit(self):
+        from unittest import mock
+        with tempfile.TemporaryDirectory() as td:
+            td_path = Path(td)
+            work_dir = td_path / "isolated-work"
+            fake_game = td_path / "player"
+            fake_pack = td_path / "pack"
+            fake_radical = td_path / "radical"
+            fake_cecil = td_path / "cecil.dll"
+
+            def run_main(argv):
+                seen = []
+                with mock.patch.dict(os.environ, {"MRB_RADICAL_WORK": str(work_dir)}), \
+                        mock.patch.object(RADICAL_BUILD, "player", return_value=fake_game), \
+                        mock.patch.object(RADICAL_BUILD, "write_pack", return_value=fake_pack), \
+                        mock.patch.object(RADICAL_BUILD.locate, "radical", return_value=fake_radical), \
+                        mock.patch.object(RADICAL_BUILD.locate, "sources", return_value={}), \
+                        mock.patch.object(RADICAL_BUILD.paths, "cecil", return_value=fake_cecil), \
+                        mock.patch.object(RADICAL_BUILD.subprocess, "run", side_effect=lambda cmd, **kw: (seen.append(cmd), mock.Mock(returncode=0))[1]):
+                    with self.assertRaises(SystemExit) as ctx:
+                        RADICAL_BUILD.main(argv)
+                self.assertEqual(ctx.exception.code, 0)
+                self.assertEqual(len(seen), 1)
+                return seen[0]
+
+            default_cmd = run_main(["--arch", "armv7", "--no-livearea", "--no-trophies", "vpk"])
+            self.assertFalse(
+                any(a == "--vita-heap-mb" or a.startswith("--vita-heap-mb=") for a in default_cmd),
+                f"unexpected --vita-heap-mb in default armv7 command: {default_cmd}",
+            )
+
+            explicit_cmd = run_main(["--arch", "armv7", "--no-livearea", "--no-trophies", "--vita-heap-mb", "160", "vpk"])
+            idx = explicit_cmd.index("--vita-heap-mb")
+            self.assertEqual(explicit_cmd[idx + 1], "160")
+
+            explicit_eq_cmd = run_main(["--arch", "armv7", "--no-livearea", "--no-trophies", "--vita-heap-mb=144", "vpk"])
+            self.assertIn("--vita-heap-mb=144", explicit_eq_cmd)
+
 
 if __name__ == "__main__":
     unittest.main()
