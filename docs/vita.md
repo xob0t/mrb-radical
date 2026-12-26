@@ -17,7 +17,7 @@ RADICAL_ROOT=<radical> MRB_PLAYER=<u2 player> python -I scripts/vita/stage_data.
 # 3. Build the ARMv7 VPK (the wrapper auto-builds LiveArea art + TROPHY.TRP for vpk;
 #    pass --no-livearea / --no-trophies to omit them, or --vita-livearea <dir> / --vita-trophy MRBR00001_00=<trp>)
 RADICAL_ROOT=<radical> MRB_PLAYER=<u2 player> python -I radical/build.py \
-    --arch armv7 --dn2cpp-trim-reflection --precompile-shaders
+    --arch armv7 --dn2cpp-trim-reflection
 
 # Standalone LiveArea art generation or injection into an existing VPK:
 RADICAL_ROOT=<radical> python -I tools/mrb_livearea.py [--pack-vpk <vpk>]
@@ -84,7 +84,7 @@ MRB's own shaders live in `radical/cg/cg-programs.txt` (51 entries, 36 fresh `.c
 - Standard Assets / MRB camera image effects: `Hidden/SimpleClear`, `Hidden/SunShaftsComposite` (passes 0–4, including radial blur with vertex-computed blur vector, depth/no-depth skybox mask, screen and add composites), `Hidden/BlurEffectConeTap` (4-tap `Graphics.BlitMultiTap` hit/kill blur), `Hidden/FisheyeShader`, `Hidden/GlitchShader`, `Hidden/Color Correction Effect`
 - Colorful camera image effects: `Brightness Contrast Gamma`, `Grayscale`, `RGB Split`, `Levels`, `LensDistortionBlur` (4-tap radial lens distortion blur), `Wiggle` (passes 0–1), `Lookup Filter 2D` (passes 0–7, used on Vita since `supports3DTextures = false`), plus passthroughs for `Lookup Filter 3D` (passes 0–3), `Glitch` (passes 0–4), and `Analog TV` (passes 0–3)
 
-All `190` Vita Cg variants (301 entries with grid shader) precompile cleanly into `app0:shader-cache.bin` (`0.15 MiB`, `0` compile failures) for local dev builds (`--precompile-shaders`) so `libshacccg.suprx` is not loaded at run time (`0` runtime shader misses, `0` `drawn with no Cg program` warnings across the entire game). Browser VPK Builder packages ship `app0:cg-jobs.bin` instead so end users' Vitas compile shaders once on first launch via `libshacccg.suprx` with a resumable progress bar.
+All `190` Vita Cg variants (301 entries with grid shader) precompile cleanly into `app0:shader-cache.bin` (`0.15 MiB`, `0` compile failures) for local dev builds (`--precompile-shaders` is the default when packaging) so `libshacccg.suprx` is not loaded at run time (`0` runtime shader misses, `0` `drawn with no Cg program` warnings across the entire game). Run the package stage with `--first-launch-shaders` to test the browser policy locally. A `vpk`-only build reuses the existing package. Browser VPK Builder packages ship `app0:cg-jobs.bin` instead so end users' Vitas compile shaders once on first launch via `libshacccg.suprx` with a resumable progress bar.
 
 ## LiveArea
 
