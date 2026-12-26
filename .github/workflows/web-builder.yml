@@ -1,77 +1,38 @@
-# Tests the MRB browser VPK builder against Radical's tools/web-builder and publishes the GitHub Pages site
-# (fetching and verifying the encrypted clean-room dn2cpp web/base/ bundle from GitHub Releases so zero
-# game binaries or game data stay in git).
+# Tests the MRB 100% open-source zero-encryption browser VPK builder and deploys GitHub Pages
+# automatically on push to main (zero encrypted game assets or manual release bundles).
 name: Web builder
 
 on:
   push:
     branches: ['main']
-    paths: ['web/**', 'scripts/vita/stage_web.py', 'scripts/vita/build_web_base.py', 'scripts/locate.py',
-            'tools/upgrade/paths.py', 'tools/textures/**', 'tools/upgrade/convert/**',
-            'tools/mrb_livearea.py', 'tools/mrb_trophies.py', 'tools/test_web_builder.py', 'tools/test_web_install.mjs',
-            'radical/livearea.json', 'radical/steam-builds.json', 'radical/gog-builds.json', 'radical/vita/radical-first-use.txt',
+    paths: ['web/**', 'tools/web-aot/**', 'scripts/vita/stage_web.py', 'scripts/vita/build_web_base.py',
+            'scripts/locate.py', 'tools/upgrade/**', 'tools/textures/**', 'tools/diag/**',
+            'tools/mrb_livearea.py', 'tools/mrb_trophies.py', 'tools/test_web_builder.py',
+            'tools/test_web_install.mjs', 'radical/livearea.json', 'radical/pack.json',
+            'radical/steam-builds.json', 'radical/gog-builds.json', 'radical/cg/**',
+            'radical/compat/**', 'radical/passes/**', 'radical/vita/first-use-hints.json',
             'trophies.lock', '.github/workflows/web-builder.yml']
   pull_request:
-    paths: ['web/**', 'scripts/vita/stage_web.py', 'scripts/vita/build_web_base.py', 'scripts/locate.py',
-            'tools/upgrade/paths.py', 'tools/textures/**', 'tools/upgrade/convert/**',
-            'tools/mrb_livearea.py', 'tools/mrb_trophies.py', 'tools/test_web_builder.py', 'tools/test_web_install.mjs',
-            'radical/livearea.json', 'radical/steam-builds.json', 'radical/gog-builds.json', 'radical/vita/radical-first-use.txt',
+    paths: ['web/**', 'tools/web-aot/**', 'scripts/vita/stage_web.py', 'scripts/vita/build_web_base.py',
+            'scripts/locate.py', 'tools/upgrade/**', 'tools/textures/**', 'tools/diag/**',
+            'tools/mrb_livearea.py', 'tools/mrb_trophies.py', 'tools/test_web_builder.py',
+            'tools/test_web_install.mjs', 'radical/livearea.json', 'radical/pack.json',
+            'radical/steam-builds.json', 'radical/gog-builds.json', 'radical/cg/**',
+            'radical/compat/**', 'radical/passes/**', 'radical/vita/first-use-hints.json',
             'trophies.lock', '.github/workflows/web-builder.yml']
-  release:
-    types: [published]
   workflow_dispatch:
-    inputs:
-      base_release_tag:
-        description: 'Optional Steam release tag holding mrb-web-base.tar.gz (blank = the one web/base-release.txt names)'
-        required: false
-        default: ''
-
-      gog_release_tag:
-        description: 'Optional GOG release tag (blank uses web/gog-release.txt)'
-        required: false
-        default: ''
 
 permissions:
   contents: read
 
 jobs:
-  release-pin:
-    if: github.event_name == 'release'
-    runs-on: ubuntu-latest
-    outputs:
-      revision: ${{ steps.pins.outputs.revision }}
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          ref: main
-          sparse-checkout: web
-      - id: pins
-        name: Check whether main uses this release
-        env:
-          TAG: ${{ github.event.release.tag_name }}
-        run: |
-          set -euo pipefail
-          for pin in web/base-release.txt web/gog-release.txt; do
-            if [[ -f "$pin" && "$(tr -d '[:space:]' < "$pin")" == "$TAG" ]]; then
-              echo "revision=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
-              exit 0
-            fi
-          done
-          echo "No store on main uses $TAG. A pin change on main will deploy it."
-
   build:
-    needs: release-pin
-    # Non-release events skip release-pin. A release must build the exact main revision checked above.
-    if: >-
-      !cancelled() && (github.event_name != 'release' ||
-      (needs.release-pin.result == 'success' && needs.release-pin.outputs.revision != ''))
     runs-on: ubuntu-latest
     steps:
       - name: Checkout mrb-radical
         uses: actions/checkout@v4
         with:
           path: mrb-radical
-          ref: ${{ needs.release-pin.outputs.revision || '' }}
 
       - name: Checkout radical
         uses: actions/checkout@v4
@@ -87,16 +48,22 @@ jobs:
         with:
           node-version: '22'
 
+      - name: Setup .NET 11 preview SDK (for Browser WASM)
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '11.0.x'
+          dotnet-quality: 'preview'
+
       - name: Install Python dependencies
-        run: python -m pip install --upgrade pip cryptography Pillow numpy lz4 UnityPy tpk-ar
+        run: python -m pip install --upgrade pip Pillow numpy lz4 UnityPy tpk-ar
 
       - name: Run Radical web-builder tests
         working-directory: radical
         run: |
           python -I -B -m unittest discover -v -s tools/web-builder/tests
-          node --check tools/web-builder/zip_stream.js
-          node --check tools/web-builder/worker_helpers.js
-          node --check tools/web-builder/base_crypto.js
+          for f in zip_stream.js worker_helpers.js wasi_vfs.js relpack.js fself.js aot_tar.js aot_compile.js aot_pool.js aot_worker.js; do
+            node --check "tools/web-builder/$f"
+          done
 
       - name: Run MRB web-builder tests
         working-directory: mrb-radical
@@ -104,14 +71,29 @@ jobs:
           RADICAL_ROOT: ${{ github.workspace }}/radical
         run: |
           python -I -B tools/test_web_builder.py
-          python -I -m py_compile scripts/vita/build_web_base.py
-          node --check web/app.js
-          node --check web/install.js
+          python -I -m py_compile scripts/vita/stage_web.py scripts/vita/build_web_base.py
+          for f in web/app.js web/install.js web/worker.js web/aot_mrb_worker.js web/pyrun.js web/dxt.js web/vpk.js tools/web-aot/mrb_aot_wasm.mjs; do
+            node --check "$f"
+          done
           node --test tools/test_web_install.mjs
-          node --check web/worker.js
-          node --check web/pyrun.js
-          node --check web/dxt.js
-          node --check web/vpk.js
+
+      - name: Checkout pinned dn2cpp and apply Radical patch
+        run: |
+          set -euo pipefail
+          DN2CPP_REV=$(python3 -c "import re; print(re.search(r'DN2CPP_BASE\s*=\s*\"([0-9a-f]{40})\"', open('radical/tools/recovered/vita.py').read()).group(1))")
+          git clone https://github.com/takuma-komatsu/dn2cpp.git dn2cpp
+          git -C dn2cpp checkout "$DN2CPP_REV"
+          git -C dn2cpp apply "${{ github.workspace }}/radical/tools/dn2cpp-radical/dn2cpp-radical.patch"
+
+      - name: Publish MrbAotWasm (.NET 11 Browser WASM)
+        run: |
+          set -euo pipefail
+          dotnet workload install wasm-tools --skip-manifest-update || dotnet workload install wasm-tools
+          dotnet publish mrb-radical/tools/web-aot/MrbAotWasm.csproj \
+            -c Release \
+            -o "${{ github.workspace }}/mrb-aot-wasm" \
+            -p:RadicalRoot="${{ github.workspace }}/radical" \
+            -p:Dn2CppRoot="${{ github.workspace }}/dn2cpp"
 
       - name: Assemble clean static UI site
         working-directory: mrb-radical
@@ -122,41 +104,84 @@ jobs:
             --assemble-site "${{ github.workspace }}/site" \
             --radical "${{ github.workspace }}/radical"
 
-      - name: Fetch and verify encrypted dn2cpp web/base/ from GitHub Release
+      - name: Download and verify open-source Radical AOT toolchain
         if: github.event_name != 'pull_request'
         env:
           GH_TOKEN: ${{ github.token }}
-          REPO: ${{ github.repository }}
-          GOG_TAG: ${{ inputs.gog_release_tag }}
-          INPUT_TAG: ${{ inputs.base_release_tag }}
+        run: |
+          set -euo pipefail
+          mkdir -p "${{ github.workspace }}/aot-toolchain"
+          REPO=$(python3 -c "import json; print(json.load(open('mrb-radical/web/aot-toolchain.json'))['repo'])")
+          TAG=$(python3 -c "import json; print(json.load(open('mrb-radical/web/aot-toolchain.json'))['tag'])")
+          gh release download "$TAG" --repo "$REPO" \
+            --pattern 'llvm.wasm.gz' \
+            --pattern 'vita-elf-create.wasm' \
+            --pattern 'headers.tar.gz' \
+            --pattern 'sdk-2d.tar.gz' \
+            --pattern 'bcl-win-11.tar.gz' \
+            --dir "${{ github.workspace }}/aot-toolchain"
+
+      - name: Cache Unity 6000.3.23f1 player modules
+        if: github.event_name != 'pull_request'
+        uses: actions/cache@v4
+        with:
+          path: unity-runtime
+          key: mrb-unity-6000.3.23f1-${{ hashFiles('mrb-radical/tools/upgrade/convert/runtime.py') }}
+
+      - name: Fetch Unity 6000.3.23f1 player modules & netstandard 2.1 facades
+        if: github.event_name != 'pull_request'
+        run: |
+          set -euo pipefail
+          # Ensure NETStandard.Library.Ref 2.1.0 facades are available for runtime.py
+          mkdir -p "${{ github.workspace }}/unity-runtime/netstandard"
+          if [ ! -f "${{ github.workspace }}/unity-runtime/Managed/UnityEngine.CoreModule.dll" ]; then
+            cat > "${{ github.workspace }}/ns_restore.csproj" <<'EOF'
+          <Project Sdk="Microsoft.NET.Sdk">
+            <PropertyGroup><TargetFramework>netstandard2.1</TargetFramework></PropertyGroup>
+            <ItemGroup><PackageReference Include="NETStandard.Library.Ref" Version="2.1.0" /></ItemGroup>
+          </Project>
+          EOF
+            dotnet restore "${{ github.workspace }}/ns_restore.csproj"
+            NS_DIR=$(find "$HOME/.nuget/packages/netstandard.library.ref/2.1.0/ref/netstandard2.1" -maxdepth 0)
+            cp -a "$NS_DIR"/*.dll "${{ github.workspace }}/unity-runtime/netstandard/"
+            python3 - <<'PY'
+          import gzip, hashlib, io, sys
+          from pathlib import Path
+          sys.path.insert(0, 'mrb-radical/tools/upgrade/convert')
+          import runtime
+          out = Path('unity-runtime')
+          pkg = runtime.fetch('unity-windows-mono', out / 'downloads')
+          with open(pkg, 'rb') as f:
+              payload = gzip.GzipFile(fileobj=io.BufferedReader(runtime.xar_member(pkg, 'TargetSupport.pkg.tmp/Payload', f)))
+              for name, data in runtime.cpio_files(payload):
+                  if name.startswith(runtime.MODULES_DIR) and name.endswith('.dll') and '/' not in name[len(runtime.MODULES_DIR):]:
+                      runtime.write_if_changed(out / 'Managed' / name[len(runtime.MODULES_DIR):], data)
+          PY
+            rm -rf "${{ github.workspace }}/unity-runtime/downloads"
+          fi
+
+      - name: Generate Unity 6000.3.23f1 type-tree schema & stage open-source web/base/
+        if: github.event_name != 'pull_request'
+        working-directory: mrb-radical
+        env:
           RADICAL_ROOT: ${{ github.workspace }}/radical
         run: |
           set -euo pipefail
-          fetch_base() {
-            local store="$1" tag="$2" asset="$3" folder="$4"
-            if ! printf '%s' "$tag" | grep -Eq '^v[0-9]+\.[0-9]+\.[0-9]+$'; then
-              echo "::error::Invalid $store release tag"
-              exit 1
-            fi
-            gh api "repos/$REPO/releases/tags/$tag" --jq '.draft == false' | grep -qx true
-            gh release download "$tag" --repo "$REPO" \
-              --pattern "$asset" --pattern "$asset.sha256" --dir base-dl
-            python -I mrb-radical/scripts/vita/stage_web.py \
-              --verify-bundle "base-dl/$asset" --sha256-file "base-dl/$asset.sha256" \
-              --store "$store" --extract-to "site/web/$folder"
-          }
-          steam_tag="$INPUT_TAG"
-          if [ -z "$steam_tag" ]; then
-            steam_tag=$(tr -d '[:space:]' < mrb-radical/web/base-release.txt)
-          fi
-          gog_tag="$GOG_TAG"
-          if [ -z "$gog_tag" ]; then
-            gog_tag=$(tr -d '[:space:]' < mrb-radical/web/gog-release.txt)
-          fi
-          fetch_base steam "$steam_tag" mrb-web-base.tar.gz base
-          fetch_base gog "$gog_tag" mrb-web-base-gog.tar.gz base-gog
+          python -I "${{ github.workspace }}/radical/tools/typetrees/gen_schema.py" 6000.3.23f1 \
+            --out "${{ github.workspace }}/typetrees"
+          python -I scripts/vita/stage_web.py \
+            --stage-open-base "${{ github.workspace }}/site/web/base" \
+            --radical "${{ github.workspace }}/radical" \
+            --aot-toolchain "${{ github.workspace }}/aot-toolchain" \
+            --mrb-aot-wasm "${{ github.workspace }}/mrb-aot-wasm" \
+            --unity-runtime "${{ github.workspace }}/unity-runtime" \
+            --schemas "${{ github.workspace }}/typetrees"
+          python -I scripts/vita/stage_web.py \
+            --verify-base "${{ github.workspace }}/site/web/base" \
+            --radical "${{ github.workspace }}/radical"
 
       - uses: actions/upload-pages-artifact@v3
+        if: github.event_name != 'pull_request'
         with:
           path: site
 
@@ -164,7 +189,7 @@ jobs:
     if: >-
       !cancelled() && needs.build.result == 'success' &&
       ((github.event_name == 'push' && github.ref == 'refs/heads/main') ||
-      github.event_name == 'release' || github.event_name == 'workflow_dispatch')
+      github.event_name == 'workflow_dispatch')
     needs: build
     runs-on: ubuntu-latest
     permissions:

@@ -1,20 +1,21 @@
 # Layout after xob0t/t2d-radical and xob0t/rubinite-radical's scripts/vita/stage_web.py (MIT, (c) 2026 xob0t).
-"""Stages MRB's browser VPK builder (web/) with its provenance-verified, encrypted Vita base into work/web-site/
-(docs/web-builder.md).
+"""Stages Mother Russia Bleeds' 100% open-source, zero-encryption browser VPK builder (web/) into a static site.
 
-    RADICAL_ROOT=<radical> python -I scripts/vita/stage_web.py --staged <folder holding Mother Russia Bleeds_Data>
-        [--vpk work/radical/recovered-build/armv7-dn2cpp/vpk/radical_vita_game.vpk]
-        [--pack work/radical/pack] [--u2 work/u2] [--texture-pack work/textures/pack]
-        [--schemas <radical>/work/typetrees] [--game <Windows game folder>] [--out work/web-site]
-        [--store-images <folder>] [--trophies-cache <folder>] [--offline-trophies]
-        [--allow-stale-radical] [--serve PORT]
+Nothing from the player's game is ever hosted (encrypted or otherwise). Every file in `web/base/` is a
+SHA-256-verified open-source artifact (or Unity 6000.3.23f1 reference module fetched from Unity's public CDN):
+  - `param.sfo` & `radical-game.txt` (generated from `radical/pack.json`),
+  - `cg/` custom Cg shaders & `builtin-cg.json` (extracted from Radical's C++ shader tables),
+  - `first-use-hints.json` (zero-IP numeric preload table validated by `first_use_hints.validate_hints`),
+  - `typetrees/6000.3.23f1.bin` (Unity 6000.3.23f1 type-tree schema),
+  - `builds.json` (Steam 1390163 & GOG 2.4.0.6 install verification pins),
+  - `livearea.json` + `store/*` (SHA-256-pinned Steam store images),
+  - `trophies.json` + `trophy_icons.zip` (SHA-256-pinned trophy metadata & icons),
+  - `aot/` (`sources.tar.gz`, `unity-6000.tar.gz`, `bcl-win-11.tar.gz`, `headers.tar.gz`, `sdk.tar.gz`,
+    `llvm.wasm.gz`, `vita-elf-create.wasm`, and `mrb-aot-wasm/_framework/`).
 
-Nothing the game ships goes into the site readable: all game-derived files in web/base/ (eboot.bin, shader-cache.bin,
-plan.json, first-use.txt, layouts-5.3.json, layouts-6000.3.json, RuntimeInitializeOnLoads.json,
-ScriptingAssemblies.json, app.info) are encrypted with Radical's tools/web-builder/base_crypto.py under a key derived
-from the player's own shipped Managed/*.dll files (radical/steam-builds.json). The browser derives the same key
-from the player's local copy, converts the Unity 5.3 serialized files to Unity 6000.3 with U2's pure-Python converter,
-builds the Vita texture pack, composes LiveArea art and TROPHY.TRP, and streams MotherRussiaBleeds.vpk to disk.
+The browser verifies the player's Steam or GOG copy locally, converts Unity 5.3 -> 6000.3 data, encodes the Vita
+texture pack, builds `cg-jobs.bin`, LiveArea art, `TROPHY.TRP`, and compiles `eboot.bin` client-side in WebAssembly,
+then streams `MotherRussiaBleeds.vpk` directly to disk.
 """
 
 import argparse
@@ -30,7 +31,6 @@ import re
 import secrets
 import shutil
 import stat
-import struct
 import subprocess
 import sys
 import tarfile
@@ -52,40 +52,82 @@ import mrb_trophies  # noqa: E402
 import paths as mrb_paths  # noqa: E402
 
 DEFAULT_OUT = REPO / "work" / "web-site"
-DEFAULT_BUNDLE = REPO / "work" / "web-base" / "mrb-web-base.tar.gz"
 STEAM_BUILDS_PATH = REPO / "radical" / "steam-builds.json"
 GOG_BUILDS_PATH = REPO / "radical" / "gog-builds.json"
+AOT_TOOLCHAIN_JSON = REPO / "web" / "aot-toolchain.json"
+PACK_JSON = REPO / "radical" / "pack.json"
 ASSEMBLY = f"{mrb_paths.DATA_DIR_NAME}/Managed/Assembly-CSharp.dll"
 LIVEAREA_JSON = REPO / "radical" / "livearea.json"
-FIRST_USE_PATH = REPO / "radical" / "vita" / "radical-first-use.txt"
+FIRST_USE_HINTS_PATH = REPO / "radical" / "vita" / "first-use-hints.json"
 SCHEMAS = ("6000.3.23f1",)
-HEX32_RE = re.compile(r"^[0-9a-f]{32}$")
 HEX64_RE = re.compile(r"^[0-9a-f]{64}$")
-RWEB_HEADER = struct.Struct("<4sB3xIQ16s")
-RWEB_MAGIC = b"RWEB"
-RWEB_VERSION = 1
-RWEB_TAG = 16
-RWEB_MAX_CHUNK = 64 << 20
 SITE_MARKERS = ("index.html", ".nojekyll", "web/index.html", "web/py/files.json")
 BASE_MARKERS = ("base-manifest.json",)
-STREAM_SUFFIXES = (".ress", ".resource")
 STORE_DIR = "store"
-REQUIRED_PLAIN_BASE_FILES = (
+
+# Exact Unity 6000.3.23f1 player modules needed by MrbUpgrade.Rewriter + RadicalDn2Cpp.
+UNITY_6000_MODULES = (
+    "UnityEngine.AnimationModule.dll",
+    "UnityEngine.AudioModule.dll",
+    "UnityEngine.CoreModule.dll",
+    "UnityEngine.IMGUIModule.dll",
+    "UnityEngine.InputLegacyModule.dll",
+    "UnityEngine.ParticleSystemModule.dll",
+    "UnityEngine.Physics2DModule.dll",
+    "UnityEngine.PhysicsModule.dll",
+    "UnityEngine.ScreenCaptureModule.dll",
+    "UnityEngine.SharedInternalsModule.dll",
+    "UnityEngine.TextCoreFontEngineModule.dll",
+    "UnityEngine.TextCoreTextEngineModule.dll",
+    "UnityEngine.TextRenderingModule.dll",
+    "UnityEngine.UIModule.dll",
+    "UnityEngine.VideoModule.dll",
+    "UnityEngine.dll",
+)
+NETSTANDARD_FACADES = (
+    "System.Core.dll",
+    "System.Runtime.dll",
+    "System.Xml.Linq.dll",
+    "System.Xml.dll",
+    "System.dll",
+    "mscorlib.dll",
+    "netstandard.dll",
+)
+
+REQUIRED_BASE_FILES = (
     "param.sfo",
     "radical-game.txt",
     "version.txt",
+    "builds.json",
     "cg/cg-programs.txt",
     "builtin-cg.json",
     "first-use-hints.json",
     "typetrees/6000.3.23f1.bin",
     "livearea.json",
-    "steam-builds.json",
     "trophies.json",
     "trophy_icons.zip",
+    "aot/sources.tar.gz",
+    "aot/unity-6000.tar.gz",
+    "aot/bcl-win-11.tar.gz",
+    "aot/headers.tar.gz",
+    "aot/sdk.tar.gz",
+    "aot/llvm.wasm.gz",
+    "aot/vita-elf-create.wasm",
 )
-REQUIRED_ENCRYPTED_BASE_FILES = (
+
+FORBIDDEN_BASE_FILES = frozenset((
     "eboot.bin",
-)
+    "eboot.bin.enc",
+    "plan.json",
+    "first-use.txt",
+    "layouts-5.3.json",
+    "layouts-6000.3.json",
+    "runtimeinitializeonloads.json",
+    "scriptingassemblies.json",
+    "app.info",
+    "cg-jobs.bin",
+    "shader-cache.bin",
+))
 
 # Python modules copied into web/py/ (site relative path -> this repo's path).
 PORT_PY = {
@@ -113,14 +155,34 @@ RADICAL_PY = {
     "livearea.py": "tools/web-builder/livearea.py",
     "trp.py": "tools/web-builder/trp.py",
     "cg_jobs.py": "tools/web-builder/cg_jobs.py",
+    "unityfs.py": "tools/recovered/unityfs.py",
+    "engine_classes.py": "tools/recovered/engine_classes.py",
+    "persistent_calls.py": "tools/recovered/persistent_calls.py",
 }
-RADICAL_JS = ("zip_stream.js", "worker_helpers.js", "base_crypto.js")
-WEB_FILES = ("index.html", "style.css", "favicon.svg", "favicon-rec.svg", "app.js", "install.js", "worker.js", "pyrun.js", "vpk.js", "dxt.js")
-ENCRYPTED = (
-    "eboot.bin",
-    "shader-cache.bin",
+RADICAL_JS = (
+    "zip_stream.js",
+    "worker_helpers.js",
+    "wasi_vfs.js",
+    "relpack.js",
+    "fself.js",
+    "aot_tar.js",
+    "aot_compile.js",
+    "aot_pool.js",
+    "aot_worker.js",
 )
-ENCRYPTED_DIRS = ("shader-cache/",)
+WEB_FILES = (
+    "index.html",
+    "style.css",
+    "favicon.svg",
+    "favicon-rec.svg",
+    "app.js",
+    "install.js",
+    "worker.js",
+    "aot_mrb_worker.js",
+    "pyrun.js",
+    "vpk.js",
+    "dxt.js",
+)
 PY_PACKAGES = ("UnityPy", "tpk_ar")
 
 
@@ -152,65 +214,76 @@ class StoreImagesChanged(SystemExit):
 def load_builds(path: Path = STEAM_BUILDS_PATH) -> dict:
     doc = json.loads(Path(path).read_text(encoding="utf-8"))
     if not isinstance(doc, dict) or doc.get("format") != 1:
-        raise SystemExit(f"{path}: malformed steam-builds.json")
+        raise SystemExit(f"{path}: malformed builds json")
     builds = doc.get("builds")
     if not isinstance(builds, list) or not builds:
-        raise SystemExit(f"{path}: steam-builds.json has no builds")
-    keys = doc.get("key_files")
-    if not isinstance(keys, list) or not keys or not all(isinstance(k, str) and k for k in keys):
-        raise SystemExit(f"{path}: key_files must be a non-empty list of paths")
-    if not any(k.endswith("/Assembly-CSharp.dll") for k in keys):
-        raise SystemExit(f"{path}: key_files must include Assembly-CSharp.dll")
+        raise SystemExit(f"{path}: builds json has no builds")
     for b in builds:
         if not isinstance(b, dict) or not isinstance(b.get("name"), str) or not b["name"]:
-            raise SystemExit(f"{path}: malformed build entry in steam-builds.json")
+            raise SystemExit(f"{path}: malformed build entry")
         files = b.get("files")
         if not isinstance(files, dict) or not files:
             raise SystemExit(f"{path}: build {b['name']!r} has an empty files map")
         for rel, sha in files.items():
             if not isinstance(rel, str) or not rel or not isinstance(sha, str) or not HEX64_RE.fullmatch(sha):
                 raise SystemExit(f"{path}: build {b['name']!r} has malformed pin for {rel!r}")
-        missing_keys = [k for k in keys if k not in files]
-        if missing_keys:
-            raise SystemExit(f"{path}: build {b['name']!r} is missing key_files pins: {missing_keys}")
+        if ASSEMBLY not in files:
+            raise SystemExit(f"{path}: build {b['name']!r} is missing {ASSEMBLY} pin")
     return doc
 
 
-def install_pins(game: Path) -> Path:
-    """Select a pin set by assembly. The full install is still checked before staging."""
-    assembly = game / ASSEMBLY
-    if assembly.is_file():
-        digest = sha256_file(assembly)
-        for pins in (STEAM_BUILDS_PATH, GOG_BUILDS_PATH):
-            if digest == load_builds(pins)["builds"][-1]["files"][ASSEMBLY]:
-                return pins
-    raise SystemExit(f"{assembly} is missing or does not match a supported Steam or GOG build")
+def combined_builds_doc() -> dict:
+    """Combines Steam and GOG install pin lists into one unified builds document."""
+    builds = []
+    for p in (STEAM_BUILDS_PATH, GOG_BUILDS_PATH):
+        doc = load_builds(p)
+        builds.extend(doc["builds"])
+    return {"format": 1, "builds": builds}
+
+
+def load_aot_toolchain_pin(path: Path | None = None) -> dict:
+    pin_path = AOT_TOOLCHAIN_JSON if path is None else Path(path)
+    doc = json.loads(pin_path.read_text(encoding="utf-8"))
+    if not isinstance(doc, dict) or doc.get("format") != 1:
+        raise ValueError(f"{pin_path}: malformed aot-toolchain.json")
+    artifacts = doc.get("artifacts")
+    if not isinstance(artifacts, dict):
+        raise ValueError(f"{pin_path}: missing artifacts")
+    for req in ("llvm.wasm.gz", "vita-elf-create.wasm", "headers.tar.gz", "sdk.tar.gz", "bcl-win-11.tar.gz"):
+        spec = artifacts.get(req)
+        if not isinstance(spec, dict) or not _is_nonneg_int(spec.get("size")) or not HEX64_RE.fullmatch(str(spec.get("sha256", ""))):
+            raise ValueError(f"{pin_path}: invalid pin for {req}")
+    return doc
 
 
 def verify_install(game_dir: Path, builds_doc: dict | None = None) -> str:
-    """Verify every pin of the selected store build."""
-    if builds_doc is None:
-        doc = load_builds(install_pins(game_dir))
-    else:
-        doc = builds_doc
-        if not isinstance(doc, dict) or doc.get("format") != 1 or not isinstance(doc.get("builds"), list) or not doc["builds"]:
-            raise SystemExit("malformed steam-builds document")
-        keys = doc.get("key_files")
-        if not isinstance(keys, list) or not keys or not any(isinstance(k, str) and k.endswith("/Assembly-CSharp.dll") for k in keys):
-            raise SystemExit("steam-builds document has invalid key_files")
-    newest = doc["builds"][-1]
-    expected = newest.get("files") if isinstance(newest, dict) else None
-    if not isinstance(expected, dict) or not expected:
-        raise SystemExit("steam-builds newest build has an empty files map")
-    for k in doc["key_files"]:
-        if k not in expected:
-            raise SystemExit(f"steam-builds newest build is missing key_file pin {k!r}")
-    for rel, sha in expected.items():
-        if not isinstance(rel, str) or not rel or not isinstance(sha, str) or not HEX64_RE.fullmatch(sha):
-            raise SystemExit(f"steam-builds newest build has malformed pin for {rel!r}")
+    """Verifies a local Windows MRB game directory against Steam/GOG install pins."""
+    doc = combined_builds_doc() if builds_doc is None else builds_doc
+    if not isinstance(doc, dict) or doc.get("format") != 1 or not isinstance(doc.get("builds"), list) or not doc["builds"]:
+        raise SystemExit("malformed builds document")
     game = Path(game_dir)
+    asm = game / ASSEMBLY
+    if not asm.is_file():
+        raise SystemExit(f"{asm} is missing")
+    asm_sha = sha256_file(asm)
+    matched = None
+    for b in doc["builds"]:
+        if not isinstance(b, dict) or not isinstance(b.get("name"), str) or not b["name"]:
+            raise SystemExit("malformed build entry in builds document")
+        expected = b.get("files")
+        if not isinstance(expected, dict) or not expected:
+            raise SystemExit(f"build {b['name']!r} has an empty files map")
+        for rel, sha in expected.items():
+            if not isinstance(rel, str) or not rel or not isinstance(sha, str) or not HEX64_RE.fullmatch(sha):
+                raise SystemExit(f"build {b['name']!r} has malformed pin for {rel!r}")
+        if ASSEMBLY not in expected:
+            raise SystemExit(f"build {b['name']!r} is missing {ASSEMBLY} pin")
+        if expected[ASSEMBLY] == asm_sha:
+            matched = b
+    if matched is None:
+        raise SystemExit(f"{asm} does not match any supported Steam or GOG build")
     mismatches = []
-    for rel, want in sorted(expected.items()):
+    for rel, want in sorted(matched["files"].items()):
         p = game / rel
         if not p.is_file():
             mismatches.append(f"{rel}: missing")
@@ -220,14 +293,9 @@ def verify_install(game_dir: Path, builds_doc: dict | None = None) -> str:
                 mismatches.append(f"{rel}: sha256 {got} != expected {want}")
     if mismatches:
         raise SystemExit(
-            f"Game install {game} does not match pinned {newest['name']}:\n  " + "\n  ".join(mismatches)
+            f"Game install {game} does not match pinned {matched['name']}:\n  " + "\n  ".join(mismatches)
         )
-    return newest["name"]
-
-
-def key_files(builds_path: Path = STEAM_BUILDS_PATH) -> list[str]:
-    doc = load_builds(builds_path)
-    return sorted(doc["key_files"])
+    return matched["name"]
 
 
 def store_images(livearea_json: Path, from_dir=None, cache_dir=None, opener=None, log=print) -> dict[str, bytes]:
@@ -318,39 +386,84 @@ def python_bundle() -> tuple[bytes, dict]:
     return buf.getvalue(), versions
 
 
-def encrypt_base(base: Path, manifest: dict, game_dir: Path, base_crypto,
-                 builds_path: Path = STEAM_BUILDS_PATH) -> list[str]:
-    """Encrypts all game-derived files in `base/` under the key derived from `game_dir`'s pinned Managed DLLs."""
-    files = key_files(builds_path)
-    master, check = base_crypto.derive_key_from_files(game_dir, files)
-    encrypted_lower = {p.lower() for p in ENCRYPTED}
-    paths = [
-        e["path"] for e in manifest["files"]
-        if e["path"].lower() in encrypted_lower or e["path"].lower().startswith("shader-cache")
-    ]
-    paths_lower = {p.lower() for p in paths}
-    required_encrypted = REQUIRED_ENCRYPTED_BASE_FILES
-    for must in required_encrypted:
-        if must.lower() not in paths_lower:
-            raise SystemExit(f"the base has no {must} to encrypt")
-    plain = {p: sha256_file(base / p) for p in paths}
-    base_crypto.encrypt_base(base, manifest, paths, master, check, files)
-    for p in paths:
-        if (base / p).exists() or sha256_bytes(base_crypto.decrypt_base_file(base, manifest, p, master)) != plain[p]:
-            raise SystemExit(f"base/{p}: the encrypted copy didn't verify")
-    return paths
+def _make_deterministic_tar_gz_bytes(entries: dict[str, bytes]) -> bytes:
+    """Packs `{rel_path: bytes}` into a deterministic gzipped POSIX PAX tar archive."""
+    tar_buf = io.BytesIO()
+    with tarfile.open(fileobj=tar_buf, mode="w", format=tarfile.PAX_FORMAT) as tf:
+        for rel in sorted(entries):
+            if not _is_safe_rel_path(rel):
+                raise ValueError(f"unsafe tar entry path: {rel!r}")
+            payload = entries[rel]
+            ti = tarfile.TarInfo(name=rel)
+            ti.size = len(payload)
+            ti.mtime = 0
+            ti.mode = 0o644
+            ti.uid = 0
+            ti.gid = 0
+            ti.uname = ""
+            ti.gname = ""
+            tf.addfile(ti, io.BytesIO(payload))
+    gz_buf = io.BytesIO()
+    with gzip.GzipFile(filename="", mode="wb", fileobj=gz_buf, mtime=0) as gz:
+        gz.write(tar_buf.getvalue())
+    return gz_buf.getvalue()
 
 
-def _populate_static_site(tmp: Path, radical: Path, bundle: bytes, versions: dict, *, local_pins=None):
+def pack_mrb_aot_sources(repo_root: Path = REPO) -> bytes:
+    """Packs MRB's open-source C# compat/diag sources and retarget JSON tables into a deterministic tar.gz."""
+    root = Path(repo_root)
+    entries: dict[str, bytes] = {}
+    for name in ("retarget.json", "retarget-u2.json"):
+        p = root / "tools" / "upgrade" / "code" / name
+        if not p.is_file():
+            raise FileNotFoundError(f"missing {p}")
+        entries[f"tables/{name}"] = p.read_bytes()
+    groups = (
+        ("upgrade-compat", root / "tools" / "upgrade" / "compat"),
+        ("diag", root / "tools" / "diag"),
+        ("compat", root / "radical" / "compat"),
+    )
+    for prefix, folder in groups:
+        cs_files = sorted(folder.glob("*.cs"))
+        if not cs_files:
+            raise FileNotFoundError(f"no .cs source files in {folder}")
+        for p in cs_files:
+            entries[f"{prefix}/{p.name}"] = p.read_bytes()
+    return _make_deterministic_tar_gz_bytes(entries)
+
+
+def pack_unity_6000_bundle(unity_runtime_dir: Path) -> bytes:
+    """Packs the 16 Unity 6000.3.23f1 player modules + 7 netstandard 2.1 facades into a deterministic tar.gz."""
+    root = Path(unity_runtime_dir)
+    entries: dict[str, bytes] = {}
+    managed_dir = root / "Managed"
+    for name in UNITY_6000_MODULES:
+        p = managed_dir / name
+        if not p.is_file():
+            raise FileNotFoundError(f"missing Unity 6000.3 module {p}")
+        entries[f"unity-6000/{name}"] = p.read_bytes()
+    ns_dir = root / "netstandard"
+    for name in NETSTANDARD_FACADES:
+        p = ns_dir / name
+        if not p.is_file():
+            raise FileNotFoundError(f"missing netstandard facade {p}")
+        entries[f"netstandard/{name}"] = p.read_bytes()
+    return _make_deterministic_tar_gz_bytes(entries)
+
+
+def _populate_static_site(tmp: Path, radical: Path, bundle: bytes, versions: dict):
     """Writes web/, web/py/ (with packages.zip + files.json), index.html, and .nojekyll into `tmp`."""
     web = tmp / "web"
     web.mkdir(parents=True, exist_ok=True)
-    # Local staging serves one release under base/. Pages installs both independently verified bundles.
-    pins = {"base": local_pins} if local_pins else {"base": STEAM_BUILDS_PATH, "base-gog": GOG_BUILDS_PATH}
-    routes = {load_builds(path)["builds"][-1]["files"][ASSEMBLY]: folder for folder, path in pins.items()}
+    # Unified open-source base/ serves both Steam and GOG builds (eboot.bin is compiled client-side).
+    routes = {
+        load_builds(path)["builds"][-1]["files"][ASSEMBLY]: "base"
+        for path in (STEAM_BUILDS_PATH, GOG_BUILDS_PATH)
+    }
     (web / "builds.json").write_text(json.dumps(routes, indent=2) + "\n", encoding="utf-8")
     for name in WEB_FILES:
         shutil.copy2(REPO / "web" / name, web / name)
+    shutil.copy2(REPO / "tools" / "web-aot" / "mrb_aot_wasm.mjs", web / "mrb_aot_wasm.mjs")
     for name in RADICAL_JS:
         shutil.copy2(radical / "tools" / "web-builder" / name, web / name)
 
@@ -387,11 +500,11 @@ def _is_nonneg_int(val) -> bool:
     return isinstance(val, int) and not isinstance(val, bool) and val >= 0
 
 
-def _is_allowed_plain_base_path(rel: str) -> bool:
-    """Explicit plaintext allowlist for `web/base/`: everything else must be encrypted."""
-    if rel in REQUIRED_PLAIN_BASE_FILES:
+def _is_allowed_base_path(rel: str) -> bool:
+    """Explicit open-source allowlist for `web/base/`."""
+    if rel in REQUIRED_BASE_FILES:
         return True
-    if rel.startswith("cg/") or rel.startswith("typetrees/"):
+    if rel.startswith("cg/") or rel.startswith("typetrees/") or rel.startswith("aot/"):
         return True
     if rel.startswith(f"{STORE_DIR}/") and "/" not in rel[len(STORE_DIR) + 1:]:
         return True
@@ -460,30 +573,8 @@ def _replace_dir_atomically(src_dir: Path, dst_dir: Path):
         shutil.rmtree(backup, ignore_errors=True)
 
 
-def _validate_rweb_file(path: Path, rel: str, expected_plain_size: int, expected_enc_size: int):
-    """Verifies a served `.enc` file matches Radical's RWEB v1 header and exact chunk-authenticated length."""
-    if expected_enc_size < RWEB_HEADER.size + RWEB_TAG:
-        raise ValueError(f"{path}: encrypted size {expected_enc_size} too small for RWEB v1")
-    with open(path, "rb") as fh:
-        hdr = fh.read(RWEB_HEADER.size)
-    if len(hdr) != RWEB_HEADER.size:
-        raise ValueError(f"{path}: truncated RWEB header")
-    magic, version, chunk_size, plain_size, _salt = RWEB_HEADER.unpack(hdr)
-    if magic != RWEB_MAGIC or version != RWEB_VERSION or hdr[5:8] != b"\x00\x00\x00":
-        raise ValueError(f"{path}: not a valid RWEB v{RWEB_VERSION} encrypted file for {rel!r}")
-    if not 1 <= chunk_size <= RWEB_MAX_CHUNK:
-        raise ValueError(f"{path}: RWEB chunk size {chunk_size} out of range for {rel!r}")
-    if plain_size != expected_plain_size:
-        raise ValueError(f"{path}: RWEB plaintext size {plain_size} != manifest {expected_plain_size} for {rel!r}")
-    chunks = max(1, -(-plain_size // chunk_size))
-    want_enc = RWEB_HEADER.size + plain_size + chunks * RWEB_TAG
-    if expected_enc_size != want_enc:
-        raise ValueError(f"{path}: encrypted size {expected_enc_size} != RWEB expected {want_enc} for {rel!r}")
-
-
-def validate_base_dir(base_dir: Path, *, allow_stale_radical: bool = False, for_release: bool = False,
-                      radical_root: Path | None = None) -> dict:
-    """Validates an encrypted MRB `web/base/` directory against `base-manifest.json`, browser and security invariants."""
+def validate_base_dir(base_dir: Path, *, radical_root: Path | None = None) -> dict:
+    """Validates a 100% open-source format 3 MRB `web/base/` directory against `base-manifest.json`."""
     base = Path(base_dir)
     if _is_link_or_reparse(base) or not base.is_dir():
         raise ValueError(f"{base}: web base must be a real directory")
@@ -493,59 +584,33 @@ def validate_base_dir(base_dir: Path, *, allow_stale_radical: bool = False, for_
     manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
     if not isinstance(manifest, dict):
         raise ValueError(f"{manifest_path}: manifest must be a JSON object")
-    if manifest.get("format") != 2:
-        raise ValueError(f"{manifest_path}: expected encrypted format 2, got {manifest.get('format')!r}")
+    if manifest.get("format") != 3 or manifest.get("aot_mode") != "browser":
+        raise ValueError(
+            f"{manifest_path}: expected format 3 browser-AOT base, got format={manifest.get('format')!r}, "
+            f"aot_mode={manifest.get('aot_mode')!r}"
+        )
+    if manifest.get("encryption") is not None:
+        raise ValueError(f"{manifest_path}: format 3 open-source base must not declare encryption")
     if manifest.get("title_id") != "MRBR00001":
         raise ValueError(f"{manifest_path}: expected title_id 'MRBR00001', got {manifest.get('title_id')!r}")
     if manifest.get("aot_backend") != "dn2cpp" or manifest.get("layout") != "app0":
         raise ValueError(
             f"{manifest_path}: expected dn2cpp/app0 base, got {manifest.get('aot_backend')!r}/{manifest.get('layout')!r}"
         )
-    build_name = manifest.get("build")
-    if not isinstance(build_name, str) or not build_name.strip():
-        raise ValueError(f"{manifest_path}: missing or empty build identity")
-    prov = manifest.get("provenance")
-    if not isinstance(prov, dict):
-        raise ValueError(f"{manifest_path}: missing provenance metadata")
-    vpk_sha = prov.get("vpk_sha256")
-    rad_src = prov.get("radical_sources")
-    if not isinstance(vpk_sha, str) or not HEX64_RE.fullmatch(vpk_sha):
-        raise ValueError(f"{manifest_path}: invalid provenance.vpk_sha256")
-    if not isinstance(rad_src, str) or not rad_src.strip():
-        raise ValueError(f"{manifest_path}: invalid provenance.radical_sources")
-    web_meta = manifest.get("web")
-    if not allow_stale_radical and isinstance(web_meta, dict) and web_meta.get("stale_radical"):
-        raise ValueError(f"{manifest_path}: refusing base built with stale Radical sources")
-
-    enc_meta = manifest.get("encryption")
-    if not isinstance(enc_meta, dict):
-        raise ValueError(f"{manifest_path}: missing encryption metadata")
-    if enc_meta.get("format") != 1 or enc_meta.get("cipher") != "AES-256-GCM" or enc_meta.get("kdf") != "HKDF-SHA-256":
-        raise ValueError(f"{manifest_path}: unsupported encryption parameters")
-    kfiles = enc_meta.get("key_files")
-    if not isinstance(kfiles, list) or not kfiles or not all(isinstance(k, str) and _is_safe_rel_path(k) for k in kfiles):
-        raise ValueError(f"{manifest_path}: invalid encryption.key_files")
-    if not any(k.endswith("/Assembly-CSharp.dll") for k in kfiles):
-        raise ValueError(f"{manifest_path}: encryption.key_files must include Assembly-CSharp.dll")
-    kcheck = enc_meta.get("key_check")
-    if not isinstance(kcheck, str) or not HEX32_RE.fullmatch(kcheck):
-        raise ValueError(f"{manifest_path}: invalid encryption.key_check")
 
     files_list = manifest.get("files")
     if not isinstance(files_list, list) or not files_list:
         raise ValueError(f"{manifest_path}: files list must be non-empty")
 
-    required_enc_lower = {p.lower() for p in REQUIRED_ENCRYPTED_BASE_FILES}
     seen_logical = set()
     seen_logical_lower = set()
-    served_by_lower = {}
     served_specs = {}
-    encrypted_logical = set()
-    encrypted_served = {}
 
     for entry in files_list:
         if not isinstance(entry, dict):
             raise ValueError(f"{manifest_path}: malformed file entry")
+        if entry.get("encrypted") is not None:
+            raise ValueError(f"{manifest_path}: encrypted entries are forbidden in format 3 base")
         rel = entry.get("path")
         size = entry.get("size")
         sha = entry.get("sha256")
@@ -556,59 +621,21 @@ def validate_base_dir(base_dir: Path, *, allow_stale_radical: bool = False, for_
         low = rel.lower()
         if low == "base-manifest.json":
             raise ValueError(f"{manifest_path}: base-manifest.json must not list itself")
-        if low.startswith("il2cpp_data/"):
-            raise ValueError(f"{manifest_path}: dn2cpp base must not contain {rel!r}")
+        if low.endswith(".enc") or low.startswith("il2cpp_data/") or low.startswith("shader-cache") or low in FORBIDDEN_BASE_FILES:
+            raise ValueError(f"{manifest_path}: forbidden game-derived or encrypted entry {rel!r}")
+        if not _is_allowed_base_path(rel):
+            raise ValueError(f"{manifest_path}: unlisted path {rel!r} not in open-source base allowlist")
         if low in seen_logical_lower:
             raise ValueError(f"{manifest_path}: duplicate manifest path {rel!r}")
         seen_logical.add(rel)
         seen_logical_lower.add(low)
+        served_specs[rel] = (size, sha)
 
-        must_encrypt = low in required_enc_lower or low == "cg-jobs.bin" or low.startswith("shader-cache")
-        enc = entry.get("encrypted")
-        if enc is not None:
-            if low.startswith("shader-cache"):
-                if for_release:
-                    raise ValueError(
-                        "Precompiled shaders are for local builds only. Rebuild with --first-launch-shaders."
-                    )
-            elif low not in required_enc_lower:
-                raise ValueError(
-                    f"{manifest_path}: unexpected encrypted entry {rel!r}; only "
-                    f"{', '.join(REQUIRED_ENCRYPTED_BASE_FILES)} may be encrypted"
-                )
-            if not isinstance(enc, dict):
-                raise ValueError(f"{manifest_path}: malformed encrypted metadata for {rel!r}")
-            enc_rel = enc.get("path")
-            enc_size = enc.get("size")
-            enc_sha = enc.get("sha256")
-            if not _is_safe_rel_path(enc_rel) or enc_rel.lower() == "base-manifest.json":
-                raise ValueError(f"{manifest_path}: unsafe encrypted path {enc_rel!r} for {rel!r}")
-            if enc_rel != f"{rel}.enc":
-                raise ValueError(f"{manifest_path}: encrypted path {enc_rel!r} must be {rel + '.enc'!r}")
-            if enc_rel.lower().startswith("il2cpp_data/"):
-                raise ValueError(f"{manifest_path}: dn2cpp base must not contain {enc_rel!r}")
-            if not _is_nonneg_int(enc_size) or enc_size < RWEB_HEADER.size + RWEB_TAG or not isinstance(enc_sha, str) or not HEX64_RE.fullmatch(enc_sha):
-                raise ValueError(f"{manifest_path}: invalid encrypted size/sha256 for {rel!r}")
-            encrypted_logical.add(rel)
-            encrypted_served[enc_rel] = (rel, size, enc_size)
-            served_rel, served_size, served_sha = enc_rel, enc_size, enc_sha
-        else:
-            if must_encrypt or not _is_allowed_plain_base_path(rel):
-                raise ValueError(f"{manifest_path}: {rel!r} must be encrypted in base")
-            served_rel, served_size, served_sha = rel, size, sha
-
-        served_low = served_rel.lower()
-        if served_low in served_by_lower:
-            raise ValueError(f"{manifest_path}: duplicate served path {served_rel!r}")
-        served_by_lower[served_low] = served_rel
-        served_specs[served_rel] = (served_size, served_sha)
-
-    missing_enc = sorted(p for p in REQUIRED_ENCRYPTED_BASE_FILES if p not in encrypted_logical)
-    if missing_enc:
-        raise ValueError(f"{manifest_path}: missing required encrypted base files: {', '.join(missing_enc)}")
-    missing_plain = sorted(p for p in REQUIRED_PLAIN_BASE_FILES if p not in seen_logical)
-    if missing_plain:
-        raise ValueError(f"{manifest_path}: missing required base files: {', '.join(missing_plain)}")
+    missing = sorted(p for p in REQUIRED_BASE_FILES if p not in seen_logical)
+    if missing:
+        raise ValueError(f"{manifest_path}: missing required base files: {', '.join(missing)}")
+    if not any(p.startswith("aot/mrb-aot-wasm/_framework/") for p in seen_logical):
+        raise ValueError(f"{manifest_path}: missing aot/mrb-aot-wasm/_framework/ runtime files")
 
     actual_files = set()
     actual_lower = set()
@@ -645,38 +672,39 @@ def validate_base_dir(base_dir: Path, *, allow_stale_radical: bool = False, for_
         got_sha = _file_sha256(p)
         if got_sha != want_sha:
             raise ValueError(f"{p}: sha256 {got_sha} != manifest {want_sha}")
-        if rel in encrypted_served:
-            logical_rel, plain_size, enc_size = encrypted_served[rel]
-            _validate_rweb_file(p, logical_rel, plain_size, enc_size)
 
-    # Validate plain zero-IP first-use hints (zero game scene/asset names) and builtin-cg.json.
-    sys.path.insert(0, str(REPO / "tools" / "upgrade" / "convert"))
+    # Validate param.sfo, zero-IP first-use-hints.json, builtin-cg.json, builds.json, LiveArea, and trophies.
+    rad = Path(radical_root).resolve() if radical_root else locate.radical(needs=("web_builder",), exe=False)
+    for extra_dir in (str(rad / "tools" / "web-builder"), str(rad / "tools" / "recovered"), str(REPO / "tools" / "upgrade" / "convert")):
+        if extra_dir not in sys.path:
+            sys.path.insert(0, extra_dir)
+
+    import cg_jobs as rad_cg_jobs
+    import export_base as rad_export_base
     import first_use_hints as fu_hints
+
+    sfo_tid = rad_export_base.read_sfo_title_id((base / "param.sfo").read_bytes())
+    if sfo_tid != "MRBR00001":
+        raise ValueError(f"{base / 'param.sfo'}: TITLE_ID {sfo_tid!r} != 'MRBR00001'")
+
     try:
         fu_hints.validate_hints(json.loads((base / "first-use-hints.json").read_text(encoding="utf-8")))
     except (OSError, ValueError, json.JSONDecodeError) as exc:
         raise ValueError(f"{base / 'first-use-hints.json'}: invalid first-use hints ({exc})") from None
+
     try:
-        rad = Path(radical_root).resolve() if radical_root else locate.radical(needs=("web_builder",), exe=False)
-        wb_dir = str(rad / "tools" / "web-builder")
-        if wb_dir not in sys.path:
-            sys.path.insert(0, wb_dir)
-        import cg_jobs as rad_cg_jobs
         builtin_cg_doc = rad_cg_jobs.load_builtin_cg(base / "builtin-cg.json")
         if not builtin_cg_doc.programs:
             raise ValueError("missing built-in Cg programs list")
     except (OSError, ValueError, KeyError, TypeError, json.JSONDecodeError) as exc:
         raise ValueError(f"{base / 'builtin-cg.json'}: invalid builtin-cg.json ({exc})") from None
 
-    # Validate pre-decryption plaintext inputs consumed by the browser.
     try:
-        builds_doc = load_builds(base / "steam-builds.json")
+        builds_doc = load_builds(base / "builds.json")
     except SystemExit as exc:
         raise ValueError(str(exc)) from None
-    if kfiles != sorted(builds_doc["key_files"]):
-        raise ValueError(f"{manifest_path}: encryption.key_files must match canonical sorted steam-builds.json key_files")
-    if not any(b.get("name") == build_name for b in builds_doc["builds"]):
-        raise ValueError(f"{manifest_path}: build {build_name!r} is not present in steam-builds.json")
+    if len(builds_doc["builds"]) < 2:
+        raise ValueError(f"{base / 'builds.json'}: expected both Steam and GOG builds")
 
     try:
         la_cfg = mrb_livearea.load_config(base / "livearea.json")
@@ -684,16 +712,11 @@ def validate_base_dir(base_dir: Path, *, allow_stale_radical: bool = False, for_
         raise ValueError(str(exc)) from None
     want_store = {f"{STORE_DIR}/{name}": sha for name, (_remote, sha) in la_cfg["sources"].items()}
     actual_store = {rel for rel in seen_logical if rel.startswith(f"{STORE_DIR}/")}
-    missing_store = sorted(set(want_store) - actual_store)
-    if missing_store:
-        raise ValueError(f"{base}: missing required LiveArea store images: {', '.join(missing_store)}")
-    extra_store = sorted(actual_store - set(want_store))
-    if extra_store:
-        raise ValueError(f"{base}: unreferenced LiveArea store images: {', '.join(extra_store)}")
+    if actual_store != set(want_store):
+        raise ValueError(f"{base}: store images mismatch (expected {sorted(want_store)}, got {sorted(actual_store)})")
     for store_rel, want_sha in sorted(want_store.items()):
-        got_sha = served_specs[store_rel][1]
-        if got_sha != want_sha:
-            raise ValueError(f"{base / store_rel}: sha256 {got_sha} != livearea.json pin {want_sha}")
+        if served_specs[store_rel][1] != want_sha:
+            raise ValueError(f"{base / store_rel}: sha256 != livearea.json pin {want_sha}")
 
     try:
         with zipfile.ZipFile(base / "trophy_icons.zip", "r") as zf:
@@ -705,147 +728,6 @@ def validate_base_dir(base_dir: Path, *, allow_stale_radical: bool = False, for_
         raise ValueError(f"{base / 'trophies.json'}: invalid trophy assets ({exc})") from None
 
     return manifest
-
-
-def pack_base_bundle(base_dir: Path, bundle_path: Path) -> dict:
-    """Validates `base_dir` and packs it deterministically into `<bundle_path>` (.tar.gz) plus `<bundle_path>.sha256`."""
-    base = Path(base_dir)
-    manifest = validate_base_dir(base, for_release=True)
-    files = {e["path"]: e for e in manifest["files"]}
-    if any(path.lower().startswith("shader-cache") for path in files):
-        raise ValueError("Precompiled shaders are for local builds only. Rebuild with --first-launch-shaders.")
-    if "cg-jobs.bin" in files:
-        raise ValueError("Release bundle must not ship cg-jobs.bin; it is generated client-side from builtin-cg.json.")
-    if "builtin-cg.json" not in files or not files["builtin-cg.json"]["size"]:
-        raise ValueError("Release bundle needs plain builtin-cg.json for client-side shader job generation.")
-    out = Path(bundle_path)
-    out.parent.mkdir(parents=True, exist_ok=True)
-
-    served = [
-        (entry["encrypted"]["path"] if entry.get("encrypted") else entry["path"])
-        for entry in manifest["files"]
-    ]
-    rel_paths = sorted(served + ["base-manifest.json"])
-    tmp_out = out.parent / f".{out.name}.tmp-{secrets.token_hex(6)}"
-    try:
-        with open(tmp_out, "wb") as raw_fh:
-            with gzip.GzipFile(filename="", mode="wb", fileobj=raw_fh, mtime=0) as gz_fh:
-                with tarfile.open(fileobj=gz_fh, mode="w", format=tarfile.USTAR_FORMAT) as tf:
-                    for rel in rel_paths:
-                        data = (base / rel).read_bytes()
-                        info = tarfile.TarInfo(name=rel)
-                        info.size = len(data)
-                        info.mtime = 0
-                        info.mode = 0o644
-                        info.uid = 0
-                        info.gid = 0
-                        info.uname = ""
-                        info.gname = ""
-                        tf.addfile(info, io.BytesIO(data))
-        os.replace(tmp_out, out)
-    except BaseException:
-        if tmp_out.exists():
-            tmp_out.unlink()
-        raise
-
-    digest = sha256_file(out)
-    sha_path = Path(str(out) + ".sha256")
-    sha_path.write_text(f"{digest}  {out.name}\n", encoding="utf-8")
-    return {
-        "bundle": str(out),
-        "sha256_file": str(sha_path),
-        "sha256": digest,
-        "size": out.stat().st_size,
-        "files": len(rel_paths),
-        "aot_backend": manifest["aot_backend"],
-        "title_id": manifest["title_id"],
-    }
-
-
-def parse_sha256_file(sha256_path: Path) -> str:
-    """Parses a `<64-hex>  <filename>` checksum sidecar file and returns the lowercase SHA-256 hex digest."""
-    lines = [ln.strip() for ln in Path(sha256_path).read_text(encoding="utf-8").splitlines() if ln.strip()]
-    if len(lines) != 1:
-        raise ValueError(f"{sha256_path}: expected 1 checksum line, got {len(lines)}")
-    parts = lines[0].split()
-    if len(parts) not in (1, 2):
-        raise ValueError(f"{sha256_path}: malformed checksum line")
-    token = parts[0].lower()
-    if not HEX64_RE.fullmatch(token):
-        raise ValueError(f"{sha256_path}: invalid SHA-256 digest {token!r}")
-    return token
-
-
-def verify_and_extract_base_bundle(bundle_path: Path, dest_dir: Path, *,
-                                   expected_sha256: str | None = None,
-                                   sha256_file: Path | None = None, store: str | None = None) -> dict:
-    """Verifies a release `mrb-web-base.tar.gz` bundle and atomically extracts it into `dest_dir`."""
-    bundle = Path(bundle_path)
-    if not bundle.is_file():
-        raise ValueError(f"bundle not found: {bundle}")
-    want_sha = expected_sha256.lower() if expected_sha256 else None
-    if sha256_file is not None:
-        file_sha = parse_sha256_file(sha256_file)
-        if want_sha and want_sha != file_sha:
-            raise ValueError(f"expected_sha256 ({want_sha}) disagrees with {sha256_file} ({file_sha})")
-        want_sha = file_sha
-    if want_sha is not None:
-        if not HEX64_RE.fullmatch(want_sha):
-            raise ValueError(f"invalid expected_sha256: {want_sha!r}")
-        got_sha = _file_sha256(bundle)
-        if got_sha != want_sha:
-            raise ValueError(f"{bundle}: sha256 {got_sha} != expected {want_sha}")
-
-    dest = _ensure_safe_output_dir(Path(dest_dir), kind="web base", marker_files=BASE_MARKERS)
-    dest.parent.mkdir(parents=True, exist_ok=True)
-    tmp_dir = dest.parent / f".{dest.name}.tmp-{secrets.token_hex(6)}"
-    try:
-        tmp_dir.mkdir(parents=False, exist_ok=False)
-        seen_lower = set()
-        with tarfile.open(bundle, mode="r:gz") as tf:
-            for member in tf.getmembers():
-                raw_name = member.name
-                while raw_name.startswith("./"):
-                    raw_name = raw_name[2:]
-                if member.isdir():
-                    dir_name = raw_name.rstrip("/")
-                    if dir_name and dir_name != "." and not _is_safe_rel_path(dir_name):
-                        raise ValueError(f"{bundle}: unsafe archive directory path {member.name!r}")
-                    continue
-                if not member.isreg() or member.issym() or member.islnk():
-                    raise ValueError(f"{bundle}: non-regular archive member {member.name!r}")
-                name = raw_name
-                if not _is_safe_rel_path(name):
-                    raise ValueError(f"{bundle}: unsafe archive member path {member.name!r}")
-                low = name.lower()
-                if low in seen_lower:
-                    raise ValueError(f"{bundle}: duplicate archive member {name!r}")
-                seen_lower.add(low)
-                if low.startswith("il2cpp_data/"):
-                    raise ValueError(f"{bundle}: dn2cpp bundle must not contain {name!r}")
-                extracted = tf.extractfile(member)
-                if extracted is None:
-                    raise ValueError(f"{bundle}: unreadable archive member {name!r}")
-                out_file = tmp_dir / name
-                out_file.parent.mkdir(parents=True, exist_ok=True)
-                with open(out_file, "wb") as out_fh:
-                    shutil.copyfileobj(extracted, out_fh)
-
-        manifest = validate_base_dir(tmp_dir, for_release=True)
-        if store is not None:
-            pins = {"steam": STEAM_BUILDS_PATH, "gog": GOG_BUILDS_PATH}.get(store)
-            if pins is None:
-                raise ValueError(f"unknown store {store!r}")
-            expected = load_builds(pins)
-            name = expected["builds"][-1]["name"]
-            if manifest["build"] != name or load_builds(tmp_dir / "steam-builds.json") != expected:
-                raise ValueError(f"expected {name} and its exact file pins for {store}")
-        _replace_dir_atomically(tmp_dir, dest)
-        tmp_dir = None
-        return manifest
-    finally:
-        if tmp_dir is not None and tmp_dir.exists():
-            shutil.rmtree(tmp_dir, ignore_errors=True)
 
 
 def assemble_site(out_dir: Path, radical_root: Path | None = None) -> Path:
@@ -866,118 +748,180 @@ def assemble_site(out_dir: Path, radical_root: Path | None = None) -> Path:
     return out
 
 
-def stage_site(a) -> Path:
-    radical = locate.radical(needs=("pipeline", "vita_target", "texture_subst", "web_builder"), exe=False)
-    sys.path.insert(0, str(radical / "tools" / "web-builder"))
-    sys.path.insert(0, str(REPO / "tools" / "upgrade" / "convert"))
-    import base_crypto
-    import export_base
+def stage_open_base(
+    base_out_dir: Path,
+    *,
+    radical_root: Path,
+    aot_toolchain_dir: Path,
+    mrb_aot_wasm_dir: Path,
+    unity_runtime_dir: Path,
+    schemas_dir: Path,
+    store_images_dir: Path | None = None,
+    trophies_cache: Path | None = None,
+    offline_trophies: bool = False,
+    version: str | None = None,
+) -> dict:
+    """Stages a 100% open-source, zero-encryption format 3 `web/base/` directory and verifies every file."""
+    rad = Path(radical_root).resolve()
+    for extra_dir in (str(rad / "tools" / "web-builder"), str(rad / "tools" / "recovered"), str(REPO / "tools" / "upgrade" / "convert")):
+        if extra_dir not in sys.path:
+            sys.path.insert(0, extra_dir)
+    import export_base as rad_export_base
+    import export_builtin_cg
     import first_use_hints
+    import pack as rad_pack
 
-    game_dir = (Path(a.game) if a.game else mrb_paths.game()).resolve()
-    pins = install_pins(game_dir)
-    game_build = verify_install(game_dir, load_builds(pins))
-    print(f"Game build identity: {game_build} ({game_dir})", flush=True)
+    dest = _ensure_safe_output_dir(Path(base_out_dir), kind="open web base", marker_files=BASE_MARKERS)
+    dest.parent.mkdir(parents=True, exist_ok=True)
 
-    vpk = Path(a.vpk).resolve()
-    game_pack_dir = Path(a.pack).resolve() if a.pack else (vpk.parents[3] / "pack").resolve()
-    if not (game_pack_dir / "game-pack.json").is_file():
-        raise SystemExit(f"no game-pack.json in {game_pack_dir}: pass --pack pointing to the VPK build's pack folder")
-    bi_path = vpk.parents[1] / "build-info.json"
-    if not bi_path.is_file():
-        raise SystemExit(f"missing {bi_path}: build the VPK with radical/build.py --arch armv7 first")
-    player_build = json.loads(bi_path.read_text(encoding="utf-8")).get("game_build")
-    if not isinstance(player_build, str) or not player_build:
-        raise SystemExit(f"{bi_path}: missing game_build")
+    tc_pin = load_aot_toolchain_pin()
+    tc_dir = Path(aot_toolchain_dir).resolve()
+    wasm_fw_dir = Path(mrb_aot_wasm_dir).resolve()
+    if (wasm_fw_dir / "wwwroot" / "_framework").is_dir():
+        wasm_fw_dir = wasm_fw_dir / "wwwroot" / "_framework"
+    elif (wasm_fw_dir / "_framework").is_dir():
+        wasm_fw_dir = wasm_fw_dir / "_framework"
+    if not (wasm_fw_dir / "dotnet.js").is_file():
+        raise FileNotFoundError(f"missing dotnet.js under {mrb_aot_wasm_dir}")
 
-    schemas = Path(a.schemas).resolve() if a.schemas else radical / "work" / "typetrees"
-    out_cand = Path(a.out).resolve()
-    work_roots = [mrb_paths.work().resolve(), (REPO / "work").resolve()]
-    work_root = next((r for r in work_roots if out_cand.is_relative_to(r)), work_roots[0])
-    forbidden = [vpk.parent, schemas, game_pack_dir, game_dir]
-    if a.u2:
-        forbidden.append(Path(a.u2).resolve())
-    if a.texture_pack:
-        forbidden.append(Path(a.texture_pack).resolve())
-    if a.staged:
-        forbidden.append(Path(a.staged).resolve())
-    if a.store_images:
-        forbidden.append(Path(a.store_images).resolve())
-    if a.trophies_cache:
-        forbidden.append(Path(a.trophies_cache).resolve())
-    out = export_base.strict_inside_work(a.out, work_root, forbidden_roots=forbidden)
-    version = git_version()
-    env = dict(os.environ, MRB_RADICAL=str(REPO / "radical"), MRB_CECIL=str(mrb_paths.cecil()))
+    schema_src = Path(schemas_dir).resolve() / f"{SCHEMAS[0]}.bin"
+    if not schema_src.is_file():
+        raise FileNotFoundError(f"missing type-tree schema {schema_src}")
 
-    work_root.mkdir(parents=True, exist_ok=True)
-    with tempfile.TemporaryDirectory(prefix=".web-stage-tmp-", dir=str(work_root)) as stage_tmp_str:
-        stage_tmp = Path(stage_tmp_str)
-
-        # 1. Verify Steam store images against radical/livearea.json pins before doing slow work.
-        art = store_images(LIVEAREA_JSON, from_dir=a.store_images, cache_dir=stage_tmp / "store")
-        print(f"store images: {len(art)} checked against radical/livearea.json", flush=True)
-
-        # 2. Export trophy metadata + icons zip.
-        trophies_json, trophy_icons_zip = trophy_assets(
-            stage_tmp / "trophies", cache_dir=a.trophies_cache, offline=a.offline_trophies,
+    pack_doc = json.loads(PACK_JSON.read_text(encoding="utf-8"))
+    # Create a minimal synthetic GamePack object for export_base.make_packaged_game_txt
+    loaded_pack = rad_pack.load(str(REPO / "radical"), pack_file=PACK_JSON.name) if hasattr(rad_pack, "load") and "pack_file" in getattr(rad_pack.load, "__code__", type("x", (), {"co_varnames": ()})()).co_varnames else None
+    if loaded_pack is not None:
+        game_txt_bytes = rad_export_base.make_packaged_game_txt(
+            loaded_pack, layout="app0", texture_pack_rel="data/radical-textures/manifest.bin",
         )
+    else:
+        v = pack_doc["vita"]
+        lines = [
+            "# Self-contained VPK configuration (generated by Radical tools/web-builder).",
+            f"title_id {v['title_id']}",
+            f"title {v['title']}",
+            "data app0:/data",
+            "schemas app0:/typetrees",
+            f"platform {v['platform']}",
+            "texture_pack app0:/data/radical-textures/manifest.bin",
+            "cg_programs app0:/cg/cg-programs.txt",
+        ]
+        for k in sorted(v.get("env") or {}):
+            lines.append(f"env {k}={v['env'][k]}")
+        lines.append("")
+        game_txt_bytes = "\n".join(lines).encode("utf-8")
 
-        # 3. Encode zero-IP anonymized first-use preload hints + pure-Python UnityPy/tpk_ar bundle.
-        hints_doc = first_use_hints.encode_hints(FIRST_USE_PATH, game_dir / mrb_paths.DATA_DIR_NAME)
-        hints_bytes = (json.dumps(hints_doc, separators=(",", ":")) + "\n").encode("utf-8")
-        bundle, versions = python_bundle()
+    param_sfo_bytes = rad_export_base.make_param_sfo(pack_doc["vita"]["title"], pack_doc["vita"]["title_id"])
+    builtin_cg_bytes = (json.dumps(export_builtin_cg.extract_builtin_cg(rad), separators=(",", ":")) + "\n").encode("utf-8")
+    hints_doc = json.loads(FIRST_USE_HINTS_PATH.read_text(encoding="utf-8"))
+    first_use_hints.validate_hints(hints_doc)
+    hints_bytes = (json.dumps(hints_doc, separators=(",", ":")) + "\n").encode("utf-8")
+    builds_bytes = (json.dumps(combined_builds_doc(), indent=2) + "\n").encode("utf-8")
+    sources_tar_gz = pack_mrb_aot_sources(REPO)
+    unity_tar_gz = pack_unity_6000_bundle(Path(unity_runtime_dir))
+    ver_str = version or git_version()
+    rad_src_digest = rad_export_base._radical_sources_digest(rad)
 
-        def populate(tmp: Path):
-            _populate_static_site(tmp, radical, bundle, versions, local_pins=pins)
-            web = tmp / "web"
-
-            base = web / "base"
-            manifest = export_base.export_web_base(
-                game_pack_dir, vpk, player_build, schemas, SCHEMAS, base, radical_root=radical, version=version,
-                require_current_radical=not a.allow_stale_radical, layout="app0", env=env, client_cg_jobs=True,
+    tmp_stage = dest.parent / f".{dest.name}.tmp-{secrets.token_hex(6)}"
+    try:
+        tmp_stage.mkdir(parents=False, exist_ok=False)
+        with tempfile.TemporaryDirectory(prefix=".open-stage-aux-", dir=str(dest.parent)) as aux_str:
+            aux = Path(aux_str)
+            art = store_images(LIVEAREA_JSON, from_dir=store_images_dir, cache_dir=aux / "store")
+            trophies_json, trophy_icons_zip = trophy_assets(
+                aux / "trophies", cache_dir=trophies_cache, offline=offline_trophies,
             )
-            if manifest.get("aot_backend") != "dn2cpp" or manifest.get("layout") != "app0":
-                raise SystemExit(
-                    f"exported base must be dn2cpp/app0, got {manifest.get('aot_backend')!r}/{manifest.get('layout')!r}"
-                )
-            if any(e["path"].lower().startswith("il2cpp_data/") for e in manifest.get("files", ())):
-                raise SystemExit("exported dn2cpp base must not contain Unity il2cpp_data/ files")
-            manifest["player_build"] = player_build
-            manifest["build"] = game_build
 
-            def record(rel: str, data: bytes):
-                (base / rel).parent.mkdir(parents=True, exist_ok=True)
-                (base / rel).write_bytes(data)
-                manifest["files"].append({"path": rel, "size": len(data), "sha256": sha256_bytes(data)})
+        manifest_files = []
 
-            record("first-use-hints.json", hints_bytes)
-            record("livearea.json", LIVEAREA_JSON.read_bytes())
-            record("steam-builds.json", pins.read_bytes())
-            record("trophies.json", trophies_json)
-            record("trophy_icons.zip", trophy_icons_zip)
-            for name, data in sorted(art.items()):
-                record(f"{STORE_DIR}/{name}", data)
+        def record(rel: str, data: bytes):
+            p = tmp_stage / rel
+            p.parent.mkdir(parents=True, exist_ok=True)
+            p.write_bytes(data)
+            manifest_files.append({"path": rel, "size": len(data), "sha256": sha256_bytes(data)})
 
-            manifest["web"] = {"version": version, "python": versions, "stale_radical": bool(a.allow_stale_radical)}
-            encrypted = encrypt_base(base, manifest, game_dir, base_crypto, pins)
-            print(
-                f"encrypted {len(encrypted)} base file(s) ({', '.join(encrypted)}) with key of "
-                f"{len(manifest['encryption']['key_files'])} Managed DLLs",
-                flush=True,
-            )
-            (base / "base-manifest.json").write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
-            validate_base_dir(base, allow_stale_radical=bool(a.allow_stale_radical))
-            return manifest
+        record("param.sfo", param_sfo_bytes)
+        record("radical-game.txt", game_txt_bytes)
+        record("version.txt", (ver_str + "\n").encode("utf-8"))
+        record("builds.json", builds_bytes)
+        record("builtin-cg.json", builtin_cg_bytes)
+        record("first-use-hints.json", hints_bytes)
+        record(f"typetrees/{SCHEMAS[0]}.bin", schema_src.read_bytes())
+        record("livearea.json", LIVEAREA_JSON.read_bytes())
+        record("trophies.json", trophies_json)
+        record("trophy_icons.zip", trophy_icons_zip)
+        for name, data in sorted(art.items()):
+            record(f"{STORE_DIR}/{name}", data)
 
-        manifest = export_base.stage_into_temp_and_swap(out, populate)
-    files = [f for f in out.rglob("*") if f.is_file()]
-    print(
-        f"staged {len(files)} files ({sum(f.stat().st_size for f in files) / 2**20:.1f} MiB) into {out} "
-        f"(title {manifest['title_id']}, backend {manifest.get('aot_backend')}, version {version}"
-        + (", STALE Radical sources: test site" if a.allow_stale_radical else "") + ")",
-        flush=True,
-    )
-    return out
+        # Copy MRB's open-source Cg shaders.
+        cg_dir = REPO / "radical" / "cg"
+        for p in sorted(cg_dir.rglob("*")):
+            if p.is_file():
+                record(f"cg/{p.relative_to(cg_dir).as_posix()}", p.read_bytes())
+
+        # Stage MRB AOT source bundle + Unity 6000.3 module bundle.
+        record("aot/sources.tar.gz", sources_tar_gz)
+        record("aot/unity-6000.tar.gz", unity_tar_gz)
+
+        # Verify & copy pinned open-source Radical AOT toolchain artifacts.
+        for dst_name, spec in sorted(tc_pin["artifacts"].items()):
+            src = tc_dir / spec["asset"]
+            if not src.is_file():
+                src = tc_dir / dst_name
+            if not src.is_file():
+                raise FileNotFoundError(f"missing AOT toolchain artifact {spec['asset']} in {tc_dir}")
+            data = src.read_bytes()
+            if len(data) != spec["size"]:
+                raise ValueError(f"{src}: size {len(data)} != pinned {spec['size']}")
+            got_sha = sha256_bytes(data)
+            if got_sha != spec["sha256"]:
+                raise ValueError(f"{src}: sha256 {got_sha} != pinned {spec['sha256']}")
+            record(f"aot/{dst_name}", data)
+
+        # Copy .NET 11 Browser WASM MrbAotWasm runtime (_framework/*.js, *.wasm; skip redundant .br/.gz sidecars).
+        fw_count = 0
+        for p in sorted(wasm_fw_dir.rglob("*")):
+            if not p.is_file() or p.suffix.lower() in (".br", ".gz"):
+                continue
+            rel = p.relative_to(wasm_fw_dir).as_posix()
+            record(f"aot/mrb-aot-wasm/_framework/{rel}", p.read_bytes())
+            fw_count += 1
+        if fw_count == 0:
+            raise ValueError(f"no runtime files found in {wasm_fw_dir}")
+
+        llvm_pin = tc_pin["artifacts"]["llvm.wasm.gz"]
+        manifest = {
+            "format": 3,
+            "aot_mode": "browser",
+            "aot_backend": "dn2cpp",
+            "layout": "app0",
+            "title_id": pack_doc["vita"]["title_id"],
+            "provenance": {
+                "radical_sources": rad_src_digest,
+            },
+            "aot_toolchain": {
+                "repo": tc_pin["repo"],
+                "tag": tc_pin["tag"],
+                "sdk_variant": tc_pin["sdk_variant"],
+                "llvm_uncompressed": {
+                    "size": llvm_pin["uncompressed_size"],
+                    "sha256": llvm_pin["uncompressed_sha256"],
+                },
+            },
+            "web": {
+                "version": ver_str,
+            },
+            "files": sorted(manifest_files, key=lambda e: e["path"]),
+        }
+        (tmp_stage / "base-manifest.json").write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
+        validate_base_dir(tmp_stage, radical_root=rad)
+        _replace_dir_atomically(tmp_stage, dest)
+        tmp_stage = None
+        return manifest
+    finally:
+        if tmp_stage is not None and tmp_stage.exists():
+            shutil.rmtree(tmp_stage, ignore_errors=True)
 
 
 def serve(site: Path, port_num: int):
@@ -997,82 +941,82 @@ def serve(site: Path, port_num: int):
 
 
 def main(argv=None) -> int:
-    work_root = mrb_paths.work()
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
-    ap.add_argument("--vpk", default=str(work_root / "radical" / "recovered-build" / "armv7-dn2cpp" / "vpk" / "radical_vita_game.vpk"))
-    ap.add_argument("--pack", help="generated pack dir holding game-pack.json (default: <vpk>/../../../pack)")
-    ap.add_argument("--u2", default=str(work_root / "u2"), help="U2 work folder holding layouts-*.json and player/")
-    ap.add_argument("--staged", help="folder stage_data.py --local wrote (holding Mother Russia Bleeds_Data)")
-    ap.add_argument("--texture-pack", default=str(work_root / "textures" / "pack"))
-    ap.add_argument("--schemas", help="Radical type-tree schemas folder (default <radical>/work/typetrees)")
-    ap.add_argument("--game", help="Steam game folder or GOG windows_x64 (default: auto-detected from Steam)")
-    ap.add_argument("--out", default=str(work_root / "web-site"))
-    ap.add_argument("--allow-stale-radical", action="store_true",
-                    help="export a VPK built from other Radical sources (test site only)")
+    ap.add_argument("--assemble-site", metavar="DIR",
+                    help="assemble the static site UI + web/py/ bundle (without web/base/) into DIR")
+    ap.add_argument("--stage-open-base", metavar="DIR",
+                    help="stage a 100% open-source format 3 web/base/ directory into DIR")
+    ap.add_argument("--verify-base", metavar="DIR",
+                    help="verify an existing format 3 web/base/ directory")
+    ap.add_argument("--radical", help="Radical checkout path")
+    ap.add_argument("--aot-toolchain", metavar="DIR", help="directory holding Radical's aot-toolchain-v1 artifacts")
+    ap.add_argument("--mrb-aot-wasm", metavar="DIR", help="published tools/web-aot/MrbAotWasm output directory")
+    ap.add_argument("--unity-runtime", metavar="DIR", help="directory produced by tools/upgrade/convert/runtime.py")
+    ap.add_argument("--schemas", metavar="DIR", help="directory holding 6000.3.23f1.bin")
     ap.add_argument("--store-images", metavar="FOLDER",
                     help="Steam store images from this folder instead of Steam CDN (verified against radical/livearea.json)")
     ap.add_argument("--trophies-cache", metavar="FOLDER", help="cached Steam trophy metadata/icons directory")
     ap.add_argument("--offline-trophies", action="store_true",
                     help="do not hit Steam for trophy metadata; use cache or trophies.lock placeholders")
-    ap.add_argument("--bundle", nargs="?", const=str(DEFAULT_BUNDLE), metavar="TAR_GZ",
-                    help="pack staged web/base/ into a deterministic .tar.gz + .sha256 release asset")
-    ap.add_argument("--verify-bundle", metavar="TAR_GZ",
-                    help="verify a prebuilt mrb-web-base.tar.gz release asset and extract it to --extract-to")
-    ap.add_argument("--store", choices=("steam", "gog"), help="require the expected release pins when verifying a bundle")
-    ap.add_argument("--extract-to", metavar="DIR",
-                    help="destination directory for --verify-bundle (e.g. site/web/base)")
-    ap.add_argument("--sha256-file", metavar="SHA256",
-                    help="optional .sha256 sidecar checked by --verify-bundle")
-    ap.add_argument("--assemble-site", metavar="DIR",
-                    help="assemble the static site UI + web/py/ bundle (without web/base/) into DIR")
-    ap.add_argument("--radical", help="Radical checkout path (optional override for --assemble-site)")
+    ap.add_argument("--version", help="override version string written to version.txt")
     ap.add_argument("--serve", nargs="?", const=8080, type=int, metavar="PORT",
-                    help="serve the staged site on 127.0.0.1:PORT after staging")
+                    help="serve the assembled site on 127.0.0.1:PORT")
     a = ap.parse_args(argv)
 
-    if a.bundle and a.allow_stale_radical:
-        sys.exit("refusing --bundle with --allow-stale-radical (release bundles must use current Radical sources)")
+    radical = Path(a.radical).resolve() if a.radical else locate.radical(needs=("web_builder",), exe=False)
 
-    if a.verify_bundle:
-        if not a.extract_to:
-            sys.exit("--verify-bundle requires --extract-to <dir>")
+    if a.verify_base:
         try:
-            manifest = verify_and_extract_base_bundle(
-                Path(a.verify_bundle), Path(a.extract_to),
-                sha256_file=Path(a.sha256_file) if a.sha256_file else None, store=a.store,
-            )
-        except (OSError, ValueError, tarfile.TarError) as exc:
-            sys.exit(f"refusing web-base bundle {a.verify_bundle}: {exc}")
+            manifest = validate_base_dir(Path(a.verify_base), radical_root=radical)
+        except (OSError, ValueError) as exc:
+            sys.exit(f"refusing web base {a.verify_base}: {exc}")
         print(
-            f"Verified and extracted {len(manifest['files'])} base files into {a.extract_to} "
-            f"(title {manifest['title_id']}, backend {manifest['aot_backend']})",
+            f"Verified open-source base {a.verify_base}: {len(manifest['files'])} files "
+            f"(title {manifest['title_id']}, format {manifest['format']}, aot_mode {manifest['aot_mode']})",
             flush=True,
         )
         return 0
 
+    site_out = None
     if a.assemble_site:
         try:
-            out = assemble_site(Path(a.assemble_site), radical_root=Path(a.radical) if a.radical else None)
+            site_out = assemble_site(Path(a.assemble_site), radical_root=radical)
         except (OSError, ValueError) as exc:
             sys.exit(f"refusing --assemble-site {a.assemble_site}: {exc}")
-        print(f"assembled static site into {out}", flush=True)
-        return 0
+        print(f"assembled static site into {site_out}", flush=True)
 
-    # --staged is now optional (retained for backwards compatibility with build_web_base.py).
-    out = stage_site(a)
-    if a.bundle:
-        bundle_path = Path(a.bundle).resolve()
-        base = out / "web" / "base"
-        if bundle_path == DEFAULT_BUNDLE.resolve() and load_builds(base / "steam-builds.json") == load_builds(GOG_BUILDS_PATH):
-            bundle_path = bundle_path.with_name("mrb-web-base-gog.tar.gz")
-        info = pack_base_bundle(base, bundle_path)
+    if a.stage_open_base:
+        for flag, val in (
+            ("--aot-toolchain", a.aot_toolchain),
+            ("--mrb-aot-wasm", a.mrb_aot_wasm),
+            ("--unity-runtime", a.unity_runtime),
+            ("--schemas", a.schemas),
+        ):
+            if not val:
+                sys.exit(f"--stage-open-base requires {flag}")
+        try:
+            manifest = stage_open_base(
+                Path(a.stage_open_base),
+                radical_root=radical,
+                aot_toolchain_dir=Path(a.aot_toolchain),
+                mrb_aot_wasm_dir=Path(a.mrb_aot_wasm),
+                unity_runtime_dir=Path(a.unity_runtime),
+                schemas_dir=Path(a.schemas),
+                store_images_dir=Path(a.store_images) if a.store_images else None,
+                trophies_cache=Path(a.trophies_cache) if a.trophies_cache else None,
+                offline_trophies=bool(a.offline_trophies),
+                version=a.version,
+            )
+        except (OSError, ValueError) as exc:
+            sys.exit(f"refusing --stage-open-base {a.stage_open_base}: {exc}")
+        total_bytes = sum(e["size"] for e in manifest["files"])
         print(
-            f"bundled {info['files']} base files -> {info['bundle']} ({info['size'] / 2**20:.2f} MiB, "
-            f"sha256={info['sha256'][:12]}...)",
+            f"staged {len(manifest['files'])} open-source base files ({total_bytes / 2**20:.1f} MiB) into {a.stage_open_base}",
             flush=True,
         )
+
     if a.serve is not None:
-        serve(out, a.serve)
+        serve(site_out or DEFAULT_OUT, a.serve)
     return 0
 
 

@@ -6,7 +6,7 @@
 import { encode } from './dxt.js';
 import { loadPyodide } from 'https://cdn.jsdelivr.net/pyodide/v314.0.8/full/pyodide.mjs';
 import { bindWorkerApi, downloadBytes } from './worker_helpers.js';
-import { PACKAGES, checkInstall, installPython, runBuild } from './pyrun.js?v=4';
+import { PACKAGES, checkInstall, installPython, runBuild } from './pyrun.js?v=5';
 
 const HINT = 'Stage the site with: python -I scripts/vita/stage_web.py';
 const fetchBytes = (url) => downloadBytes(url, HINT);
@@ -180,24 +180,18 @@ bindWorkerApi({
     verifiedMeta = null;
     const py = await python();
     mountGame(py, files);
-    const byLower = new Map(files.map(({ relPath, file }) => [relPath.toLowerCase(), file]));
     const verdict = await checkInstall(py, {
       fetchBytes: (path) => fetchBytes(`${folder}/${path}`),
       pinned,
       gameDir: '/game',
-      readKeyFile: async (rel) => {
-        const file = byLower.get(rel.toLowerCase());
-        return file ? new Uint8Array(await file.arrayBuffer()) : null;
-      },
     });
     if (!verdict.ok) return verdict;
     verified = files;
     verifiedMeta = {
       buildName: verdict.build,
-      packBuild: pinned.player_build || `web ${verdict.build}`,
+      packBuild: `web ${verdict.build}`,
     };
-    const key = verdict.key.slice().buffer;
-    return { ...verdict, key, transfer: [key] };
+    return verdict;
   },
 
   async build() {
@@ -224,7 +218,17 @@ bindWorkerApi({
         game.push([dst, path]);
       }
     }
+    let aotHints = null;
+    if (res.aot_hints) {
+      const ecBytes = py.FS.readFile(res.aot_hints.engine_classes);
+      const pcBytes = py.FS.readFile(res.aot_hints.persistent_calls);
+      aotHints = {
+        engineClasses: ecBytes.buffer,
+        persistentCalls: pcBytes.buffer,
+      };
+      transfer.push(ecBytes.buffer, pcBytes.buffer);
+    }
     clearOutput(py);
-    return { summary: res.summary, outputs, game, transfer };
+    return { summary: res.summary, outputs, game, aotHints, transfer };
   },
 });

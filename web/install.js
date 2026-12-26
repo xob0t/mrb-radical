@@ -67,10 +67,11 @@ export function scanFileEntries(rootName, fileEntries) {
   return { picked, assembly: byLower.get(`${dataPrefixLower}managed/assembly-csharp.dll`).file };
 }
 
-// Routing is only a hint. The worker checks every pin in the selected release before building.
+// Routing checks that the selected Assembly-CSharp.dll matches a known Steam or GOG release.
+// The unified open-source `base/` builds eboot.bin client-side for both stores.
 export function selectBase(sha, routes) {
   const folder = routes && Object.hasOwn(routes, sha) ? routes[sha] : null;
-  if (folder !== 'base' && folder !== 'base-gog') {
+  if (folder !== 'base') {
     throw new Error('Unsupported game files. Select an unmodified Steam build 1390163 or GOG 2.4.0.6 (windows_x64).');
   }
   return folder;

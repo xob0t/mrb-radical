@@ -33,13 +33,13 @@ test('incomplete x64, x86-only root and case collisions fail closed', () => {
   assert.throws(() => scanFileEntries('GOG', [...x64, { relPath: x64[1].relPath.toUpperCase() }]), /colliding/);
 });
 
-test('only known assemblies select a release and local staging can serve either under base', () => {
-  const routes = { steam: 'base', gog: 'base-gog' };
+test('only known assemblies select the unified open-source base', () => {
+  const routes = { steam: 'base', gog: 'base' };
   assert.equal(selectBase('steam', routes), 'base');
-  assert.equal(selectBase('gog', routes), 'base-gog');
-  assert.equal(selectBase('gog', { gog: 'base' }), 'base');
+  assert.equal(selectBase('gog', routes), 'base');
   assert.throws(() => selectBase('gog', null), /Unsupported/);
   assert.throws(() => selectBase('x86', routes), /Unsupported/);
+  assert.throws(() => selectBase('gog', { gog: 'base-gog' }), /Unsupported/);
   assert.throws(() => selectBase('gog', { gog: '../other' }), /Unsupported/);
 });
 

@@ -1,23 +1,22 @@
-// Mother Russia Bleeds browser builder: Pyodide setup, base verification/decryption, and build invocation.
+// Mother Russia Bleeds browser builder: Pyodide setup, open-source base verification, and build invocation.
+// Zero encrypted files or decryption keys: all base files are SHA-256-verified open-source artifacts.
 // Adapted from xob0t/rubinite-radical's web/pyrun.js (MIT, (c) 2026 xob0t). Nothing here touches the DOM.
 'use strict';
-import { BaseCryptoError, deriveBaseKey, readBaseFile } from './base_crypto.js';
 
 export const PACKAGES = ['numpy', 'pillow', 'lz4', 'brotli', 'attrs', 'fsspec'];
 
-// Plain open-source / zero-IP base files the Python builder reads (zero encrypted files go into Pyodide).
+// Plain open-source / zero-IP base files the Python builder reads.
 export const PY_PLAIN_BASE_FILES = [
-  'steam-builds.json',
+  'builds.json',
   'livearea.json',
   'trophies.json',
   'trophy_icons.zip',
   'first-use-hints.json',
   'builtin-cg.json',
+  'typetrees/6000.3.23f1.bin',
 ];
 
 export const PY_BASE_FILES = [...PY_PLAIN_BASE_FILES];
-export const PY_ENCRYPTED_BASE_FILES = [];
-
 export const STORE_DIR = 'store/';
 export const CG_DIR = 'cg/';
 
@@ -60,11 +59,10 @@ export async function installPython(py, fetchBytes) {
   return listing.packages;
 }
 
-// Writes plain base files (and `store/` images + `cg/` Cg shader sources) from base-manifest.json into /base,
+// Writes plain base files (plus `store/` images and `cg/` Cg shader sources) from base-manifest.json into /base,
 // verifying each file's size and SHA-256.
 export async function installBase(py, fetchBytes, pinned, {
   names = PY_PLAIN_BASE_FILES,
-  master = null,
   store = false,
   cg = false,
 } = {}) {
@@ -82,53 +80,35 @@ export async function installBase(py, fetchBytes, pinned, {
   const inputs = await Promise.all(all.map(async (rel) => {
     const spec = files[rel];
     if (!spec) throw new Error(`base-manifest.json doesn't list ${rel}; the site is incomplete.`);
-    const bytes = spec.encrypted
-      ? await readBaseFile(fetchBytes, spec, master)
-      : await checked(await fetchBytes(rel), spec, rel);
+    if (spec.encrypted) throw new Error(`base-manifest.json unexpectedly marks ${rel} encrypted.`);
+    const bytes = await checked(await fetchBytes(rel), spec, rel);
     return [rel, bytes];
   }));
   for (const [rel, bytes] of inputs) writeFsFile(py, `/base/${rel}`, bytes);
 }
 
-// Checks the player's mounted install against steam-builds.json and derives/verifies the eboot decryption key
-// from its shipped Managed/*.dll files.
-export async function checkInstall(py, { fetchBytes, pinned, gameDir, readKeyFile }) {
+// Checks the player's mounted install against the pinned Steam & GOG builds in /base/builds.json.
+export async function checkInstall(py, { fetchBytes, pinned, gameDir }) {
   await installBase(py, fetchBytes, pinned, { names: PY_PLAIN_BASE_FILES, store: true, cg: true });
   const builder = py.globals.get('builder');
   let verdictPy, verdict;
   try {
-    verdictPy = builder.inspect(gameDir, '/base/steam-builds.json', pinned.build);
+    verdictPy = builder.inspect(gameDir, '/base/builds.json');
     verdict = verdictPy.toJs({ dict_converter: Object.fromEntries });
   } finally {
     verdictPy?.destroy();
     builder?.destroy();
   }
-  if (!verdict.ok) return verdict;
-  try {
-    const key = await deriveBaseKey(pinned.encryption, readKeyFile);
-    return { ...verdict, key };
-  } catch (e) {
-    if (e instanceof BaseCryptoError) return { ok: false, error: baseCryptoMessage(e) };
-    throw e;
-  }
+  return verdict;
 }
 
-// Reads and verifies (plus decrypts if encrypted) one base entry for VPK streaming.
-export async function readBaseChecked(fetchBase, entry, key) {
-  try {
-    return await readBaseFile(fetchBase, entry, key);
-  } catch (e) {
-    if (e instanceof BaseCryptoError) throw new Error(baseCryptoMessage(e));
-    throw e;
+// Reads and SHA-256-verifies one plain open-source base entry for VPK streaming.
+export async function readBaseChecked(fetchBase, entry) {
+  if (!entry || entry.encrypted) {
+    throw new Error(`Unexpected encrypted base entry ${entry && entry.path}.`);
   }
-}
-
-export function baseCryptoMessage(err) {
-  const kind = typeof err === 'string' ? err : err && err.kind;
-  if (kind === 'wrong-key') {
-    return 'The game files do not match the selected Vita base. Verify your installation and try again.';
-  }
-  return `The Vita base failed to decrypt (${(err && err.message) || err}). Reload the page and try again.`;
+  const bytes = await fetchBase(entry.path);
+  return checked(bytes, entry, entry.path);
 }
 
 // Keep the checked Python inputs alive while the helpers convert the files.

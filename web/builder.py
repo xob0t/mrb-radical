@@ -181,35 +181,51 @@ def _managed_dir(steam_data: Path) -> Path:
     return direct
 
 
-def inspect(game_dir, steam_builds_path, site_build):
-    """Checks the player's install against the pinned build `site_build` in `steam-builds.json`.
+def inspect(game_dir, steam_builds_path, site_build=None):
+    """Checks the player's install against the pinned builds in `builds.json` / `steam-builds.json`.
 
+    When `site_build` is None (unified open-source base supporting both Steam and GOG), selects the matching
+    build entry by `Assembly-CSharp.dll` SHA-256, then verifies every pinned file in that build.
     Returns {"ok": True, "build": name} or {"ok": False, "error": why}.
     """
     game = Path(game_dir)
     doc = json.loads(Path(steam_builds_path).read_text(encoding="utf-8"))
-    if not isinstance(doc, dict) or doc.get("format") != 1 or not isinstance(doc.get("builds"), list):
-        return {"ok": False, "error": "This site's steam-builds.json is malformed. Reload the page."}
-    keys = doc.get("key_files")
-    if not isinstance(keys, list) or not keys or not all(isinstance(k, str) and k for k in keys):
-        return {"ok": False, "error": "This site's steam-builds.json has no key_files. Reload the page."}
-    if not any(k.endswith("/Assembly-CSharp.dll") for k in keys):
-        return {"ok": False, "error": "This site's steam-builds.json key_files is incomplete. Reload the page."}
-    build = next((b for b in doc["builds"] if isinstance(b, dict) and b.get("name") == site_build), None)
-    if build is None:
-        return {"ok": False, "error": f"This site's files don't agree ({site_build} isn't in steam-builds.json). Reload the page."}
-    expected = build.get("files")
-    if not isinstance(expected, dict) or not expected:
-        return {"ok": False, "error": f"This site's steam-builds.json has no file pins for {site_build}. Reload the page."}
-    for rel, sha in expected.items():
-        if not isinstance(rel, str) or not rel or not isinstance(sha, str) or not HEX64_RE.fullmatch(sha):
-            return {"ok": False, "error": f"This site's steam-builds.json has a malformed pin for {rel!r}. Reload the page."}
-    if any(k not in expected for k in keys):
-        return {"ok": False, "error": f"This site's steam-builds.json does not pin every key file for {site_build}. Reload the page."}
+    if not isinstance(doc, dict) or doc.get("format") != 1 or not isinstance(doc.get("builds"), list) or not doc["builds"]:
+        return {"ok": False, "error": "This site's builds.json is malformed. Reload the page."}
+    for b in doc["builds"]:
+        if not isinstance(b, dict) or not isinstance(b.get("name"), str) or not b["name"]:
+            return {"ok": False, "error": "This site's builds.json has a malformed build entry. Reload the page."}
+        files = b.get("files")
+        if not isinstance(files, dict) or not files:
+            return {"ok": False, "error": f"This site's builds.json has no file pins for {b['name']}. Reload the page."}
+        for rel, sha in files.items():
+            if not isinstance(rel, str) or not rel or not isinstance(sha, str) or not HEX64_RE.fullmatch(sha):
+                return {"ok": False, "error": f"This site's builds.json has a malformed pin for {rel!r}. Reload the page."}
     try:
         game_index = _index_game_files(game)
     except Refused as e:
         return {"ok": False, "error": str(e)}
+
+    if site_build is not None:
+        build = next((b for b in doc["builds"] if b.get("name") == site_build), None)
+        if build is None:
+            return {"ok": False, "error": f"This site's files don't agree ({site_build} isn't in builds.json). Reload the page."}
+    else:
+        asm_rel = f"{DATA_DIR}/Managed/Assembly-CSharp.dll"
+        asm_path = _resolve_game_file(game_index, game, asm_rel)
+        if asm_path is None or not asm_path.is_file():
+            return {"ok": False, "error": f"Missing {asm_rel}. Select the Steam or GOG Mother Russia Bleeds folder."}
+        asm_sha = sha256_file(asm_path)
+        build = next((b for b in doc["builds"] if b["files"].get(asm_rel) == asm_sha), None)
+        if build is None:
+            supported = " or ".join(b["name"] for b in doc["builds"])
+            return {
+                "ok": False,
+                "error": f"Unsupported copy of Mother Russia Bleeds. Select an unmodified {supported} folder.",
+            }
+
+    build_name = build["name"]
+    expected = build["files"]
     order = sorted(
         expected,
         key=lambda rel: (not rel.endswith(("Assembly-CSharp.dll", "globalgamemanagers")), rel),
@@ -225,11 +241,11 @@ def inspect(game_dir, steam_builds_path, site_build):
         return {
             "ok": False,
             "error": (
-                f"Your copy doesn't match {site_build} ({why}). "
+                f"Your copy doesn't match {build_name} ({why}). "
                 "Verify your game files and select the folder again."
             ),
         }
-    return {"ok": True, "build": site_build}
+    return {"ok": True, "build": build_name}
 
 
 def extract_script_layouts(game_dir) -> tuple[bytes, bytes]:
@@ -653,6 +669,46 @@ def make_cg_jobs(base_dir: Path, out_data_dir: Path, out_dir: Path, log=print) -
     return [["cg-jobs.bin", "out", str(dst)]], len(jobs)
 
 
+def make_aot_hints(base_dir: Path, out_data_dir: Path, out_dir: Path, log=print) -> dict:
+    """Computes `engine-classes.txt` and `persistent-calls.tsv` client-side from converted 6000.3 data
+    for RadicalDn2Cpp's in-browser AOT transpilation (not packed into the VPK)."""
+    import engine_classes
+    import persistent_calls
+
+    base = Path(base_dir)
+    schema_path = base / "typetrees" / "6000.3.23f1.bin"
+    if not schema_path.is_file():
+        raise Refused("the site has no typetrees/6000.3.23f1.bin; reload the page")
+
+    t0 = time.time()
+    names, unreadable = engine_classes.scan(out_data_dir)
+    if unreadable:
+        first_file, why = unreadable[0]
+        raise Refused(f"engine_classes scan failed on {first_file}: {why}")
+    class_names = persistent_calls.schema_class_names(schema_path)
+    targets, unresolved = persistent_calls.scan(out_data_dir, class_names)
+    if unresolved:
+        u_file, u_at, u_method, u_why = unresolved[0]
+        raise Refused(f"persistent_calls scan unresolved ({u_file}@{u_at} {u_method}: {u_why})")
+
+    hints_dir = Path(out_dir) / "aot-hints"
+    hints_dir.mkdir(parents=True, exist_ok=True)
+    ec_path = hints_dir / "engine-classes.txt"
+    pc_path = hints_dir / "persistent-calls.tsv"
+    engine_classes.write_list(names, ec_path)
+    persistent_calls.write_tsv(targets, pc_path)
+    log(
+        f"AOT reflection hints: {len(names)} engine classes, {len(targets)} persistent call targets "
+        f"({time.time() - t0:.1f} s)"
+    )
+    return {
+        "engine_classes": str(ec_path),
+        "persistent_calls": str(pc_path),
+        "engine_class_count": len(names),
+        "persistent_call_count": len(targets),
+    }
+
+
 def make_livearea(base_dir, out_dir, log=print):
     """Generates LiveArea art from the site's SHA-256-pinned `base/store/` images and `base/livearea.json`."""
     import livearea
@@ -827,10 +883,20 @@ def finish_build(inputs, out_dir, log, progress, parts=0, only_textures=None):
 
     # 5. Generate first-launch shader jobs (cg-jobs.bin) client-side when builtin-cg.json is present.
     if (base / "builtin-cg.json").is_file():
-        progress(0.91, "Preparing shader job list")
+        progress(0.90, "Preparing shader job list")
         cg_entries, n_jobs = make_cg_jobs(base, out_data, out, log=log)
         vpk += cg_entries
         summary["cg_jobs"] = n_jobs
+
+    # 5b. Compute client-side engine-classes.txt & persistent-calls.tsv for in-browser dn2cpp AOT.
+    aot_hints = None
+    if (base / "typetrees" / "6000.3.23f1.bin").is_file():
+        progress(0.93, "Scanning reflection hints for AOT")
+        aot_hints = make_aot_hints(base, out_data, out, log=log)
+        summary["aot_hints"] = {
+            "engine_classes": aot_hints["engine_class_count"],
+            "persistent_calls": aot_hints["persistent_call_count"],
+        }
 
     # 6. LiveArea artwork from pinned store images.
     progress(0.95, "LiveArea art")
@@ -846,5 +912,11 @@ def finish_build(inputs, out_dir, log, progress, parts=0, only_textures=None):
     }
 
     summary["seconds"] = round(time.time() - t_start, 1)
-    progress(1.0, "Ready to write VPK")
-    return {"entries": vpk, "summary": summary}
+    progress(1.0, "Data & assets ready")
+    result = {"entries": vpk, "summary": summary}
+    if aot_hints is not None:
+        result["aot_hints"] = {
+            "engine_classes": aot_hints["engine_classes"],
+            "persistent_calls": aot_hints["persistent_calls"],
+        }
+    return result
