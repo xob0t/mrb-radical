@@ -512,6 +512,27 @@ FIXED_AOT_ARTIFACTS = frozenset((
 FW_PREFIX = "aot/mrb-aot-wasm/_framework/"
 
 
+def _declared_cg_files(cg_programs_path: Path) -> set[str]:
+    """Parses `cg/cg-programs.txt` and returns the exact set of declared `cg/*` relative paths."""
+    declared = {"cg/cg-programs.txt"}
+    text = Path(cg_programs_path).read_text(encoding="utf-8")
+    for raw_line in text.splitlines():
+        line = raw_line.strip()
+        if not line or line.startswith("#") or line.startswith("radical-cg-programs"):
+            continue
+        cols = raw_line.split("\t")
+        if cols[0] != "program" or len(cols) < 6:
+            raise ValueError(f"{cg_programs_path}: malformed program line {line!r}")
+        for col in (cols[4], cols[5]):
+            name = col.strip()
+            if not name or name == "-":
+                continue
+            if "/" in name or "\\" in name or name in (".", "..") or not name.endswith(".cg"):
+                raise ValueError(f"{cg_programs_path}: unsafe shader filename {name!r}")
+            declared.add(f"cg/{name}")
+    return declared
+
+
 def _is_allowed_base_path(rel: str) -> bool:
     """Strict open-source allowlist for `web/base/` matching web/vpk.js."""
     if rel in REQUIRED_BASE_FILES or rel in FIXED_AOT_ARTIFACTS:
@@ -724,6 +745,16 @@ def validate_base_dir(base_dir: Path, *, radical_root: Path | None = None) -> di
     except (OSError, ValueError, KeyError, TypeError, json.JSONDecodeError) as exc:
         raise ValueError(f"{base / 'builtin-cg.json'}: invalid builtin-cg.json ({exc})") from None
 
+    declared_cg = _declared_cg_files(base / "cg" / "cg-programs.txt")
+    actual_cg = {rel for rel in seen_logical if rel.startswith("cg/")}
+    if actual_cg != declared_cg:
+        extra_cg = sorted(actual_cg - declared_cg)
+        missing_cg = sorted(declared_cg - actual_cg)
+        raise ValueError(
+            f"{base / 'cg'}: shader files do not match cg-programs.txt "
+            f"(undeclared={extra_cg}, missing={missing_cg})"
+        )
+
     try:
         builds_doc = load_builds(base / "builds.json")
     except SystemExit as exc:
@@ -879,11 +910,14 @@ def stage_open_base(
         for name, data in sorted(art.items()):
             record(f"{STORE_DIR}/{name}", data)
 
-        # Copy MRB's open-source Cg shaders.
+        # Copy only cg-programs.txt and the exact .cg shader files declared by it.
         cg_dir = REPO / "radical" / "cg"
-        for p in sorted(cg_dir.rglob("*")):
-            if p.is_file():
-                record(f"cg/{p.relative_to(cg_dir).as_posix()}", p.read_bytes())
+        declared_cg = _declared_cg_files(cg_dir / "cg-programs.txt")
+        for rel in sorted(declared_cg):
+            src = cg_dir / rel[len("cg/"):]
+            if not src.is_file():
+                raise FileNotFoundError(f"missing declared shader file {src}")
+            record(rel, src.read_bytes())
 
         # Stage MRB AOT source bundle + Unity 6000.3 module bundle.
         record("aot/sources.tar.gz", sources_tar_gz)

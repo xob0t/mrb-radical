@@ -155,6 +155,43 @@ export function readBaseManifest(manifest) {
   };
 }
 
+export function parseDeclaredCgFiles(cgProgramsText) {
+  const declared = new Set(['cg/cg-programs.txt']);
+  for (const rawLine of String(cgProgramsText || '').split(/\r?\n/)) {
+    const line = rawLine.trim();
+    if (!line || line.startsWith('#') || line.startsWith('radical-cg-programs')) continue;
+    const cols = rawLine.split('\t');
+    if (cols[0] !== 'program' || cols.length < 6) {
+      throw new Error(`Malformed cg/cg-programs.txt line: ${line}`);
+    }
+    for (const fileCol of [cols[4], cols[5]]) {
+      const name = String(fileCol || '').trim();
+      if (!name || name === '-') continue;
+      if (name.includes('/') || name.includes('\\') || name === '.' || name === '..' || !name.endsWith('.cg')) {
+        throw new Error(`Unsafe shader filename in cg/cg-programs.txt: ${name}`);
+      }
+      declared.add(`cg/${name}`);
+    }
+  }
+  return declared;
+}
+
+export function validateDeclaredCg(base, cgProgramsText) {
+  const declared = parseDeclaredCgFiles(cgProgramsText);
+  const actual = new Set(Object.keys((base && base.files) || {}).filter((p) => p.startsWith('cg/')));
+  for (const rel of actual) {
+    if (!declared.has(rel)) {
+      throw new Error(`base-manifest.json contains undeclared shader file ${rel}`);
+    }
+  }
+  for (const rel of declared) {
+    if (!actual.has(rel)) {
+      throw new Error(`base-manifest.json is missing shader file ${rel} declared in cg/cg-programs.txt`);
+    }
+  }
+  return declared;
+}
+
 // Streams the self-contained VPK: verified open-source base files, then browser-built
 // eboot.bin / data / LiveArea / trophies / cg-jobs, then untouched player audio streams (.resource).
 export async function writeVpk(zip, { base, readBase, outputs, gameFiles, onStep = () => {} }) {
@@ -174,6 +211,10 @@ export async function writeVpk(zip, { base, readBase, outputs, gameFiles, onStep
   if (!seenVpkLower.has('eboot.bin')) {
     throw new Error('VPK is missing browser-compiled eboot.bin.');
   }
+  // Verify cg/ entries against the SHA-256-verified cg/cg-programs.txt before streaming any cg/*.cg into the VPK.
+  const cgManifestBytes = await readBase('cg/cg-programs.txt');
+  validateDeclaredCg(base, new TextDecoder().decode(cgManifestBytes));
+
   const total = base.vpkEntries.reduce((n, [, rel]) => n + base.files[rel].size, 0)
     + outputs.reduce((n, [, b]) => n + b.byteLength, 0)
     + gameFiles.reduce((n, [, f]) => n + f.size, 0);
@@ -181,7 +222,7 @@ export async function writeVpk(zip, { base, readBase, outputs, gameFiles, onStep
   const step = (text) => onStep(Math.min(0.99, done / Math.max(1, total)), text);
   for (const [dst, rel] of base.vpkEntries) {
     step(`Adding ${dst}`);
-    const bytes = await readBase(rel);
+    const bytes = rel === 'cg/cg-programs.txt' ? cgManifestBytes : await readBase(rel);
     await zip.addBytes(dst, bytes);
     done += bytes.byteLength;
   }

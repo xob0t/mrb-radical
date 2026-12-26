@@ -131,9 +131,14 @@ bindWorkerApi({
 
     progress(0.14, 'Starting .NET WebAssembly transpiler');
     const frameworkUrl = new URL(`${baseFolder}/aot/mrb-aot-wasm/_framework/`, self.location.href).href;
+    const fwPrefix = 'aot/mrb-aot-wasm/_framework/';
+    const frameworkJsNames = Object.keys(filesMap || {})
+      .filter((p) => p.startsWith(fwPrefix) && p.endsWith('.js'))
+      .map((p) => p.slice(fwPrefix.length))
+      .sort();
     const verifyFrameworkResource = async (name, uri) => {
       const baseName = String(name || '').replace(/^.*\//, '');
-      const rel = `aot/mrb-aot-wasm/_framework/${baseName}`;
+      const rel = `${fwPrefix}${baseName}`;
       const spec = filesMap && filesMap[rel];
       if (!spec) {
         throw new Error(`Unmanifested .NET framework resource requested: ${rel}`);
@@ -145,6 +150,7 @@ bindWorkerApi({
 
     const mrbWasm = await loadMrbAotWasm(frameworkUrl, {
       verifyResource: verifyFrameworkResource,
+      frameworkJsNames,
       onStdout: (line) => {
         if (line && (line.startsWith('[') || line.startsWith('pass ') || line.startsWith('dn2cpp: '))) {
           log(`aot: ${line}`);

@@ -914,12 +914,13 @@ const mFmt2 = validManifest();
 mFmt2.format = 2;
 assert.throws(() => readBaseManifest(mFmt2), /format 3/);
 
-// writeVpk requires browser-compiled eboot.bin and rejects case-insensitive collisions
+// writeVpk requires browser-compiled eboot.bin, validates cg/ against cg-programs.txt, and rejects collisions
 const fakeZip = {{ addBytes: async () => {{}}, addBlob: async () => {{}}, finish: async () => 123 }};
+const validCgManifest = new TextEncoder().encode('radical-cg-programs 1\\n');
 await assert.rejects(
   () => writeVpk(fakeZip, {{
     base: ok,
-    readBase: async () => new Uint8Array(1),
+    readBase: async (rel) => rel === 'cg/cg-programs.txt' ? validCgManifest : new Uint8Array(1),
     outputs: [['data/level0', new Uint8Array(1)]],
     gameFiles: [],
   }}),
@@ -928,15 +929,28 @@ await assert.rejects(
 await assert.rejects(
   () => writeVpk(fakeZip, {{
     base: ok,
-    readBase: async () => new Uint8Array(1),
+    readBase: async (rel) => rel === 'cg/cg-programs.txt' ? validCgManifest : new Uint8Array(1),
     outputs: [['eboot.bin', new Uint8Array(1)], ['data/audio.resource', new Uint8Array(1)]],
     gameFiles: [['data/AUDIO.RESOURCE', {{ size: 1 }}]],
   }}),
   /Duplicate VPK entry path/,
 );
+// Undeclared cg/unused-test.cg must be rejected before entering the VPK
+const mUnusedCg = validManifest();
+mUnusedCg.files.push(entry('cg/unused-test.cg', '8'));
+const baseUnusedCg = readBaseManifest(mUnusedCg);
+await assert.rejects(
+  () => writeVpk(fakeZip, {{
+    base: baseUnusedCg,
+    readBase: async (rel) => rel === 'cg/cg-programs.txt' ? validCgManifest : new Uint8Array(1),
+    outputs: [['eboot.bin', new Uint8Array(4)]],
+    gameFiles: [],
+  }}),
+  /undeclared shader file cg\\/unused-test\\.cg/,
+);
 const total = await writeVpk(fakeZip, {{
   base: ok,
-  readBase: async () => new Uint8Array(1),
+  readBase: async (rel) => rel === 'cg/cg-programs.txt' ? validCgManifest : new Uint8Array(1),
   outputs: [['eboot.bin', new Uint8Array(4)], ['data/level0', new Uint8Array(2)]],
   gameFiles: [],
 }});
@@ -947,6 +961,79 @@ console.log('JS_OK');
         r = subprocess.run([node, "--input-type=module", "-e", script], capture_output=True, text=True, check=False)
         self.assertEqual(r.returncode, 0, f"stdout={r.stdout}\nstderr={r.stderr}")
         self.assertEqual(r.stdout.strip(), "JS_OK")
+
+    def test_mrb_aot_wasm_loader_verified_js_and_resource_loader(self):
+        node = shutil.which("node")
+        if not node:
+            self.skipTest("node not installed")
+        loader_url = (REPO / "tools" / "web-aot" / "mrb_aot_wasm.mjs").as_uri()
+        script = f"""
+import assert from 'node:assert/strict';
+import {{ loadMrbAotWasm }} from {json.dumps(loader_url)};
+
+const fakeDotnetJs = `
+const scriptUrl = import.meta.url;
+export const dotnet = {{
+  _loader: null,
+  withModuleConfig() {{ return this; }},
+  withResourceLoader(fn) {{ this._loader = fn; return this; }},
+  async create() {{
+    const baseDir = scriptUrl.slice(0, scriptUrl.lastIndexOf('/') + 1);
+    const resolvedRuntime = new URL('dotnet.runtime.fake.js', baseDir).toString();
+    const rtUrl = this._loader('dotnetjs', 'dotnet.runtime.fake.js', resolvedRuntime);
+    assert.equal(typeof rtUrl, 'string', 'dotnetjs must return a synchronous URL string');
+    const rtMod = await import(rtUrl);
+    assert.equal(rtMod.tag, 'verified-runtime');
+    const wasmResp = await this._loader('dotnetwasm', 'dotnet.native.wasm', new URL('dotnet.native.wasm', baseDir).toString());
+    assert.ok(wasmResp instanceof Response, 'dotnetwasm must return Response');
+    const wasmBytes = new Uint8Array(await wasmResp.arrayBuffer());
+    assert.deepEqual(Array.from(wasmBytes), [0, 97, 115, 109]);
+    // Unverified JS module must throw synchronously
+    assert.throws(() => this._loader('dotnetjs', 'evil.js', 'https://example.invalid/_framework/evil.js'), /Unverified \\.NET JS module/);
+    return {{
+      Module: {{ FS: {{}} }},
+      async getAssemblyExports(name) {{
+        assert.equal(name, 'dn2cpp.dll');
+        return {{ MrbAotExports: {{ RunFullMrbManagedPipeline: () => 0 }} }};
+      }},
+    }};
+  }},
+}};
+`;
+const fakeRuntimeJs = `export const tag = 'verified-runtime';\\nexport const selfUrl = import.meta.url;\\n`;
+const enc = new TextEncoder();
+const blobs = new Map([
+  ['dotnet.js', enc.encode(fakeDotnetJs)],
+  ['dotnet.runtime.fake.js', enc.encode(fakeRuntimeJs)],
+  ['dotnet.native.wasm', new Uint8Array([0, 97, 115, 109])],
+]);
+const verified = [];
+// Deliberately non-existent origin so any unverified network/FS import would fail.
+const mrb = await loadMrbAotWasm('https://verified-only.invalid/base/aot/mrb-aot-wasm/_framework/', {{
+  frameworkJsNames: ['dotnet.js', 'dotnet.runtime.fake.js'],
+  verifyResource: async (name) => {{
+    verified.push(name);
+    const b = blobs.get(name);
+    if (!b) throw new Error(`unexpected ${{name}}`);
+    return b;
+  }},
+}});
+assert.equal(typeof mrb.runPipeline, 'function');
+assert.deepEqual(verified.sort(), ['dotnet.js', 'dotnet.native.wasm', 'dotnet.runtime.fake.js']);
+
+// Tampered/failed verifyResource must reject before import
+await assert.rejects(
+  () => loadMrbAotWasm('https://verified-only.invalid/base/aot/mrb-aot-wasm/_framework/', {{
+    frameworkJsNames: ['dotnet.js'],
+    verifyResource: async () => {{ throw new Error('sha256 mismatch'); }},
+  }}),
+  /sha256 mismatch/,
+);
+console.log('LOADER_UNIT_OK');
+"""
+        r = subprocess.run([node, "--input-type=module", "-e", script], capture_output=True, text=True, check=False)
+        self.assertEqual(r.returncode, 0, f"stdout={r.stdout}\nstderr={r.stderr}")
+        self.assertEqual(r.stdout.strip(), "LOADER_UNIT_OK")
 
 
 class TestOpenBaseAndPages(unittest.TestCase):
@@ -1091,6 +1178,16 @@ class TestOpenBaseAndPages(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError, "unlisted path"):
                     stage_web.validate_base_dir(base, radical_root=RADICAL)
                 ep.unlink()
+
+            # Undeclared cg/unused-test.cg is rejected by validate_base_dir
+            m = json.loads(orig)
+            ucg = base / "cg" / "unused-test.cg"
+            ucg.write_bytes(b"void main() {}")
+            m["files"].append({"path": "cg/unused-test.cg", "size": 14, "sha256": sha256_bytes(b"void main() {}")})
+            mpath.write_text(json.dumps(m), encoding="utf-8")
+            with self.assertRaisesRegex(ValueError, "shader files do not match cg-programs.txt"):
+                stage_web.validate_base_dir(base, radical_root=RADICAL)
+            ucg.unlink()
 
             # Missing aot_toolchain.llvm_uncompressed is rejected
             m = json.loads(orig)

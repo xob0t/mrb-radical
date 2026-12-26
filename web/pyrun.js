@@ -2,6 +2,7 @@
 // Zero encrypted files or decryption keys: all base files are SHA-256-verified open-source artifacts.
 // Adapted from xob0t/rubinite-radical's web/pyrun.js (MIT, (c) 2026 xob0t). Nothing here touches the DOM.
 'use strict';
+import { validateDeclaredCg } from './vpk.js?v=5';
 
 export const PACKAGES = ['numpy', 'pillow', 'lz4', 'brotli', 'attrs', 'fsspec'];
 
@@ -84,6 +85,11 @@ export async function installBase(py, fetchBytes, pinned, {
     const bytes = await checked(await fetchBytes(rel), spec, rel);
     return [rel, bytes];
   }));
+  if (cg) {
+    const cgManifestEntry = inputs.find(([rel]) => rel === 'cg/cg-programs.txt');
+    if (!cgManifestEntry) throw new Error('base-manifest.json is missing cg/cg-programs.txt.');
+    validateDeclaredCg({ files }, new TextDecoder().decode(cgManifestEntry[1]));
+  }
   for (const [rel, bytes] of inputs) writeFsFile(py, `/base/${rel}`, bytes);
 }
 
