@@ -1,18 +1,19 @@
 // Mother Russia Bleeds browser builder: Pyodide Web Worker.
 // Mounts the player's game folder read-only at /game via WORKERFS (so 2.7 GiB of .resS streams are never copied
-// into browser RAM) and runs web/builder.py to convert 5.3 -> 6000.3 data, build the Vita texture pack, compose
-// LiveArea art, and pack TROPHY.TRP. Generic RPC comes from Radical's tools/web-builder/worker_helpers.js.
+// into browser RAM) and runs web/builder.py to extract script layouts, convert 5.3 -> 6000.3 data, build the Vita
+// texture pack, generate cg-jobs.bin, expand first-use hints, compose LiveArea art, and pack TROPHY.TRP.
 // Adapted from xob0t/rubinite-radical's web/worker.js (MIT, (c) 2026 xob0t).
 import { encode } from './dxt.js';
 import { loadPyodide } from 'https://cdn.jsdelivr.net/pyodide/v314.0.8/full/pyodide.mjs';
 import { bindWorkerApi, downloadBytes } from './worker_helpers.js';
-import { PACKAGES, checkInstall, installPython, runBuild } from './pyrun.js?v=3';
+import { PACKAGES, checkInstall, installPython, runBuild } from './pyrun.js?v=5';
 
 const HINT = 'Stage the site with: python -I scripts/vita/stage_web.py';
 const fetchBytes = (url) => downloadBytes(url, HINT);
 let pyPromise = null;
 let mounted = false;
 let verified = null;
+let verifiedMeta = null;
 
 const scripts = new Map();
 function python(sources) {
@@ -72,18 +73,16 @@ function clearOutput(py) {
 
 class BuildFailure extends Error {}
 
-async function prepareParts(py, files, log, progress) {
+async function prepareParts(py, files, { layouts53, layouts6, packBuild }, log, progress) {
   const count = workerCount();
   if (count === 1) return 0;
   const workers = [];
   const fractions = Array(count).fill(0);
-  // Share the checked conversion inputs, never the decryption key. Game files
+  // Share the client-extracted script layouts (never any decryption key). Game files
   // are structured-cloned File handles, not copies of the 2.7 GiB streams.
-  const base = ['plan.json', 'layouts-5.3.json', 'layouts-6000.3.json']
-    .map((name) => [name, py.FS.readFile('/base/' + name)]);
   log(`Converting game data and packing textures with ${count} workers`);
   const start = performance.now();
-  progress(0.08, 'Starting conversion workers');
+  progress(0.06, 'Starting conversion workers');
   function run(index) {
     return new Promise((resolve, reject) => {
       const helper = new Worker(import.meta.url, { type: 'module' });
@@ -100,23 +99,25 @@ async function prepareParts(py, files, log, progress) {
           fractions[index] = data.fraction;
           const done = fractions.reduce((a, b) => a + b, 0);
           const label = fractions.every((f) => f >= 0.25) ? 'Packing textures' : 'Converting game data';
-          progress(0.08 + 0.82 * done / count, label);
+          progress(0.06 + 0.82 * done / count, label);
         } else if (data.result?.unavailable) {
           reject(new Error(data.result.unavailable));
         } else if (data.failure) {
-          // A rejected game file or failed texture check will also fail serially.
           reject(new BuildFailure(data.failure));
         } else {
           helper.terminate();
           resolve(data.result.outputs);
         }
       };
-      helper.postMessage({ id: 1, fn: 'part', args: [files, base, scripts, index, count] });
+      helper.postMessage({
+        id: 1,
+        fn: 'part',
+        args: [files, layouts53, layouts6, packBuild, scripts, index, count],
+      });
     });
   }
   try {
     const parts = await Promise.all(fractions.map((_, i) => run(i)));
-    // Drop each transferred buffer once the filesystem has its own copy.
     while (parts.length) {
       for (const [path, bytes] of parts.pop()) {
         py.FS.mkdirTree(path.slice(0, path.lastIndexOf('/')));
@@ -129,7 +130,7 @@ async function prepareParts(py, files, log, progress) {
     if (error instanceof BuildFailure) throw error;
     log(`Parallel build stopped (${error.message}). Retrying with one worker.`);
     clearOutput(py);
-    progress(0.08, 'Restarting conversion with one worker');
+    progress(0.06, 'Restarting conversion with one worker');
     return 0;
   } finally {
     for (const worker of workers) worker.terminate();
@@ -140,19 +141,30 @@ const log = (text) => self.postMessage({ event: 'line', text });
 const progress = (fraction, text) => self.postMessage({ event: 'step', fraction, text });
 
 bindWorkerApi({
-  async part(files, base, sources, index, count) {
+  async part(files, layouts53, layouts6, packBuild, sources, index, count) {
     try {
       const py = await python(sources);
       mountGame(py, files);
-      py.FS.mkdirTree('/base');
-      for (const [name, bytes] of base) py.FS.writeFile('/base/' + name, bytes);
       const builder = py.globals.get('builder');
-      const paths = builder.prepare_part('/game', '/base', '/out', index, count, log, progress).toJs();
+      let l53Py, l6Py, l53Bytes, l6Bytes, pathsPy, paths;
+      try {
+        l53Py = py.toPy(layouts53);
+        l6Py = py.toPy(layouts6);
+        l53Bytes = l53Py.tobytes();
+        l6Bytes = l6Py.tobytes();
+        pathsPy = builder.prepare_part('/game', l53Bytes, l6Bytes, packBuild, '/out', index, count, log, progress);
+        paths = pathsPy.toJs();
+      } finally {
+        pathsPy?.destroy();
+        l6Bytes?.destroy();
+        l53Bytes?.destroy();
+        l6Py?.destroy();
+        l53Py?.destroy();
+        builder?.destroy();
+      }
       const outputs = paths.map((path) => [path, py.FS.readFile(path)]);
       return { outputs, transfer: outputs.map(([, bytes]) => bytes.buffer) };
     } catch (error) {
-      // Pyodide exposes the Python exception class as type. Refused means the
-      // input failed validation. Resource failures can occur even after startup.
       if (error.type === 'Refused') throw error;
       return { unavailable: error.message || String(error) };
     }
@@ -165,31 +177,34 @@ bindWorkerApi({
 
   async check(files, pinned, folder) {
     verified = null;
+    verifiedMeta = null;
     const py = await python();
     mountGame(py, files);
-    const byLower = new Map(files.map(({ relPath, file }) => [relPath.toLowerCase(), file]));
     const verdict = await checkInstall(py, {
       fetchBytes: (path) => fetchBytes(`${folder}/${path}`),
       pinned,
       gameDir: '/game',
-      readKeyFile: async (rel) => {
-        const file = byLower.get(rel.toLowerCase());
-        return file ? new Uint8Array(await file.arrayBuffer()) : null;
-      },
     });
     if (!verdict.ok) return verdict;
     verified = files;
-    const key = verdict.key.slice().buffer;
-    return { ...verdict, key, transfer: [key] };
+    verifiedMeta = {
+      buildName: verdict.build,
+      packBuild: `web ${verdict.build}`,
+    };
+    return verdict;
   },
 
   async build() {
-    if (!verified) throw new Error('Select and verify the game folder first.');
+    if (!verified || !verifiedMeta) throw new Error('Select and verify the game folder first.');
     const py = await python();
     clearOutput(py);
     const res = await runBuild(py, {
-      gameDir: '/game', log, progress,
-      prepare: () => prepareParts(py, verified, log, progress),
+      gameDir: '/game',
+      buildName: verifiedMeta.buildName,
+      packBuild: verifiedMeta.packBuild,
+      log,
+      progress,
+      prepare: (shared) => prepareParts(py, verified, shared, log, progress),
     });
     const outputs = [];
     const game = [];
@@ -203,7 +218,17 @@ bindWorkerApi({
         game.push([dst, path]);
       }
     }
+    let aotHints = null;
+    if (res.aot_hints) {
+      const ecBytes = py.FS.readFile(res.aot_hints.engine_classes);
+      const pcBytes = py.FS.readFile(res.aot_hints.persistent_calls);
+      aotHints = {
+        engineClasses: ecBytes.buffer,
+        persistentCalls: pcBytes.buffer,
+      };
+      transfer.push(ecBytes.buffer, pcBytes.buffer);
+    }
     clearOutput(py);
-    return { summary: res.summary, outputs, game, transfer };
+    return { summary: res.summary, outputs, game, aotHints, transfer };
   },
 });

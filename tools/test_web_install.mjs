@@ -6,6 +6,10 @@ const files = [
   'Mother Russia Bleeds.exe',
   'Mother Russia Bleeds_Data/globalgamemanagers',
   'Mother Russia Bleeds_Data/Managed/Assembly-CSharp.dll',
+  'Mother Russia Bleeds_Data/Managed/Assembly-CSharp-firstpass.dll',
+  'Mother Russia Bleeds_Data/Managed/Rewired_Core.dll',
+  'Mother Russia Bleeds_Data/Managed/Rewired_Windows_Lib.dll',
+  'Mother Russia Bleeds_Data/Managed/UnityEngine.UI.dll',
   'Mother Russia Bleeds_Data/level0',
 ];
 const player = (prefix) => files.map((name) => ({ relPath: prefix + name, file: { name } }));
@@ -26,20 +30,24 @@ test('direct Steam and GOG player folders work independently of folder name', ()
   }
 });
 
-test('incomplete x64, x86-only root and case collisions fail closed', () => {
+test('incomplete x64, missing Rewired_Windows_Lib.dll, x86-only root and case collisions fail closed', () => {
   const x64 = player('windows_x64/');
   assert.throws(() => scanFileEntries('GOG', [x64[0], ...player('windows_x86/')]), /incomplete/);
+  assert.throws(
+    () => scanFileEntries('Steam', player('').filter((e) => !e.relPath.endsWith('Rewired_Windows_Lib.dll'))),
+    /Rewired_Windows_Lib\.dll/,
+  );
   assert.throws(() => scanFileEntries('GOG', player('windows_x86/')), /not found/);
   assert.throws(() => scanFileEntries('GOG', [...x64, { relPath: x64[1].relPath.toUpperCase() }]), /colliding/);
 });
 
-test('only known assemblies select a release and local staging can serve either under base', () => {
-  const routes = { steam: 'base', gog: 'base-gog' };
+test('only known assemblies select the unified open-source base', () => {
+  const routes = { steam: 'base', gog: 'base' };
   assert.equal(selectBase('steam', routes), 'base');
-  assert.equal(selectBase('gog', routes), 'base-gog');
-  assert.equal(selectBase('gog', { gog: 'base' }), 'base');
+  assert.equal(selectBase('gog', routes), 'base');
   assert.throws(() => selectBase('gog', null), /Unsupported/);
   assert.throws(() => selectBase('x86', routes), /Unsupported/);
+  assert.throws(() => selectBase('gog', { gog: 'base-gog' }), /Unsupported/);
   assert.throws(() => selectBase('gog', { gog: '../other' }), /Unsupported/);
 });
 

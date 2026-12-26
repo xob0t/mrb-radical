@@ -1,0 +1,52 @@
+<Project Sdk="Microsoft.NET.Sdk.WebAssembly">
+  <PropertyGroup>
+    <TargetFramework>net11.0</TargetFramework>
+    <OutputType>Exe</OutputType>
+    <AssemblyName>dn2cpp</AssemblyName>
+    <Nullable>disable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <WasmMainJSPath>mrb_aot_wasm.mjs</WasmMainJSPath>
+    <RunAOTCompilation>false</RunAOTCompilation>
+    <PublishTrimmed>false</PublishTrimmed>
+    <InvariantGlobalization>true</InvariantGlobalization>
+    <NoWarn>$(NoWarn);CS0168;CS0169;CS0219;CS0414;CS0618;CS0649;CS8632;SYSLIB0050</NoWarn>
+    <RadicalRoot Condition="'$(RadicalRoot)' == ''">$(MSBuildThisFileDirectory)..\..\..\radical</RadicalRoot>
+    <Dn2CppRoot Condition="'$(Dn2CppRoot)' == ''">$(RadicalRoot)\work\dn2cpp</Dn2CppRoot>
+    <MrbRoot>$(MSBuildThisFileDirectory)..\..</MrbRoot>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Mono.Cecil" Version="0.10.4" />
+    <PackageReference Include="Microsoft.CodeAnalysis.CSharp" Version="4.12.0" />
+    <ProjectReference Include="$(Dn2CppRoot)\src\Dn2Cpp.Transpiler\Dn2Cpp.Transpiler.csproj" />
+    <ProjectReference Include="$(Dn2CppRoot)\src\Dn2Cpp.Runtime\Dn2Cpp.Runtime.csproj" />
+
+    <!-- Radical dn2cpp backend -->
+    <Compile Include="$(RadicalRoot)\tools\dn2cpp-radical\*.cs"
+             Exclude="$(RadicalRoot)\tools\dn2cpp-radical\Program.cs" />
+
+    <!-- Radical repair engine + shape passes (exclude CLI entrypoints) -->
+    <Compile Include="$(RadicalRoot)\tools\recovered\engine\*.cs" />
+    <Compile Include="$(RadicalRoot)\tools\recovered\repairs\ArrayStores.cs" />
+    <Compile Include="$(RadicalRoot)\tools\recovered\repairs\AssemblyRefs.cs" />
+    <Compile Include="$(RadicalRoot)\tools\recovered\repairs\Bind.cs" />
+    <Compile Include="$(RadicalRoot)\tools\recovered\repairs\Delegates.cs" />
+    <Compile Include="$(RadicalRoot)\tools\recovered\repairs\Gate.cs" />
+    <Compile Include="$(RadicalRoot)\tools\recovered\repairs\NoRules.cs" />
+    <Compile Include="$(RadicalRoot)\tools\recovered\repairs\PlatformStubs.cs" />
+    <Compile Include="$(RadicalRoot)\tools\recovered\repairs\StructBits.cs" />
+    <Compile Include="$(RadicalRoot)\tools\recovered\repairs\Typing.cs" />
+
+    <!-- MRB 5.3 -> 6000.3 Cecil rewriter (exclude Program.cs & Layouts.cs) -->
+    <Compile Include="$(MrbRoot)\tools\upgrade\code\Il.cs" />
+    <Compile Include="$(MrbRoot)\tools\upgrade\code\Inject.cs" />
+    <Compile Include="$(MrbRoot)\tools\upgrade\code\Resolver.cs" />
+    <Compile Include="$(MrbRoot)\tools\upgrade\code\Rewriter.cs" />
+    <Compile Include="$(MrbRoot)\tools\upgrade\code\Scan.cs" />
+    <Compile Include="$(MrbRoot)\tools\upgrade\code\Types.cs" />
+
+    <!-- MRB 6 Cecil passes -->
+    <Compile Include="$(MrbRoot)\radical\passes\*.cs" />
+  </ItemGroup>
+</Project>

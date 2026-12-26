@@ -46,8 +46,10 @@ export function scanFileEntries(rootName, fileEntries) {
   if (!byLower.has(`${dataPrefixLower}globalgamemanagers`)) {
     throw new Error(`Missing ${DATA_DIR}/globalgamemanagers: the install is incomplete.`);
   }
-  if (!byLower.has(`${dataPrefixLower}managed/assembly-csharp.dll`)) {
-    throw new Error(`Missing ${DATA_DIR}/Managed/Assembly-CSharp.dll: the install is incomplete.`);
+  for (const dll of ['Assembly-CSharp.dll', 'Assembly-CSharp-firstpass.dll', 'Rewired_Core.dll', 'Rewired_Windows_Lib.dll', 'UnityEngine.UI.dll']) {
+    if (!byLower.has(`${dataPrefixLower}managed/${dll.toLowerCase()}`)) {
+      throw new Error(`Missing ${DATA_DIR}/Managed/${dll}: the install is incomplete.`);
+    }
   }
 
   const picked = [];
@@ -67,10 +69,11 @@ export function scanFileEntries(rootName, fileEntries) {
   return { picked, assembly: byLower.get(`${dataPrefixLower}managed/assembly-csharp.dll`).file };
 }
 
-// Routing is only a hint. The worker checks every pin in the selected release before building.
+// Routing checks that the selected Assembly-CSharp.dll matches a known Steam or GOG release.
+// The unified open-source `base/` builds eboot.bin client-side for both stores.
 export function selectBase(sha, routes) {
   const folder = routes && Object.hasOwn(routes, sha) ? routes[sha] : null;
-  if (folder !== 'base' && folder !== 'base-gog') {
+  if (folder !== 'base') {
     throw new Error('Unsupported game files. Select an unmodified Steam build 1390163 or GOG 2.4.0.6 (windows_x64).');
   }
   return folder;
