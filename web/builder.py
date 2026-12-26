@@ -278,14 +278,57 @@ def derive_app_info(steam_data_dir: Path) -> bytes:
 
 
 def discover_convertible(steam_data_dir: Path) -> list[dict]:
-    """Discovers every Unity 5.3 serialized file in `steam_data_dir` that U2 converts to 6000.3."""
+    """Discovers every Unity 5.3 serialized file in `steam_data_dir` that U2 converts to 6000.3,
+    verifying that every BuildSettings scene and serialized external dependency is present."""
     _ensure_convert_path()
     import inventory as conv_inv
+    import layouts
+    import migrate
+    import sfile
 
     steam_root = Path(steam_data_dir)
     files = conv_inv.data_files(steam_root)
     if not files:
         raise Refused(f"{DATA_DIR} has no convertible Unity 5.3 serialized files")
+
+    by_lower = {f.relative_to(steam_root).as_posix().lower(): f for f in files}
+    for req in ("globalgamemanagers", "globalgamemanagers.assets"):
+        if req not in by_lower:
+            raise Refused(f"{DATA_DIR}/{req} is missing")
+
+    try:
+        ggm = sfile.load(by_lower["globalgamemanagers"])
+    except Exception as exc:  # noqa: BLE001
+        raise Refused(f"{DATA_DIR}/globalgamemanagers is unreadable ({exc})") from None
+    bs = next((o for o in ggm.objects.values() if o.class_id == 141), None)
+    if bs is None:
+        raise Refused(f"{DATA_DIR}/globalgamemanagers has no BuildSettings (ClassID 141)")
+    bs_val = migrate.read_partial(layouts.node(141, conv_inv.SOURCE), bs.get_raw_data())
+    scenes = bs_val.get("scenes") or bs_val.get("m_Scenes")
+    if not isinstance(scenes, list) or not scenes:
+        raise Refused(f"{DATA_DIR}/globalgamemanagers BuildSettings declares no scenes")
+    for idx in range(len(scenes)):
+        level_name = f"level{idx}"
+        if level_name not in by_lower:
+            raise Refused(
+                f"{DATA_DIR}/{level_name} is missing (BuildSettings declares {len(scenes)} scenes)"
+            )
+
+    for f in files:
+        rel = f.relative_to(steam_root).as_posix()
+        try:
+            sf = ggm if rel.lower() == "globalgamemanagers" else sfile.load(f)
+        except Exception as exc:  # noqa: BLE001
+            raise Refused(f"{DATA_DIR}/{rel} is unreadable ({exc})") from None
+        for ext in sf.externals:
+            ext_path = (ext.path or "").replace("\\", "/").lstrip("/")
+            if not ext_path:
+                continue
+            ext_low = ext_path.lower()
+            check_low = ("resources/" + ext_low[len("library/"):]) if ext_low.startswith("library/") else ext_low
+            if check_low not in by_lower:
+                raise Refused(f"{DATA_DIR}/{ext_path} is missing (referenced by {rel})")
+
     return [
         {"path": f.relative_to(steam_root).as_posix(), "source_size": f.stat().st_size}
         for f in files
@@ -366,18 +409,20 @@ def _finish_pack(writer, out_dir, by_format, t0):
 
 
 def build_texture_pack(converted_data_dir, stream_dir, pack_build, out_dir, log, progress,
-                       frac=(0.28, 0.90), only_files=None):
+                       frac=(0.28, 0.90), only_files=None, inv=None):
     """Discovers every non-readable Texture2D in `converted_data_dir` and builds the Vita texture substitution pack."""
     import subst
     import texture_build
 
-    inv = subst.inventory(converted_data_dir)
+    if inv is None:
+        inv = subst.inventory(converted_data_dir)
     textures = [
         t for t in inv["textures"]
         if only_files is None or t["file"] in only_files
     ]
     if not textures:
         return None, None, None, inv["streams"]
+    expected_keys = {(t["file"], t["path_id"]) for t in textures}
     jobs = texture_build.plan_jobs(textures, converted_data_dir, only=None, stream_dir=stream_dir)
     writer = subst.Writer(pack_build, lz4=True)
     total = sum(t["info"]["data_size"] for t in textures) or 1
@@ -398,6 +443,13 @@ def build_texture_pack(converted_data_dir, stream_dir, pack_build, out_dir, log,
         progress(lo + (hi - lo) * done_bytes / total, f"Textures: {len(seen)} of {len(textures)}")
         if i % 4 == 0 or i == len(jobs) - 1:
             log(f"  {i + 1}/{len(jobs)} jobs, {len(seen)} textures ({time.time() - t0:.0f} s)")
+    missing_keys = sorted(expected_keys - seen)
+    extra_keys = sorted(seen - expected_keys)
+    if missing_keys or extra_keys:
+        raise Refused(
+            f"texture pack key mismatch: {len(seen)} encoded vs {len(expected_keys)} discovered "
+            f"(missing {len(missing_keys)}, unexpected {len(extra_keys)})"
+        )
     m, manifest_sha, stats = _finish_pack(writer, out_dir, by_format, t0)
     return m, manifest_sha, stats, inv["streams"]
 
@@ -432,6 +484,8 @@ def _stream_file_sizes(steam_data: Path) -> dict[str, int]:
 
 def prepare_part(game_dir, layouts_53, layouts_6000, pack_build, out_dir, index, count, log, progress):
     """Convert a disjoint batch of 5.3 files and build their partial texture pack in one Web Worker."""
+    import subst
+
     steam = _canonical_data_dir(Path(game_dir))
     all_entries = discover_convertible(steam)
     names = set(split_work(all_entries, count, _stream_file_sizes(steam))[index])
@@ -443,8 +497,16 @@ def prepare_part(game_dir, layouts_53, layouts_6000, pack_build, out_dir, index,
     paths = [path for _, _, path in converted]
     pack = Path(out_dir) / f"part-{index}"
     pack.mkdir(parents=True, exist_ok=True)
-    m, _sha, stats, streams = build_texture_pack(data, steam, pack_build, pack, log, progress, (0.25, 1))
-    part_meta = {"textures": len(m.textures) if m is not None else 0, "streams": streams}
+    inv = subst.inventory(data)
+    expected_keys = sorted([t["file"], int(t["path_id"])] for t in inv["textures"])
+    m, _sha, stats, streams = build_texture_pack(
+        data, steam, pack_build, pack, log, progress, (0.25, 1), inv=inv,
+    )
+    part_meta = {
+        "textures": len(expected_keys),
+        "texture_keys": expected_keys,
+        "streams": streams,
+    }
     meta_path = pack / "part.json"
     meta_path.write_text(json.dumps(part_meta, separators=(",", ":")), encoding="utf-8")
     paths.append(str(meta_path))
@@ -476,9 +538,24 @@ def merge_parts(pack_build, out, count, progress, expected_parts=None):
             raise Refused(f"missing texture pack metadata from worker {i + 1}")
         meta = json.loads(meta_file.read_text(encoding="utf-8"))
         want_tex = meta.get("textures")
+        part_keys_raw = meta.get("texture_keys")
         part_streams = meta.get("streams")
-        if not isinstance(want_tex, int) or want_tex < 0 or not isinstance(part_streams, list):
+        if (not isinstance(want_tex, int) or isinstance(want_tex, bool) or want_tex < 0
+                or not isinstance(part_keys_raw, list) or not isinstance(part_streams, list)):
             raise Refused(f"malformed part metadata from worker {i + 1}")
+        part_keys = set()
+        for item in part_keys_raw:
+            if (not isinstance(item, list) or len(item) != 2
+                    or not isinstance(item[0], str) or not isinstance(item[1], int) or isinstance(item[1], bool)):
+                raise Refused(f"malformed texture_keys in part metadata from worker {i + 1}")
+            key = (item[0], item[1])
+            if key in part_keys:
+                raise Refused(f"duplicate expected texture {item[0]} {item[1]} from worker {i + 1}")
+            part_keys.add(key)
+        if len(part_keys) != want_tex:
+            raise Refused(
+                f"worker {i + 1} texture_keys length {len(part_keys)} != expected count {want_tex}"
+            )
         expected_total_textures += want_tex
         all_streams.extend(part_streams)
         meta_file.unlink()
@@ -489,8 +566,11 @@ def merge_parts(pack_build, out, count, progress, expected_parts=None):
             manifest = subst.read_manifest(manifest_file.read_bytes())
             if manifest.build != writer.build or [name for name, _ in manifest.containers] != [subst.CONTAINER]:
                 raise Refused(f"unexpected texture pack from worker {i + 1}")
-            if len(manifest.textures) != want_tex:
-                raise Refused(f"worker {i + 1} texture count {len(manifest.textures)} != expected {want_tex}")
+            got_keys = {(r.file, r.path_id) for r in manifest.textures}
+            if len(manifest.textures) != want_tex or got_keys != part_keys:
+                raise Refused(
+                    f"worker {i + 1} texture keys mismatch ({len(manifest.textures)} encoded != {want_tex} expected)"
+                )
             with (folder / subst.CONTAINER).open("rb") as f:
                 for r in manifest.textures:
                     key = (r.file, r.path_id)

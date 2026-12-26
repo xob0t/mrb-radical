@@ -37,6 +37,7 @@ sys.path.insert(0, str(RADICAL / "tools" / "web-builder"))
 
 import base_crypto  # noqa: E402
 import builder  # noqa: E402
+import export_builtin_cg  # noqa: E402
 import livearea  # noqa: E402
 import mrb_livearea  # noqa: E402
 import mrb_trophies  # noqa: E402
@@ -45,6 +46,10 @@ import subst  # noqa: E402
 import texture_build  # noqa: E402
 import texture_codecs  # noqa: E402
 import trp  # noqa: E402
+
+GENUINE_BUILTIN_CG_BYTES = (
+    json.dumps(export_builtin_cg.extract_builtin_cg(RADICAL), separators=(",", ":")) + "\n"
+).encode("utf-8")
 
 
 def sha256_bytes(data: bytes) -> str:
@@ -189,15 +194,24 @@ class TestParallelBuild(unittest.TestCase):
                     writer.add(name, pid, asset, subst.RGBA8, 8, 8, 1, pixels)
                 src_dir = root / f"source-{1 - i}"
                 part.write(src_dir)
-                (src_dir / "part.json").write_text(json.dumps({"textures": 1, "streams": []}), encoding="utf-8")
+                (src_dir / "part.json").write_text(
+                    json.dumps({"textures": 1, "texture_keys": [[name, pid]], "streams": []}),
+                    encoding="utf-8",
+                )
             serial.items.sort(key=lambda it: (it[0].lower(), it[1]))
             serial.write(root / "serial")
 
-            def merge(n, damage=False, drop_part=None):
+            def merge(n, damage=False, drop_part=None, extra_expected_key=False):
                 for i in range(n):
                     if i == drop_part:
                         continue
                     shutil.copytree(root / f"source-{i % 2}", root / f"part-{i}", dirs_exist_ok=True)
+                if extra_expected_key:
+                    mp = root / "part-0" / "part.json"
+                    meta = json.loads(mp.read_text(encoding="utf-8"))
+                    meta["texture_keys"].append(["missing.assets", 99])
+                    meta["textures"] = len(meta["texture_keys"])
+                    mp.write_text(json.dumps(meta), encoding="utf-8")
                 if damage:
                     (root / "part-0" / subst.CONTAINER).write_bytes(b"damaged")
                 builder.merge_parts(pack_build, root, n, lambda *_: None, expected_parts=list(range(n)))
@@ -210,12 +224,96 @@ class TestParallelBuild(unittest.TestCase):
             with self.assertRaisesRegex(builder.Refused, "missing texture pack metadata"):
                 merge(2, drop_part=1)
             shutil.rmtree(root / "part-0", ignore_errors=True)
+            with self.assertRaisesRegex(builder.Refused, "texture keys mismatch"):
+                merge(2, extra_expected_key=True)
+            for p in root.glob("part-*"):
+                shutil.rmtree(p, ignore_errors=True)
             with self.assertRaisesRegex(builder.Refused, "duplicate texture"):
                 merge(3)
             for p in root.glob("part-*"):
                 shutil.rmtree(p, ignore_errors=True)
             with self.assertRaisesRegex(builder.Refused, "damaged texture"):
                 merge(2, damage=True)
+
+    def test_build_texture_pack_rejects_dropped_texture_from_inventory(self):
+        import dataclasses
+        from unittest.mock import patch
+
+        pixels = bytes(range(256))
+        info = dataclasses.asdict(subst.AssetInfo(
+            "tex", 8, 8, 4, 1, len(pixels), subst.INLINE, None, 0, len(pixels),
+            hashlib.sha256(pixels).digest(),
+        ))
+        fake_inv = {
+            "textures": [
+                {"file": "a.assets", "path_id": 1, "info": info},
+                {"file": "a.assets", "path_id": 2, "info": info},
+            ],
+            "streams": [],
+        }
+        # Simulate build_file silently omitting path_id 2 despite inventory discovering both.
+        one_result = [(("a.assets", 1), info, "RGBA8", 8, 8, 1, pixels, {"name": "tex"})]
+        with tempfile.TemporaryDirectory() as tmp, \
+                patch.object(subst, "inventory", return_value=fake_inv), \
+                patch.object(texture_build, "plan_jobs", return_value=[("dummy",)]), \
+                patch.object(texture_build, "build_file", return_value=one_result):
+            with self.assertRaisesRegex(builder.Refused, "texture pack key mismatch"):
+                builder.build_texture_pack(Path(tmp), Path(tmp), "player test", Path(tmp) / "out",
+                                           lambda *_: None, lambda *_: None)
+
+    def test_discover_convertible_validates_buildsettings_scenes_and_externals(self):
+        from types import SimpleNamespace
+        from unittest.mock import patch
+
+        with tempfile.TemporaryDirectory() as tmp:
+            data = Path(tmp)
+            for name in ("globalgamemanagers", "globalgamemanagers.assets", "level0", "sharedassets0.assets"):
+                (data / name).write_bytes(b"stub")
+
+            def fake_load(path: Path):
+                name = path.name
+                if name == "globalgamemanagers":
+                    return SimpleNamespace(
+                        objects={1: SimpleNamespace(class_id=141, get_raw_data=lambda: b"bs")},
+                        externals=[],
+                    )
+                if name == "level0":
+                    return SimpleNamespace(
+                        objects={},
+                        externals=[SimpleNamespace(path="sharedassets0.assets"), SimpleNamespace(path="library/unity default resources")],
+                    )
+                return SimpleNamespace(objects={}, externals=[])
+
+            sys.path.insert(0, str(REPO / "tools" / "upgrade" / "convert"))
+            import migrate
+            import sfile
+
+            # Missing level1 when BuildSettings declares 2 scenes must fail.
+            with patch.object(sfile, "load", side_effect=fake_load), \
+                    patch.object(migrate, "read_partial", return_value={"scenes": ["a.unity", "b.unity"]}):
+                with self.assertRaisesRegex(builder.Refused, "level1 is missing"):
+                    builder.discover_convertible(data)
+
+            # With level1 present, missing library/unity default resources (Resources/unity default resources) must fail.
+            (data / "level1").write_bytes(b"stub")
+            with patch.object(sfile, "load", side_effect=fake_load), \
+                    patch.object(migrate, "read_partial", return_value={"scenes": ["a.unity", "b.unity"]}):
+                with self.assertRaisesRegex(builder.Refused, "unity default resources is missing"):
+                    builder.discover_convertible(data)
+
+            # With Resources/unity default resources present, missing sharedassets0.assets must fail, else pass.
+            (data / "Resources").mkdir()
+            (data / "Resources" / "unity default resources").write_bytes(b"stub")
+            with patch.object(sfile, "load", side_effect=fake_load), \
+                    patch.object(migrate, "read_partial", return_value={"scenes": ["a.unity", "b.unity"]}):
+                found = builder.discover_convertible(data)
+            self.assertEqual(len(found), 6)
+
+            (data / "sharedassets0.assets").unlink()
+            with patch.object(sfile, "load", side_effect=fake_load), \
+                    patch.object(migrate, "read_partial", return_value={"scenes": ["a.unity", "b.unity"]}):
+                with self.assertRaisesRegex(builder.Refused, "sharedassets0.assets is missing"):
+                    builder.discover_convertible(data)
 
 
 class TestBuilderRefusals(unittest.TestCase):
@@ -818,7 +916,7 @@ class TestBaseBundleAndPages(unittest.TestCase):
             "livearea.json": (json.dumps(la_cfg) + "\n").encode("utf-8"),
             "trophies.json": trophies_json,
             "trophy_icons.zip": trophy_icons_zip,
-            "builtin-cg.json": (json.dumps({"format": 1, "programs": [{"shader": "Sprites/Default"}]}) + "\n").encode("utf-8"),
+            "builtin-cg.json": GENUINE_BUILTIN_CG_BYTES,
             "first-use-hints.json": (json.dumps({
                 "format": 1,
                 "kinds": ["tex", "obj", "var"],
@@ -1075,6 +1173,39 @@ class TestBaseBundleAndPages(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "stale Radical"):
                 stage_web.validate_base_dir(base)
             stage_web.validate_base_dir(base, allow_stale_radical=True)
+
+            # Malformed builtin-cg.json (missing cache_schema etc.) is rejected by Radical's load_builtin_cg().
+            m = json.loads(orig)
+            bcg_path = base / "builtin-cg.json"
+            saved_bcg = bcg_path.read_bytes()
+            bad_bcg = json.dumps({"format": 1, "programs": [{"shader": "Sprites/Default"}]}).encode("utf-8")
+            bcg_path.write_bytes(bad_bcg)
+            for e in m["files"]:
+                if e["path"] == "builtin-cg.json":
+                    e["size"] = len(bad_bcg)
+                    e["sha256"] = hashlib.sha256(bad_bcg).hexdigest()
+            mpath.write_text(json.dumps(m), encoding="utf-8")
+            with self.assertRaisesRegex(ValueError, "invalid builtin-cg.json"):
+                stage_web.validate_base_dir(base)
+            bcg_path.write_bytes(saved_bcg)
+
+            # Obsolete encrypted entry (e.g. plan.json.enc) is rejected in both validate_base_dir and release packing.
+            m = json.loads(orig)
+            plan_enc = base / "plan.json.enc"
+            plan_enc.write_bytes(saved_eboot_enc)
+            eboot_entry = next(e for e in m["files"] if e["path"] == "eboot.bin")
+            m["files"].append({
+                "path": "plan.json",
+                "size": eboot_entry["size"],
+                "sha256": eboot_entry["sha256"],
+                "encrypted": dict(eboot_entry["encrypted"], path="plan.json.enc"),
+            })
+            mpath.write_text(json.dumps(m), encoding="utf-8")
+            with self.assertRaisesRegex(ValueError, "unexpected encrypted entry"):
+                stage_web.validate_base_dir(base)
+            with self.assertRaisesRegex(ValueError, "unexpected encrypted entry"):
+                stage_web.pack_base_bundle(base, root / "bad-plan.tar.gz")
+            plan_enc.unlink()
 
             # Corrupted ciphertext byte is rejected.
             mpath.write_text(orig, encoding="utf-8")

@@ -481,7 +481,8 @@ def _validate_rweb_file(path: Path, rel: str, expected_plain_size: int, expected
         raise ValueError(f"{path}: encrypted size {expected_enc_size} != RWEB expected {want_enc} for {rel!r}")
 
 
-def validate_base_dir(base_dir: Path, *, allow_stale_radical: bool = False) -> dict:
+def validate_base_dir(base_dir: Path, *, allow_stale_radical: bool = False, for_release: bool = False,
+                      radical_root: Path | None = None) -> dict:
     """Validates an encrypted MRB `web/base/` directory against `base-manifest.json`, browser and security invariants."""
     base = Path(base_dir)
     if _is_link_or_reparse(base) or not base.is_dir():
@@ -565,6 +566,16 @@ def validate_base_dir(base_dir: Path, *, allow_stale_radical: bool = False) -> d
         must_encrypt = low in required_enc_lower or low == "cg-jobs.bin" or low.startswith("shader-cache")
         enc = entry.get("encrypted")
         if enc is not None:
+            if low.startswith("shader-cache"):
+                if for_release:
+                    raise ValueError(
+                        "Precompiled shaders are for local builds only. Rebuild with --first-launch-shaders."
+                    )
+            elif low not in required_enc_lower:
+                raise ValueError(
+                    f"{manifest_path}: unexpected encrypted entry {rel!r}; only "
+                    f"{', '.join(REQUIRED_ENCRYPTED_BASE_FILES)} may be encrypted"
+                )
             if not isinstance(enc, dict):
                 raise ValueError(f"{manifest_path}: malformed encrypted metadata for {rel!r}")
             enc_rel = enc.get("path")
@@ -646,10 +657,15 @@ def validate_base_dir(base_dir: Path, *, allow_stale_radical: bool = False) -> d
     except (OSError, ValueError, json.JSONDecodeError) as exc:
         raise ValueError(f"{base / 'first-use-hints.json'}: invalid first-use hints ({exc})") from None
     try:
-        builtin_cg_doc = json.loads((base / "builtin-cg.json").read_text(encoding="utf-8"))
-        if not isinstance(builtin_cg_doc, dict) or not builtin_cg_doc.get("programs"):
+        rad = Path(radical_root).resolve() if radical_root else locate.radical(needs=("web_builder",), exe=False)
+        wb_dir = str(rad / "tools" / "web-builder")
+        if wb_dir not in sys.path:
+            sys.path.insert(0, wb_dir)
+        import cg_jobs as rad_cg_jobs
+        builtin_cg_doc = rad_cg_jobs.load_builtin_cg(base / "builtin-cg.json")
+        if not builtin_cg_doc.programs:
             raise ValueError("missing built-in Cg programs list")
-    except (OSError, ValueError, json.JSONDecodeError) as exc:
+    except (OSError, ValueError, KeyError, TypeError, json.JSONDecodeError) as exc:
         raise ValueError(f"{base / 'builtin-cg.json'}: invalid builtin-cg.json ({exc})") from None
 
     # Validate pre-decryption plaintext inputs consumed by the browser.
@@ -694,7 +710,7 @@ def validate_base_dir(base_dir: Path, *, allow_stale_radical: bool = False) -> d
 def pack_base_bundle(base_dir: Path, bundle_path: Path) -> dict:
     """Validates `base_dir` and packs it deterministically into `<bundle_path>` (.tar.gz) plus `<bundle_path>.sha256`."""
     base = Path(base_dir)
-    manifest = validate_base_dir(base)
+    manifest = validate_base_dir(base, for_release=True)
     files = {e["path"]: e for e in manifest["files"]}
     if any(path.lower().startswith("shader-cache") for path in files):
         raise ValueError("Precompiled shaders are for local builds only. Rebuild with --first-launch-shaders.")
@@ -815,7 +831,7 @@ def verify_and_extract_base_bundle(bundle_path: Path, dest_dir: Path, *,
                 with open(out_file, "wb") as out_fh:
                     shutil.copyfileobj(extracted, out_fh)
 
-        manifest = validate_base_dir(tmp_dir)
+        manifest = validate_base_dir(tmp_dir, for_release=True)
         if store is not None:
             pins = {"steam": STEAM_BUILDS_PATH, "gog": GOG_BUILDS_PATH}.get(store)
             if pins is None:
