@@ -169,13 +169,16 @@ class LiveAreaCompositionTests(unittest.TestCase):
 
 class BuildWrapperLiveAreaTests(unittest.TestCase):
     def test_shader_default_only_for_vita_package(self):
-        for tail in ([], ["package"], ["--dn2cpp-trim-reflection", "package", "vpk"]):
+        for tail in ([], ["package"], ["--dn2cpp-trim-reflection", "package", "vpk"],
+                     ["--vita-physics3d", "package", "vpk"], ["--vita-navmesh", "package", "vpk"]):
             args = ["--arch", "armv7", *tail]
             self.assertEqual(RADICAL_BUILD.with_local_shaders(args), ["--precompile-shaders", *args])
         for tail in (["link"], ["vpk"], ["--first-launch-shaders"], ["--precompile-shaders"],
                      ["--vita-shader-cache", "cache"], ["--vita-shader-cache=cache", "package"]):
             args = ["--arch=armv7", *tail]
             self.assertEqual(RADICAL_BUILD.with_local_shaders(args), args)
+        with self.assertRaisesRegex(SystemExit, "package stage"):
+            RADICAL_BUILD.with_local_shaders(["--arch=armv7", "--first-launch-shaders", "vpk"])
         self.assertEqual(RADICAL_BUILD.with_local_shaders(["--arch=x64"]), ["--arch=x64"])
 
 

@@ -51,6 +51,8 @@ FORWARDED_BOOL_FLAGS = frozenset((
     "--dn2cpp-keep-ui-toolkit",
     "--vita-test-controls",
     "--vita-no-lto",
+    "--vita-physics3d",
+    "--vita-navmesh",
     "--precompile-shaders",
     "--first-launch-shaders",
 ))
@@ -267,11 +269,14 @@ def with_local_shaders(args):
     if not is_armv7_args(args):
         return args
     stages = extract_stages(args)
-    if stages and "package" not in stages:
-        return args
     head = args[:args.index("--")] if "--" in args else args
-    if any(a.split("=", 1)[0] in ("--first-launch-shaders", "--precompile-shaders", "--vita-shader-cache")
-           for a in head):
+    explicit = any(a.split("=", 1)[0] in ("--first-launch-shaders", "--precompile-shaders", "--vita-shader-cache")
+                   for a in head)
+    if stages and "package" not in stages:
+        if explicit:
+            sys.exit("Shader options require the package stage. Use package vpk to change shaders.")
+        return args
+    if explicit:
         return args
     return prepend_generated_opts(args, ["--precompile-shaders"])
 
