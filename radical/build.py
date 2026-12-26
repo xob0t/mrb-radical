@@ -262,6 +262,20 @@ def extract_stages(args) -> list[str]:
 _INFO_FLAGS = frozenset({"-h", "--help", "--api-version"})
 
 
+def with_local_shaders(args):
+    """Default local Vita packages to offline compilation. A vpk-only build reuses the package."""
+    if not is_armv7_args(args):
+        return args
+    stages = extract_stages(args)
+    if stages and "package" not in stages:
+        return args
+    head = args[:args.index("--")] if "--" in args else args
+    if any(a.split("=", 1)[0] in ("--first-launch-shaders", "--precompile-shaders", "--vita-shader-cache")
+           for a in head):
+        return args
+    return prepend_generated_opts(args, ["--precompile-shaders"])
+
+
 def want_trophies(forwarded_args, *, is_armv7: bool, no_trophies: bool) -> bool:
     """True when this build should auto-generate TROPHY.TRP and forward `--vita-trophy`."""
     if not is_armv7 or no_trophies or has_vita_trophy(forwarded_args):
@@ -368,6 +382,7 @@ def main(argv=None):
     head = args[: args.index("--")] if "--" in args else args
     if not any(a == "--arch" or a.startswith("--arch=") for a in head):
         args = ["--arch", "x64"] + args
+    args = with_local_shaders(args)
     is_armv7 = is_armv7_args(args)
     auto_livearea = want_livearea(args, is_armv7=is_armv7, no_livearea=no_livearea)
     auto_trophies = want_trophies(args, is_armv7=is_armv7, no_trophies=no_trophies)
