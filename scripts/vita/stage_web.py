@@ -500,14 +500,31 @@ def _is_nonneg_int(val) -> bool:
     return isinstance(val, int) and not isinstance(val, bool) and val >= 0
 
 
+FIXED_AOT_ARTIFACTS = frozenset((
+    "aot/sources.tar.gz",
+    "aot/unity-6000.tar.gz",
+    "aot/bcl-win-11.tar.gz",
+    "aot/headers.tar.gz",
+    "aot/sdk.tar.gz",
+    "aot/llvm.wasm.gz",
+    "aot/vita-elf-create.wasm",
+))
+FW_PREFIX = "aot/mrb-aot-wasm/_framework/"
+
+
 def _is_allowed_base_path(rel: str) -> bool:
-    """Explicit open-source allowlist for `web/base/`."""
-    if rel in REQUIRED_BASE_FILES:
+    """Strict open-source allowlist for `web/base/` matching web/vpk.js."""
+    if rel in REQUIRED_BASE_FILES or rel in FIXED_AOT_ARTIFACTS:
         return True
-    if rel.startswith("cg/") or rel.startswith("typetrees/") or rel.startswith("aot/"):
-        return True
-    if rel.startswith(f"{STORE_DIR}/") and "/" not in rel[len(STORE_DIR) + 1:]:
-        return True
+    if rel.startswith("cg/"):
+        rest = rel[len("cg/"):]
+        return "/" not in rest and (rest == "cg-programs.txt" or rest.endswith(".cg"))
+    if rel.startswith(f"{STORE_DIR}/"):
+        rest = rel[len(STORE_DIR) + 1:]
+        return bool(rest) and "/" not in rest
+    if rel.startswith(FW_PREFIX):
+        rest = rel[len(FW_PREFIX):]
+        return bool(rest) and "/" not in rest and (rest.endswith(".js") or rest.endswith(".wasm"))
     return False
 
 
@@ -597,6 +614,12 @@ def validate_base_dir(base_dir: Path, *, radical_root: Path | None = None) -> di
         raise ValueError(
             f"{manifest_path}: expected dn2cpp/app0 base, got {manifest.get('aot_backend')!r}/{manifest.get('layout')!r}"
         )
+    tc_meta = manifest.get("aot_toolchain")
+    llvm_unc = tc_meta.get("llvm_uncompressed") if isinstance(tc_meta, dict) else None
+    if (not isinstance(llvm_unc, dict)
+            or not _is_nonneg_int(llvm_unc.get("size")) or llvm_unc["size"] <= 0
+            or not isinstance(llvm_unc.get("sha256"), str) or not HEX64_RE.fullmatch(llvm_unc["sha256"])):
+        raise ValueError(f"{manifest_path}: missing valid aot_toolchain.llvm_uncompressed size/sha256")
 
     files_list = manifest.get("files")
     if not isinstance(files_list, list) or not files_list:
@@ -619,9 +642,11 @@ def validate_base_dir(base_dir: Path, *, radical_root: Path | None = None) -> di
         if not _is_nonneg_int(size) or not isinstance(sha, str) or not HEX64_RE.fullmatch(sha):
             raise ValueError(f"{manifest_path}: invalid size/sha256 for {rel!r}")
         low = rel.lower()
+        base_name = low.rsplit("/", 1)[-1]
         if low == "base-manifest.json":
             raise ValueError(f"{manifest_path}: base-manifest.json must not list itself")
-        if low.endswith(".enc") or low.startswith("il2cpp_data/") or low.startswith("shader-cache") or low in FORBIDDEN_BASE_FILES:
+        if (low.endswith(".enc") or low.startswith("il2cpp_data/") or low.startswith("shader-cache")
+                or low in FORBIDDEN_BASE_FILES or base_name in FORBIDDEN_BASE_FILES):
             raise ValueError(f"{manifest_path}: forbidden game-derived or encrypted entry {rel!r}")
         if not _is_allowed_base_path(rel):
             raise ValueError(f"{manifest_path}: unlisted path {rel!r} not in open-source base allowlist")
@@ -634,8 +659,8 @@ def validate_base_dir(base_dir: Path, *, radical_root: Path | None = None) -> di
     missing = sorted(p for p in REQUIRED_BASE_FILES if p not in seen_logical)
     if missing:
         raise ValueError(f"{manifest_path}: missing required base files: {', '.join(missing)}")
-    if not any(p.startswith("aot/mrb-aot-wasm/_framework/") for p in seen_logical):
-        raise ValueError(f"{manifest_path}: missing aot/mrb-aot-wasm/_framework/ runtime files")
+    if f"{FW_PREFIX}dotnet.js" not in seen_logical:
+        raise ValueError(f"{manifest_path}: missing {FW_PREFIX}dotnet.js runtime entrypoint")
 
     actual_files = set()
     actual_lower = set()
@@ -879,16 +904,15 @@ def stage_open_base(
                 raise ValueError(f"{src}: sha256 {got_sha} != pinned {spec['sha256']}")
             record(f"aot/{dst_name}", data)
 
-        # Copy .NET 11 Browser WASM MrbAotWasm runtime (_framework/*.js, *.wasm; skip redundant .br/.gz sidecars).
+        # Copy .NET 11 Browser WASM MrbAotWasm runtime (flat .js and .wasm files only; skip sidecars/junk).
         fw_count = 0
-        for p in sorted(wasm_fw_dir.rglob("*")):
-            if not p.is_file() or p.suffix.lower() in (".br", ".gz"):
+        for p in sorted(wasm_fw_dir.iterdir()):
+            if not p.is_file() or p.suffix.lower() not in (".js", ".wasm"):
                 continue
-            rel = p.relative_to(wasm_fw_dir).as_posix()
-            record(f"aot/mrb-aot-wasm/_framework/{rel}", p.read_bytes())
+            record(f"{FW_PREFIX}{p.name}", p.read_bytes())
             fw_count += 1
-        if fw_count == 0:
-            raise ValueError(f"no runtime files found in {wasm_fw_dir}")
+        if fw_count == 0 or not (tmp_stage / f"{FW_PREFIX}dotnet.js").is_file():
+            raise ValueError(f"missing .NET WASM runtime files (dotnet.js / *.wasm) in {wasm_fw_dir}")
 
         llvm_pin = tc_pin["artifacts"]["llvm.wasm.gz"]
         manifest = {

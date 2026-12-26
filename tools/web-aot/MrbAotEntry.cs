@@ -173,15 +173,28 @@ public static partial class MrbAotExports
                 Console.Error.WriteLine($"missing Cecil pass type: {name}");
                 return 1;
             }
-            var runMethod = type.GetMethod("Run", BindingFlags.Public | BindingFlags.Static);
-            if (runMethod == null)
+            var runMethod = type.GetMethod(
+                "Run",
+                BindingFlags.Public | BindingFlags.Static,
+                null,
+                new[] { typeof(ModuleDefinition), typeof(List<string>), typeof(List<string>) },
+                null);
+            if (runMethod == null || runMethod.ReturnType != typeof(int))
             {
-                Console.Error.WriteLine($"pass {name} has no public static Run(ModuleDefinition, IList<string>)");
+                Console.Error.WriteLine($"pass {name} has no public static int Run(ModuleDefinition, List<string>, List<string>)");
                 return 1;
             }
-            var log = new List<string>();
-            int sites = (int)runMethod.Invoke(null, new object[] { module, log })!;
+            var lines = new List<string>();
+            var errors = new List<string>();
+            int sites = (int)runMethod.Invoke(null, new object[] { module, lines, errors })!;
+            foreach (string line in lines) Console.WriteLine(line);
+            foreach (string err in errors) Console.Error.WriteLine($"ERROR {name}: {err}");
             Console.WriteLine($"pass {Path.GetFileNameWithoutExtension(inDll)}.{name}: {sites} sites");
+            if (errors.Count > 0)
+            {
+                Console.Error.WriteLine($"pass {Path.GetFileNameWithoutExtension(inDll)}.{name} reported {errors.Count} error(s)");
+                return 1;
+            }
         }
         module.Write(outDll);
         return 0;

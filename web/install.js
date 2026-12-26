@@ -46,8 +46,10 @@ export function scanFileEntries(rootName, fileEntries) {
   if (!byLower.has(`${dataPrefixLower}globalgamemanagers`)) {
     throw new Error(`Missing ${DATA_DIR}/globalgamemanagers: the install is incomplete.`);
   }
-  if (!byLower.has(`${dataPrefixLower}managed/assembly-csharp.dll`)) {
-    throw new Error(`Missing ${DATA_DIR}/Managed/Assembly-CSharp.dll: the install is incomplete.`);
+  for (const dll of ['Assembly-CSharp.dll', 'Assembly-CSharp-firstpass.dll', 'Rewired_Core.dll', 'Rewired_Windows_Lib.dll', 'UnityEngine.UI.dll']) {
+    if (!byLower.has(`${dataPrefixLower}managed/${dll.toLowerCase()}`)) {
+      throw new Error(`Missing ${DATA_DIR}/Managed/${dll}: the install is incomplete.`);
+    }
   }
 
   const picked = [];

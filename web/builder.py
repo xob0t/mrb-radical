@@ -245,6 +245,17 @@ def inspect(game_dir, steam_builds_path, site_build=None):
                 "Verify your game files and select the folder again."
             ),
         }
+    # Require every Managed DLL needed by client-side AOT up front (catches incomplete installs before data conversion).
+    for dll in ("Assembly-CSharp.dll", "Assembly-CSharp-firstpass.dll", "Rewired_Core.dll",
+                "Rewired_Windows_Lib.dll", "UnityEngine.UI.dll"):
+        rel = f"{DATA_DIR}/Managed/{dll}"
+        if rel not in expected:
+            target = _resolve_game_file(game_index, game, rel)
+            if target is None or not target.is_file():
+                return {
+                    "ok": False,
+                    "error": f"Your copy doesn't match {build_name} ({rel} is missing). Verify your game files and select the folder again.",
+                }
     return {"ok": True, "build": build_name}
 
 

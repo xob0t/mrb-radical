@@ -10,6 +10,16 @@ const BASE_FIXED = [
   ['radical-game.txt', 'radical-game.txt'],
 ];
 
+const FIXED_AOT_ARTIFACTS = new Set([
+  'aot/sources.tar.gz',
+  'aot/unity-6000.tar.gz',
+  'aot/bcl-win-11.tar.gz',
+  'aot/headers.tar.gz',
+  'aot/sdk.tar.gz',
+  'aot/llvm.wasm.gz',
+  'aot/vita-elf-create.wasm',
+]);
+
 const REQUIRED_PLAIN_BASE = [
   'param.sfo',
   'radical-game.txt',
@@ -22,13 +32,7 @@ const REQUIRED_PLAIN_BASE = [
   'livearea.json',
   'trophies.json',
   'trophy_icons.zip',
-  'aot/sources.tar.gz',
-  'aot/unity-6000.tar.gz',
-  'aot/bcl-win-11.tar.gz',
-  'aot/headers.tar.gz',
-  'aot/sdk.tar.gz',
-  'aot/llvm.wasm.gz',
-  'aot/vita-elf-create.wasm',
+  ...FIXED_AOT_ARTIFACTS,
 ];
 
 const ALLOWED_PLAIN_EXACT = new Set([
@@ -38,13 +42,15 @@ const ALLOWED_PLAIN_EXACT = new Set([
   'builds.json',
   'builtin-cg.json',
   'first-use-hints.json',
+  'typetrees/6000.3.23f1.bin',
   'livearea.json',
   'trophies.json',
   'trophy_icons.zip',
+  ...FIXED_AOT_ARTIFACTS,
 ]);
 
-// Game-derived or legacy encrypted files must never be hosted in the open-source base.
-const FORBIDDEN_BASE_FILES = new Set([
+// Game-derived or legacy encrypted filenames must never appear anywhere in the open-source base.
+const FORBIDDEN_BASE_NAMES = new Set([
   'eboot.bin',
   'eboot.bin.enc',
   'plan.json',
@@ -58,10 +64,23 @@ const FORBIDDEN_BASE_FILES = new Set([
   'shader-cache.bin',
 ]);
 
+const HEX64_RE = /^[0-9a-f]{64}$/;
+const FW_PREFIX = 'aot/mrb-aot-wasm/_framework/';
+
 function isAllowedBasePath(path) {
   if (ALLOWED_PLAIN_EXACT.has(path)) return true;
-  if (path.startsWith('cg/') || path.startsWith('typetrees/') || path.startsWith('aot/')) return true;
-  if (path.startsWith('store/') && !path.slice('store/'.length).includes('/')) return true;
+  if (path.startsWith('cg/')) {
+    const rest = path.slice('cg/'.length);
+    return !rest.includes('/') && (rest === 'cg-programs.txt' || rest.endsWith('.cg'));
+  }
+  if (path.startsWith('store/')) {
+    const rest = path.slice('store/'.length);
+    return rest.length > 0 && !rest.includes('/');
+  }
+  if (path.startsWith(FW_PREFIX)) {
+    const rest = path.slice(FW_PREFIX.length);
+    return rest.length > 0 && !rest.includes('/') && (rest.endsWith('.js') || rest.endsWith('.wasm'));
+  }
   return false;
 }
 
@@ -78,24 +97,32 @@ export function readBaseManifest(manifest) {
   if (manifest.title_id !== 'MRBR00001') {
     throw new Error(`base/base-manifest.json has unexpected title_id ${manifest.title_id}.`);
   }
+  const tc = manifest.aot_toolchain;
+  const llvmUnc = tc && tc.llvm_uncompressed;
+  if (!tc || !llvmUnc || typeof llvmUnc.size !== 'number' || !Number.isSafeInteger(llvmUnc.size)
+    || llvmUnc.size <= 0 || typeof llvmUnc.sha256 !== 'string' || !HEX64_RE.test(llvmUnc.sha256)) {
+    throw new Error('base/base-manifest.json is missing required aot_toolchain.llvm_uncompressed size/sha256.');
+  }
+
   const files = {};
   const seenLower = new Set();
   for (const e of manifest.files) {
     if (!e || typeof e.path !== 'string' || !e.path || typeof e.size !== 'number'
-      || !Number.isInteger(e.size) || e.size < 0 || typeof e.sha256 !== 'string'
-      || !/^[0-9a-f]{64}$/.test(e.sha256)) {
+      || !Number.isSafeInteger(e.size) || e.size < 0 || typeof e.sha256 !== 'string'
+      || !HEX64_RE.test(e.sha256)) {
       throw new Error('base/base-manifest.json has a malformed file entry.');
     }
     if (e.encrypted) {
       throw new Error(`base/base-manifest.json must not contain encrypted entry ${e.path}.`);
     }
     const low = e.path.toLowerCase();
+    const baseName = low.includes('/') ? low.slice(low.lastIndexOf('/') + 1) : low;
     if (seenLower.has(low)) {
       throw new Error(`base/base-manifest.json has a duplicate entry for ${e.path}.`);
     }
     seenLower.add(low);
     if (low.endsWith('.enc') || low.startsWith('il2cpp_data/') || low.startsWith('shader-cache')
-      || FORBIDDEN_BASE_FILES.has(low)) {
+      || FORBIDDEN_BASE_NAMES.has(low) || FORBIDDEN_BASE_NAMES.has(baseName)) {
       throw new Error(`base/base-manifest.json contains forbidden game-derived file ${e.path}.`);
     }
     if (!isAllowedBasePath(e.path)) {
@@ -107,8 +134,8 @@ export function readBaseManifest(manifest) {
   for (const rel of REQUIRED_PLAIN_BASE) {
     if (!files[rel]) throw new Error(`base/base-manifest.json doesn't list required ${rel}.`);
   }
-  if (!Object.keys(files).some((p) => p.startsWith('aot/mrb-aot-wasm/_framework/'))) {
-    throw new Error('base/base-manifest.json is missing aot/mrb-aot-wasm/_framework/ runtime files.');
+  if (!files[`${FW_PREFIX}dotnet.js`]) {
+    throw new Error('base/base-manifest.json is missing aot/mrb-aot-wasm/_framework/dotnet.js.');
   }
 
   const extra = Object.keys(files)
@@ -120,7 +147,7 @@ export function readBaseManifest(manifest) {
   return {
     titleId: manifest.title_id,
     radicalSources: (manifest.provenance && manifest.provenance.radical_sources) || '',
-    aotToolchain: manifest.aot_toolchain || null,
+    aotToolchain: tc,
     version: (manifest.web && manifest.web.version) || '',
     vpkEntries,
     files,

@@ -158,21 +158,30 @@ function onAotMessage({ data }) {
   render();
 }
 
+function terminateAotWorker(reason = null) {
+  if (aotWorker) {
+    aotWorker.terminate();
+    aotWorker = null;
+  }
+  if (reason && aotWaiting.size > 0) {
+    for (const { reject } of aotWaiting.values()) reject(new Error(reason));
+    aotWaiting.clear();
+  }
+}
+
 function onAotCrash(event) {
   const reason = `The AOT compiler worker stopped (${event.message || 'out of memory?'}). `
     + 'Close other tabs and try again.';
-  for (const { reject } of aotWaiting.values()) reject(new Error(reason));
-  aotWaiting.clear();
-  if (aotWorker) aotWorker.terminate();
-  aotWorker = null;
+  terminateAotWorker(reason);
 }
 
 function callAot(fn, payload, transfer = []) {
-  if (!aotWorker) {
-    aotWorker = new Worker('aot_mrb_worker.js?v=5', { type: 'module' });
-    aotWorker.addEventListener('message', onAotMessage);
-    aotWorker.addEventListener('error', onAotCrash);
-  }
+  // Always start a fresh AOT worker per build so .NET static state and Emscripten MEMFS never leak across retries.
+  terminateAotWorker('Superseded by a new build.');
+  aotWorker = new Worker('aot_mrb_worker.js?v=5', { type: 'module' });
+  aotWorker.addEventListener('message', onAotMessage);
+  aotWorker.addEventListener('error', onAotCrash);
+  aotWorker.addEventListener('messageerror', () => terminateAotWorker('Could not read AOT compiler worker message.'));
   const id = ++aotLastId;
   return new Promise((resolve, reject) => {
     aotWaiting.set(id, { resolve, reject });
@@ -383,6 +392,7 @@ async function startFromEntries(rootName, fileEntries) {
       note: ['err', `${e.message} Select the game folder again to retry.`],
     });
   } finally {
+    terminateAotWorker();
     stepRange = [0, 1];
     clearInterval(tick);
     render();

@@ -441,7 +441,8 @@ class TestBuilderRefusals(unittest.TestCase):
                 res = builder.inspect(game, p, "Steam build 1")
                 self.assertFalse(res["ok"], f"builder.inspect accepted bad doc {i}: {res}")
 
-            # Unified builds.json (site_build=None) matches the matching store build by Assembly-CSharp.dll sha256.
+            # Unified builds.json (site_build=None) matches the matching store build by Assembly-CSharp.dll sha256,
+            # and fails closed when any required AOT Managed DLL (e.g. Rewired_Windows_Lib.dll) is missing.
             good = root / "unified-builds.json"
             asm_sha = sha256_bytes(b"asm")
             good.write_text(json.dumps({
@@ -451,6 +452,11 @@ class TestBuilderRefusals(unittest.TestCase):
                     {"name": "GOG build 2", "files": {key_rel: asm_sha}},
                 ],
             }), encoding="utf-8")
+            missing_verdict = builder.inspect(game, good)
+            self.assertFalse(missing_verdict["ok"])
+            self.assertIn("is missing", missing_verdict["error"])
+            for dll in ("Assembly-CSharp-firstpass.dll", "Rewired_Core.dll", "Rewired_Windows_Lib.dll", "UnityEngine.UI.dll"):
+                (game / builder.DATA_DIR / "Managed" / dll).write_bytes(b"dll")
             verdict = builder.inspect(game, good)
             self.assertEqual(verdict, {"ok": True, "build": "GOG build 2"})
 
@@ -634,6 +640,10 @@ class TestStageWebHelpers(unittest.TestCase):
                 "Mother Russia Bleeds.exe": b"exe-bytes",
                 f"{builder.DATA_DIR}/globalgamemanagers": b"ggm-bytes",
                 f"{builder.DATA_DIR}/Managed/Assembly-CSharp.dll": b"asm-bytes",
+                f"{builder.DATA_DIR}/Managed/Assembly-CSharp-firstpass.dll": b"fp-bytes",
+                f"{builder.DATA_DIR}/Managed/Rewired_Core.dll": b"rc-bytes",
+                f"{builder.DATA_DIR}/Managed/Rewired_Windows_Lib.dll": b"rw-bytes",
+                f"{builder.DATA_DIR}/Managed/UnityEngine.UI.dll": b"ui-bytes",
             }
             for rel, data in files.items():
                 (game / rel).write_bytes(data)
@@ -852,17 +862,30 @@ const mEncEntry = validManifest();
 mEncEntry.files[0].encrypted = {{ path: 'param.sfo.enc', size: 20, sha256: 'e'.repeat(64) }};
 assert.throws(() => readBaseManifest(mEncEntry), /must not contain encrypted entry/);
 
-// Reject hosted eboot.bin or legacy game-derived files
-for (const bad of ['eboot.bin', 'eboot.bin.enc', 'plan.json', 'cg-jobs.bin', 'layouts-5.3.json', 'app.info', 'first-use.txt', 'shader-cache.bin']) {{
+// Reject hosted eboot.bin or legacy game-derived files (top-level or nested under aot/cg/typetrees)
+for (const bad of [
+  'eboot.bin', 'eboot.bin.enc', 'plan.json', 'cg-jobs.bin', 'layouts-5.3.json', 'app.info', 'first-use.txt', 'shader-cache.bin',
+  'aot/eboot.bin', 'aot/plan.json', 'cg/eboot.bin', 'typetrees/plan.json',
+]) {{
   const m = validManifest();
   m.files.push(entry(bad, '9'));
   assert.throws(() => readBaseManifest(m), /forbidden game-derived/);
 }}
 
-// Reject unlisted plaintext path
-const mExtra = validManifest();
-mExtra.files.push(entry('random-leak.json', '9'));
-assert.throws(() => readBaseManifest(mExtra), /unlisted path/);
+// Reject arbitrary files under aot/, cg/, typetrees/, or non-js/wasm under _framework/
+for (const unlisted of [
+  'random-leak.json', 'aot/extra.bin', 'cg/extra.json', 'typetrees/other.bin',
+  'aot/mrb-aot-wasm/_framework/sub/x.js', 'aot/mrb-aot-wasm/_framework/leak.json',
+]) {{
+  const m = validManifest();
+  m.files.push(entry(unlisted, '9'));
+  assert.throws(() => readBaseManifest(m), /unlisted path/);
+}}
+
+// Reject missing aot_toolchain.llvm_uncompressed
+const mNoTc = validManifest();
+delete mNoTc.aot_toolchain;
+assert.throws(() => readBaseManifest(mNoTc), /llvm_uncompressed/);
 
 // Reject duplicate case-folded manifest paths
 const mDup = validManifest();
@@ -1047,14 +1070,34 @@ class TestOpenBaseAndPages(unittest.TestCase):
             mpath = base / "base-manifest.json"
             orig = mpath.read_text(encoding="utf-8")
 
-            # Hosted eboot.bin is forbidden
+            # Hosted eboot.bin (top-level or nested under aot/) is forbidden
+            for bad_rel in ("eboot.bin", "aot/eboot.bin", "aot/plan.json"):
+                m = json.loads(orig)
+                bp = base / bad_rel
+                bp.write_bytes(b"BAD")
+                m["files"].append({"path": bad_rel, "size": 3, "sha256": sha256_bytes(b"BAD")})
+                mpath.write_text(json.dumps(m), encoding="utf-8")
+                with self.assertRaisesRegex(ValueError, "forbidden"):
+                    stage_web.validate_base_dir(base, radical_root=RADICAL)
+                bp.unlink()
+
+            # Arbitrary extra file under aot/ or cg/ is rejected by strict allowlist
+            for extra_rel in ("aot/leak.bin", "cg/leak.json", "aot/mrb-aot-wasm/_framework/leak.json"):
+                m = json.loads(orig)
+                ep = base / extra_rel
+                ep.write_bytes(b"LEAK")
+                m["files"].append({"path": extra_rel, "size": 4, "sha256": sha256_bytes(b"LEAK")})
+                mpath.write_text(json.dumps(m), encoding="utf-8")
+                with self.assertRaisesRegex(ValueError, "unlisted path"):
+                    stage_web.validate_base_dir(base, radical_root=RADICAL)
+                ep.unlink()
+
+            # Missing aot_toolchain.llvm_uncompressed is rejected
             m = json.loads(orig)
-            (base / "eboot.bin").write_bytes(b"ELF")
-            m["files"].append({"path": "eboot.bin", "size": 3, "sha256": sha256_bytes(b"ELF")})
+            del m["aot_toolchain"]
             mpath.write_text(json.dumps(m), encoding="utf-8")
-            with self.assertRaisesRegex(ValueError, "forbidden"):
+            with self.assertRaisesRegex(ValueError, "llvm_uncompressed"):
                 stage_web.validate_base_dir(base, radical_root=RADICAL)
-            (base / "eboot.bin").unlink()
 
             # Encryption block is forbidden
             m = json.loads(orig)

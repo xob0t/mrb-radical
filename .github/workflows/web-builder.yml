@@ -132,24 +132,32 @@ jobs:
         if: github.event_name != 'pull_request'
         run: |
           set -euo pipefail
-          # Ensure NETStandard.Library.Ref 2.1.0 facades are available for runtime.py
           mkdir -p "${{ github.workspace }}/unity-runtime/netstandard"
-          if [ ! -f "${{ github.workspace }}/unity-runtime/Managed/UnityEngine.CoreModule.dll" ]; then
-            cat > "${{ github.workspace }}/ns_restore.csproj" <<'EOF'
-          <Project Sdk="Microsoft.NET.Sdk">
-            <PropertyGroup><TargetFramework>netstandard2.1</TargetFramework></PropertyGroup>
-            <ItemGroup><PackageReference Include="NETStandard.Library.Ref" Version="2.1.0" /></ItemGroup>
-          </Project>
-          EOF
-            dotnet restore "${{ github.workspace }}/ns_restore.csproj"
-            NS_DIR=$(find "$HOME/.nuget/packages/netstandard.library.ref/2.1.0/ref/netstandard2.1" -maxdepth 0)
-            cp -a "$NS_DIR"/*.dll "${{ github.workspace }}/unity-runtime/netstandard/"
+          if [ ! -f "${{ github.workspace }}/unity-runtime/Managed/UnityEngine.CoreModule.dll" ] || [ ! -f "${{ github.workspace }}/unity-runtime/netstandard/netstandard.dll" ]; then
             python3 - <<'PY'
-          import gzip, hashlib, io, sys
+          import gzip, hashlib, io, sys, urllib.request, zipfile
           from pathlib import Path
           sys.path.insert(0, 'mrb-radical/tools/upgrade/convert')
           import runtime
+
           out = Path('unity-runtime')
+          # 1. Fetch & SHA-256-verify MIT NETStandard.Library.Ref 2.1.0 directly from NuGet flat container
+          #    (avoids NU1213 on DotnetPlatform packs).
+          ns_url = 'https://api.nuget.org/v3-flatcontainer/netstandard.library.ref/2.1.0/netstandard.library.ref.2.1.0.nupkg'
+          ns_sha = '46ea2fcbd10a817685b85af7ce0c397d12944bdc81209e272de1e05efd33c78a'
+          req = urllib.request.Request(ns_url, headers={'User-Agent': 'mrb-radical-web-builder'})
+          with urllib.request.urlopen(req) as resp:
+              nupkg = resp.read()
+          got = hashlib.sha256(nupkg).hexdigest()
+          if got != ns_sha:
+              sys.exit(f'netstandard.library.ref.2.1.0.nupkg sha256 {got} != expected {ns_sha}')
+          with zipfile.ZipFile(io.BytesIO(nupkg)) as zf:
+              for info in zf.infolist():
+                  if info.filename.startswith('ref/netstandard2.1/') and info.filename.endswith('.dll'):
+                      name = info.filename.rsplit('/', 1)[1]
+                      runtime.write_if_changed(out / 'netstandard' / name, zf.read(info))
+
+          # 2. Fetch & SHA-256-verify Unity 6000.3.23f1 Windows Mono player modules via runtime.py.
           pkg = runtime.fetch('unity-windows-mono', out / 'downloads')
           with open(pkg, 'rb') as f:
               payload = gzip.GzipFile(fileobj=io.BufferedReader(runtime.xar_member(pkg, 'TargetSupport.pkg.tmp/Payload', f)))
