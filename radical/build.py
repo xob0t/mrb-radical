@@ -369,9 +369,6 @@ def main(argv=None):
     if not any(a == "--arch" or a.startswith("--arch=") for a in head):
         args = ["--arch", "x64"] + args
     is_armv7 = is_armv7_args(args)
-    head = args[: args.index("--")] if "--" in args else args
-    if is_armv7 and not any(a == "--vita-heap-mb" or a.startswith("--vita-heap-mb=") for a in head):
-        args = prepend_generated_opts(args, ["--vita-heap-mb", "128"])
     auto_livearea = want_livearea(args, is_armv7=is_armv7, no_livearea=no_livearea)
     auto_trophies = want_trophies(args, is_armv7=is_armv7, no_trophies=no_trophies)
     needs = ["pipeline", "port_helpers"]

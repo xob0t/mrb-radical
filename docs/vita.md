@@ -14,7 +14,7 @@ RADICAL_ROOT=<radical> MRB_PLAYER=<u2 player> python -I tools/textures/build_pac
 RADICAL_ROOT=<radical> MRB_PLAYER=<u2 player> python -I scripts/vita/stage_data.py \
     --schemas <radical>/work/typetrees
 
-# 3. Build the ARMv7 VPK (the wrapper defaults --vita-heap-mb 128 and auto-builds LiveArea art + TROPHY.TRP for vpk;
+# 3. Build the ARMv7 VPK (the wrapper auto-builds LiveArea art + TROPHY.TRP for vpk;
 #    pass --no-livearea / --no-trophies to omit them, or --vita-livearea <dir> / --vita-trophy MRBR00001_00=<trp>)
 RADICAL_ROOT=<radical> MRB_PLAYER=<u2 player> python -I radical/build.py \
     --arch armv7 --dn2cpp-trim-reflection --precompile-shaders
@@ -50,7 +50,7 @@ The `vita` block configures:
 - `cg_programs`: `cg/cg-programs.txt`
 - `gc_time_slice_ms`: `3`
 - The pack sets these Vita defaults in `env`. A later `--env NAME=value` in the run configuration overrides each setting independently.
-  - `RADICAL_AUDIO_PRELOAD=0` and `RADICAL_AUDIO_KEEP_COMPRESSED=1` defer decoding to first play and keep clip data compressed to fit the 128 MiB C heap.
+  - `RADICAL_AUDIO_PRELOAD=0` and `RADICAL_AUDIO_KEEP_COMPRESSED=1` defer decoding to first play and keep clip data compressed to keep C-heap usage small.
   - `RADICAL_MRB_WALL_CAST=1` enables the port's wall cast optimization.
   - `RADICAL_LIGHT_SCISSOR=1` and `RADICAL_SPRITE_SPOT_SCISSOR=1` enable [spotlight clipping](vita-perf.md#10-vita-sprite-spotlight-clipping). `RADICAL_SPRITE_SPOT_OPAQUE=1` skips the extra alpha pass when the destination is already opaque.
   - `RADICAL_SPRITE_LIGHT_GRID=24` samples eligible sprite lighting every 24 screen pixels. `RADICAL_GRID_NEON=1` uses the Vita vector unit to compute those samples. Narrow highlights can change brightness. Use `--env RADICAL_SPRITE_LIGHT_GRID=0` for per-light rendering, or `16` for a finer grid at higher CPU cost.
