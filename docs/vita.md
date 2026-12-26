@@ -84,7 +84,7 @@ MRB's own shaders live in `radical/cg/cg-programs.txt` (51 entries, 36 fresh `.c
 - Standard Assets / MRB camera image effects: `Hidden/SimpleClear`, `Hidden/SunShaftsComposite` (passes 0–4, including radial blur with vertex-computed blur vector, depth/no-depth skybox mask, screen and add composites), `Hidden/BlurEffectConeTap` (4-tap `Graphics.BlitMultiTap` hit/kill blur), `Hidden/FisheyeShader`, `Hidden/GlitchShader`, `Hidden/Color Correction Effect`
 - Colorful camera image effects: `Brightness Contrast Gamma`, `Grayscale`, `RGB Split`, `Levels`, `LensDistortionBlur` (4-tap radial lens distortion blur), `Wiggle` (passes 0–1), `Lookup Filter 2D` (passes 0–7, used on Vita since `supports3DTextures = false`), plus passthroughs for `Lookup Filter 3D` (passes 0–3), `Glitch` (passes 0–4), and `Analog TV` (passes 0–3)
 
-All `190` Vita Cg variants precompile cleanly into `app0:shader-cache.bin` (`0.15 MiB`, `0` compile failures) so `libshacccg.suprx` is not loaded at run time (`0` runtime shader misses, `0` `drawn with no Cg program` warnings across the entire game).
+All `190` Vita Cg variants (301 entries with grid shader) precompile cleanly into `app0:shader-cache.bin` (`0.15 MiB`, `0` compile failures) for local dev builds (`--precompile-shaders`) so `libshacccg.suprx` is not loaded at run time (`0` runtime shader misses, `0` `drawn with no Cg program` warnings across the entire game). Browser VPK Builder packages ship `app0:cg-jobs.bin` instead so end users' Vitas compile shaders once on first launch via `libshacccg.suprx` with a resumable progress bar.
 
 ## LiveArea
 
@@ -96,7 +96,7 @@ Native PS Vita trophy support (`MRBR00001_00`, 1 Platinum + 33 trophies from Ste
 
 ## Browser VPK builder
 
-A static Chromium web builder (`web/` + `scripts/vita/stage_web.py`) lets players build a self-contained `MotherRussiaBleeds.vpk` directly in their browser from their Steam copy (`build 1390163`), converting Unity 5.3 data via U2's pure-Python converter, packing textures with `tools/textures/texture_build.py`, and decrypting the prebuilt Vita base with their shipped `Managed/*.dll` files. See [docs/web-builder.md](web-builder.md).
+A zero-encryption static Chromium web builder (`web/` + `scripts/vita/stage_web.py`) lets players build a self-contained `MotherRussiaBleeds.vpk` directly in their browser from their Steam (`build 1390163`) or GOG (`2.4.0.6`, 64-bit) copy — converting Unity 5.3 data via U2's pure-Python converter, packing textures with `tools/textures/texture_build.py`, compiling `eboot.bin` client-side in WebAssembly, and generating `cg-jobs.bin` for first-launch shader compilation on the PS Vita. See [docs/web-builder.md](web-builder.md).
 
 ## Input
 
