@@ -1,23 +1,15 @@
 // Mother Russia Bleeds PS Vita browser builder (Chrome / Edge / Chromium File System Access API).
-// Builder flow adapted from xob0t/t2d-radical's web/app.js and encrypted-base pipeline from
+// Builder flow adapted from xob0t/t2d-radical's web/app.js and worker scheduling from
 // xob0t/rubinite-radical's web/app.js (MIT, (c) 2026 xob0t).
 import { scanFileEntries, selectBase } from './install.js';
 import { ZipStreamWriter } from './zip_stream.js';
-import { readBaseChecked, sha256Hex } from './pyrun.js?v=5';
-import { readBaseManifest, writeVpk } from './vpk.js?v=5';
+import { createBuildWorkers, sha256Hex } from './pyrun.js?v=6';
+import { readBaseManifest, writeVpk } from './vpk.js?v=6';
 
 const el = Object.fromEntries([...document.querySelectorAll('[id]')].map((n) => [n.id, n]));
 
 const VPK_NAME = 'MotherRussiaBleeds.vpk';
 const CHROMIUM_SUPPORTED = typeof window.showSaveFilePicker === 'function';
-const REQUIRED_MANAGED_DLLS = [
-  'Assembly-CSharp.dll',
-  'Assembly-CSharp-firstpass.dll',
-  'Rewired_Core.dll',
-  'Rewired_Windows_Lib.dll',
-  'UnityEngine.UI.dll',
-];
-
 // state: idle -> scanning -> (rejected | building -> (ready -> saving -> saved | failed))
 const ui = {
   state: CHROMIUM_SUPPORTED ? 'idle' : 'unsupported',
@@ -28,7 +20,7 @@ const ui = {
   started: 0,
   base: null,
   files: null,  // Map<lowerRelPath, File> of the selected Mother Russia Bleeds folder
-  result: null, // { summary, outputs: [[vpkPath, ArrayBuffer]], game: [[vpkPath, relPath]] }
+  result: null, // verified archiveBase, summary, generated outputs and streamed game files
   log: [],
 };
 
@@ -93,100 +85,9 @@ function render() {
   el.log.textContent = ui.log.join('\n');
 }
 
-// --- worker bridge -----------------------------------------------------------------------------------------------
-
-let worker = null;
-const waiting = new Map();
-let lastId = 0;
-let stepRange = [0, 1];
-
-function onWorkerMessage({ data }) {
-  if (data.event === 'line') {
-    ui.log.push(data.text);
-  } else if (data.event === 'step') {
-    const [lo, hi] = stepRange;
-    ui.step = [lo + (hi - lo) * Math.max(0, Math.min(1, data.fraction)), data.text];
-  } else {
-    const entry = waiting.get(data.id);
-    waiting.delete(data.id);
-    if ('failure' in data) entry.reject(new Error(data.failure));
-    else entry.resolve(data.result);
-    return;
-  }
-  render();
-}
-
-function onWorkerCrash(event) {
-  const reason = `The builder worker stopped (${event.message || 'out of memory?'}). `
-    + 'Close other tabs and try again.';
-  for (const { reject } of waiting.values()) reject(new Error(reason));
-  waiting.clear();
-  if (worker) worker.terminate();
-  worker = null;
-}
-
-function call(fn, ...args) {
-  if (!worker) {
-    worker = new Worker('worker.js?v=5', { type: 'module' });
-    worker.addEventListener('message', onWorkerMessage);
-    worker.addEventListener('error', onWorkerCrash);
-  }
-  const id = ++lastId;
-  return new Promise((resolve, reject) => {
-    waiting.set(id, { resolve, reject });
-    worker.postMessage({ id, fn, args });
-  });
-}
-
-let aotWorker = null;
-const aotWaiting = new Map();
-let aotLastId = 0;
-
-function onAotMessage({ data }) {
-  if (data.event === 'line') {
-    ui.log.push(data.text);
-  } else if (data.event === 'step') {
-    const [lo, hi] = stepRange;
-    ui.step = [lo + (hi - lo) * Math.max(0, Math.min(1, data.fraction)), data.text];
-  } else {
-    const entry = aotWaiting.get(data.id);
-    aotWaiting.delete(data.id);
-    if ('failure' in data) entry.reject(new Error(data.failure));
-    else entry.resolve(data.result);
-    return;
-  }
-  render();
-}
-
-function terminateAotWorker(reason = null) {
-  if (aotWorker) {
-    aotWorker.terminate();
-    aotWorker = null;
-  }
-  if (reason && aotWaiting.size > 0) {
-    for (const { reject } of aotWaiting.values()) reject(new Error(reason));
-    aotWaiting.clear();
-  }
-}
-
-function onAotCrash(event) {
-  const reason = `The AOT compiler worker stopped (${event.message || 'out of memory?'}). `
-    + 'Close other tabs and try again.';
-  terminateAotWorker(reason);
-}
-
-function callAot(fn, payload, transfer = []) {
-  // Always start a fresh AOT worker per build so .NET static state and Emscripten MEMFS never leak across retries.
-  terminateAotWorker('Superseded by a new build.');
-  aotWorker = new Worker('aot_mrb_worker.js?v=5', { type: 'module' });
-  aotWorker.addEventListener('message', onAotMessage);
-  aotWorker.addEventListener('error', onAotCrash);
-  aotWorker.addEventListener('messageerror', () => terminateAotWorker('Could not read AOT compiler worker message.'));
-  const id = ++aotLastId;
-  return new Promise((resolve, reject) => {
-    aotWaiting.set(id, { resolve, reject });
-    aotWorker.postMessage({ id, fn, args: [payload] }, transfer);
-  });
+function logLine(message) {
+  const stamp = new Date().toTimeString().slice(0, 8);
+  for (const line of String(message).split(/\r?\n/)) ui.log.push(`[${stamp}] ${line}`);
 }
 
 // --- folder scanning (webkitdirectory FileList + drag-and-drop FileSystemEntry) ----------------------------------
@@ -280,6 +181,7 @@ async function startFromEntries(rootName, fileEntries) {
     files: null,
     result: null,
     log: [],
+    started: Date.now(),
   });
   render();
 
@@ -295,18 +197,30 @@ async function startFromEntries(rootName, fileEntries) {
     return;
   }
 
-  ui.log.push(`Vita base: ${base.titleId} · dn2cpp · browser AOT (Radical ${base.radicalSources.slice(0, 12)}...)`);
-  ui.log.push(`Folder "${rootName}": ${picked.length} files mounted via WORKERFS`);
+  logLine(`Vita base: ${base.titleId} · dn2cpp · browser AOT (Radical ${base.radicalSources.slice(0, 12)}...)`);
+  logLine(`Folder "${rootName}": ${picked.length} files mounted via WORKERFS`);
   ui.note = ['', 'Verifying your installation…'];
   render();
 
-  let verdict;
+  let workers, verdict;
   try {
-    verdict = await call('check', picked, base.raw, base.folder);
+    workers = createBuildWorkers({
+      onLine(text) {
+        logLine(text);
+        render();
+      },
+      onStep(fraction, text) {
+        ui.step = [fraction, text];
+        renderProgress();
+      },
+    });
+    verdict = await workers.check(picked, base);
   } catch (e) {
     verdict = { ok: false, error: e.message };
   }
   if (!verdict.ok) {
+    workers?.terminate();
+    logLine(verdict.error);
     Object.assign(ui, { state: 'rejected', note: ['err', verdict.error] });
     render();
     return;
@@ -315,56 +229,20 @@ async function startFromEntries(rootName, fileEntries) {
   ui.base = base;
   el.version.textContent = base.version;
   ui.files = new Map(picked.map((e) => [e.relPath.toLowerCase(), e.file]));
-  ui.log.push(`Verified ${verdict.build}; building game data and compiling PS Vita eboot.bin locally`);
+  logLine(`Verified ${verdict.build}; building game data and compiling PS Vita eboot.bin locally`);
 
   Object.assign(ui, {
     state: 'building',
     note: ['ok', `${verdict.build} verified. Keep this tab open while game data and eboot.bin are built locally.`],
-    step: [0.01, 'Starting Pyodide'],
-    started: Date.now(),
+    step: [0, 'Starting conversion'],
   });
   const tick = setInterval(renderProgress, 250);
   render();
 
   try {
-    // Phase 1: Pyodide converts data, packs textures, builds cg-jobs.bin, LiveArea, trophies & AOT reflection hints.
-    stepRange = [0.0, 0.48];
-    const pyRes = await call('build');
-
-    // Phase 2: In-browser .NET 11 WASM + llvm.wasm compiles the player's own 5.3 Managed DLLs -> eboot.bin.
-    stepRange = [0.48, 0.99];
-    ui.step = [0.48, 'Preparing PS Vita AOT compiler'];
-    render();
-
-    const managedDlls = [];
-    const aotTransfer = [];
-    for (const dllName of REQUIRED_MANAGED_DLLS) {
-      const rel = `mother russia bleeds_data/managed/${dllName.toLowerCase()}`;
-      const file = ui.files.get(rel);
-      if (!file) throw new Error(`Missing player assembly Mother Russia Bleeds_Data/Managed/${dllName}`);
-      const buf = await file.arrayBuffer();
-      managedDlls.push([dllName, buf]);
-      aotTransfer.push(buf);
-    }
-    const persistentCalls = pyRes.aotHints ? pyRes.aotHints.persistentCalls : null;
-    const engineClasses = pyRes.aotHints ? pyRes.aotHints.engineClasses : null;
-    if (persistentCalls) aotTransfer.push(persistentCalls);
-    if (engineClasses) aotTransfer.push(engineClasses);
-
-    const aotRes = await callAot(
-      'buildEboot',
-      {
-        baseFolder: base.folder,
-        filesMap: base.files,
-        aotSpec: base.aotToolchain,
-        managedDlls,
-        persistentCalls,
-        engineClasses,
-      },
-      aotTransfer,
-    );
-
+    const { pyRes, aotRes } = await workers.build(base, ui.files);
     ui.result = {
+      archiveBase: new Map(verdict.archiveBase),
       summary: pyRes.summary,
       outputs: [['eboot.bin', aotRes.eboot], ...pyRes.outputs],
       game: pyRes.game,
@@ -377,8 +255,8 @@ async function startFromEntries(rootName, fileEntries) {
       return n + (f ? f.size : 0);
     }, 0);
     const estBytes = baseTotal + outTotal + gameTotal;
-    ui.log.push(
-      `Build verified (eboot.bin ${MB(aotRes.eboot.byteLength)}, `
+    logLine(
+      `Build complete in ${clock(Date.now() - ui.started)} (eboot.bin ${MB(aotRes.eboot.byteLength)}, `
       + `${ui.result.summary.texture_pack.textures} textures, LiveArea and 34 trophies)`,
     );
     Object.assign(ui, {
@@ -387,25 +265,17 @@ async function startFromEntries(rootName, fileEntries) {
       note: ['ok', `${VPK_NAME} · About ${MB(estBytes)}`],
     });
   } catch (e) {
+    logLine(`Build failed: ${e.message}`);
     Object.assign(ui, {
       state: 'failed',
       note: ['err', `${e.message} Select the game folder again to retry.`],
     });
   } finally {
-    terminateAotWorker();
-    stepRange = [0, 1];
+    workers.terminate();
     clearInterval(tick);
     render();
   }
 }
-
-async function fetchBase(path) {
-  const res = await fetch(`${ui.base.folder}/${path}`, { cache: 'no-cache' });
-  if (!res.ok) throw new Error(`Could not fetch ${ui.base.folder}/${path} (HTTP ${res.status}).`);
-  return new Uint8Array(await res.arrayBuffer());
-}
-
-const readBase = (rel) => readBaseChecked(fetchBase, ui.base.files[rel]);
 
 async function saveVpk() {
   if (!ui.result || !ui.base || !ui.files || ui.state === 'saving') return;
@@ -442,14 +312,14 @@ async function saveVpk() {
     });
     const totalSize = await writeVpk(zip, {
       base: ui.base,
-      readBase,
+      readBase: rel => ui.result.archiveBase.get(rel),
       outputs: ui.result.outputs.map(([dst, buf]) => [dst, new Uint8Array(buf)]),
       gameFiles,
       onStep: (fraction, text) => { ui.step = [fraction, text]; },
     });
     writable = null;
 
-    ui.log.push(`Wrote ${fileHandle.name}: ${MB(totalSize)} (${zip.entries.length} entries)`);
+    logLine(`Wrote ${fileHandle.name}: ${MB(totalSize)} (${zip.entries.length} entries) in ${clock(Date.now() - ui.started)}`);
     const hasCgJobs = Boolean(ui.base.files['cg-jobs.bin'])
       || ui.result.outputs.some(([dst]) => dst.toLowerCase() === 'cg-jobs.bin');
     Object.assign(ui, {

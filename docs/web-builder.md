@@ -24,6 +24,23 @@ output client-side:
 | LiveArea artwork | Site-hosted `base/store/` copies of Steam store art pinned by `radical/livearea.json` | Composed and validated in-browser by `tools/mrb_livearea.py` + Radical's `livearea.py`. |
 | Native PS Vita trophies | Site-hosted `base/trophies.json` + `base/trophy_icons.zip` | Packed into `sce_sys/trophy/MRBR00001_00/TROPHY.TRP` by `tools/mrb_trophies.py` + Radical's `trp.py`. |
 
+## Build scheduling
+
+The coordinator checks the install and discovers the Unity 5.3 files once. Up to four workers convert
+disjoint batches, send the converted files back, then pack their textures. The coordinator prepares LiveArea
+art and trophies during conversion. Once every converted file is present, it scans the Unity 6 data for
+reflection hints and builds shader jobs while texture packing continues. If a helper runs out of memory, the
+coordinator clears partial output and retries serially.
+
+On machines reporting at least 8 GiB of memory and eight logical CPUs, the browser loads the .NET
+translator and reads the five game DLLs during conversion.
+Translation starts as soon as the reflection hints arrive. Smaller machines finish packing before loading
+the translator. Both Pyodide and .NET exit before the Clang workers start. Clang instantiates shared templates
+in the precompiled header and uses up to eight workers on larger machines, one per pair of logical CPUs.
+
+The log shows local timestamps, time to build, and time to save separately. Saving reuses the verified base
+files held by the page and streams the original audio from disk.
+
 ## Open-source format 3 base (`web/base/`)
 
 Both Steam and GOG share the single unified open-source `web/base/` directory (format 3, `aot_mode: "browser"`,
@@ -47,7 +64,7 @@ GitHub Actions (`.github/workflows/web-builder.yml`) builds and deploys
 **[https://xob0t.github.io/mrb-radical/](https://xob0t.github.io/mrb-radical/)** automatically on every push to `main`
 with zero private release bundles and zero game files on CI:
 
-1. Runs Radical's `tools/web-builder/tests` and MRB's `tools/test_web_builder.py` + `tools/test_web_install.mjs`.
+1. Runs Radical's `tools/web-builder/tests` and MRB's `tools/test_web_builder.py`, `tools/test_web_install.mjs`, and `tools/test_web_workers.mjs`.
 2. Publishes `tools/web-aot/MrbAotWasm.csproj` with the `.NET 11` preview SDK + `wasm-tools`.
 3. Downloads and SHA-256-verifies Radical's open-source `aot-toolchain-v1` artifacts (`web/aot-toolchain.json`) and
    fetches Unity 6000.3.23f1 player modules + `NETStandard.Library.Ref` 2.1.0 facades.

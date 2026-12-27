@@ -189,6 +189,37 @@ class TestParallelBuild(unittest.TestCase):
         self.assertEqual(builder.split_work(entries, 2, stream_sizes), [["assets"], ["level0", "level1"]])
         self.assertEqual(builder.split_work(entries, 1, stream_sizes), [["assets", "level0", "level1"]])
 
+    def test_worker_batches_reuse_the_verified_inventory_and_preserve_source_order(self):
+        entries = [{"path": path, "source_size": size} for path, size in
+                   (("level0", 1), ("level1", 3), ("assets", 1))]
+        with tempfile.TemporaryDirectory() as tmp:
+            data = Path(tmp)
+            (data / "assets.resS").write_bytes(bytes(280))
+            inputs = builder.BuildInputs(0, data, data, data, "test", "build", b"", b"", entries, {})
+            batches = json.loads(builder.worker_batches(inputs, 2))
+            self.assertEqual(batches, [[entries[2]], entries[:2]])
+            self.assertEqual(inputs.prepared["expected_parts"], [0, 1])
+            self.assertEqual(json.loads(builder.worker_batches(inputs, 4))[-1], [])
+            self.assertEqual(inputs.prepared["expected_parts"], [0, 1, 2])
+
+    def test_early_hints_require_every_converted_file_and_precede_shader_jobs(self):
+        from unittest.mock import patch
+
+        events = []
+        hints = {"engine_classes": "classes", "persistent_calls": "calls"}
+        with tempfile.TemporaryDirectory() as tmp, patch.object(builder, "make_aot_hints", return_value=hints) as scan, \
+                patch.object(builder, "make_cg_jobs", side_effect=lambda *args: events.append("shaders") or ([], 0)):
+            out = Path(tmp)
+            inputs = builder.BuildInputs(0, out, out, out, "test", "build", b"", b"", [{"path": "level0"}], {})
+            with self.assertRaisesRegex(builder.Refused, "missing converted file"):
+                builder.prepare_converted(inputs, out, print, self.fail)
+            scan.assert_not_called()
+            (out / "data").mkdir()
+            (out / "data" / "level0").touch()
+            builder.prepare_converted(inputs, out, print, lambda ec, pc: events.append((ec, pc)))
+            self.assertEqual(events, [("classes", "calls"), "shaders"])
+            self.assertEqual(inputs.prepared, {"hints": hints, "cg": ([], 0)})
+
     def test_merge_matches_serial_and_rejects_missing_duplicate_or_damaged_parts(self):
         pack_build = "player example"
         records = [["b.assets", 2], ["a.assets", 1]]
