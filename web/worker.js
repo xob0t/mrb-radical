@@ -6,7 +6,7 @@
 import { encode } from './dxt.js';
 import { loadPyodide } from 'https://cdn.jsdelivr.net/pyodide/v314.0.8/full/pyodide.mjs';
 import { bindWorkerApi, downloadBytes } from './worker_helpers.js';
-import { PACKAGES, checkInstall, installPython, runBuild } from './pyrun.js?v=5';
+import { PACKAGES, bufferWorkerReads, checkInstall, installPython, runBuild } from './pyrun.js?v=6';
 
 const HINT = 'Stage the site with: python -I scripts/vita/stage_web.py';
 const fetchBytes = (url) => downloadBytes(url, HINT);
@@ -19,6 +19,7 @@ const scripts = new Map();
 function python(sources) {
   pyPromise ??= (async () => {
     const py = await loadPyodide();
+    bufferWorkerReads(py.FS.filesystems.WORKERFS);
     py.registerJsModule('mrb_dxt', { encode });
     await py.loadPackage(PACKAGES, { messageCallback() {} });
     await installPython(py, async (url) => {
@@ -71,12 +72,25 @@ function clearOutput(py) {
   py.FS.mkdirTree('/out');
 }
 
+function writeOutputs(py, outputs) {
+  for (const [path, bytes] of outputs) {
+    py.FS.mkdirTree(path.slice(0, path.lastIndexOf('/')));
+    py.FS.writeFile(path, bytes);
+  }
+}
+
+function readHints(py, ec, pc) {
+  return { engineClasses: py.FS.readFile(ec).buffer, persistentCalls: py.FS.readFile(pc).buffer };
+}
+
 class BuildFailure extends Error {}
 
-async function prepareParts(py, files, { layouts53, layouts6, packBuild }, log, progress) {
+async function prepareParts(py, files, { builder, inputs, layouts53, layouts6, packBuild }, log, progress) {
   const count = workerCount();
   if (count === 1) return 0;
+  const batches = JSON.parse(builder.worker_batches(inputs, count));
   const workers = [];
+  let converted = 0;
   const fractions = Array(count).fill(0);
   // Share the client-extracted script layouts (never any decryption key). Game files
   // are structured-cloned File handles, not copies of the 2.7 GiB streams.
@@ -100,6 +114,18 @@ async function prepareParts(py, files, { layouts53, layouts6, packBuild }, log, 
           const done = fractions.reduce((a, b) => a + b, 0);
           const label = fractions.every((f) => f >= 0.25) ? 'Packing textures' : 'Converting game data';
           progress(0.06 + 0.82 * done / count, label);
+        } else if (data.event === 'converted') {
+          try {
+            writeOutputs(py, data.outputs);
+            if (++converted === count) {
+              builder.prepare_converted(inputs, '/out', log, (ec, pc) => {
+                const hints = readHints(py, ec, pc);
+                self.postMessage({ event: 'hints', hints }, Object.values(hints));
+              });
+            }
+          } catch (error) {
+            reject(error);
+          }
         } else if (data.result?.unavailable) {
           reject(new Error(data.result.unavailable));
         } else if (data.failure) {
@@ -112,22 +138,20 @@ async function prepareParts(py, files, { layouts53, layouts6, packBuild }, log, 
       helper.postMessage({
         id: 1,
         fn: 'part',
-        args: [files, layouts53, layouts6, packBuild, scripts, index, count],
+        args: [files, layouts53, layouts6, packBuild, scripts, index, JSON.stringify(batches[index])],
       });
     });
   }
   try {
-    const parts = await Promise.all(fractions.map((_, i) => run(i)));
-    while (parts.length) {
-      for (const [path, bytes] of parts.pop()) {
-        py.FS.mkdirTree(path.slice(0, path.lastIndexOf('/')));
-        py.FS.writeFile(path, bytes);
-      }
-    }
+    const [parts] = await Promise.all([
+      Promise.all(fractions.map((_, i) => run(i))),
+      Promise.resolve().then(() => builder.prepare_art(inputs, '/out', log)),
+    ]);
+    while (parts.length) writeOutputs(py, parts.pop());
     log(`Converted and packed in ${((performance.now() - start) / 1000).toFixed(1)} s`);
     return count;
   } catch (error) {
-    if (error instanceof BuildFailure) throw error;
+    if (error instanceof BuildFailure || error?.type === 'Refused') throw error;
     log(`Parallel build stopped (${error.message}). Retrying with one worker.`);
     clearOutput(py);
     progress(0.06, 'Restarting conversion with one worker');
@@ -141,7 +165,7 @@ const log = (text) => self.postMessage({ event: 'line', text });
 const progress = (fraction, text) => self.postMessage({ event: 'step', fraction, text });
 
 bindWorkerApi({
-  async part(files, layouts53, layouts6, packBuild, sources, index, count) {
+  async part(files, layouts53, layouts6, packBuild, sources, index, batchJson) {
     try {
       const py = await python(sources);
       mountGame(py, files);
@@ -152,7 +176,12 @@ bindWorkerApi({
         l6Py = py.toPy(layouts6);
         l53Bytes = l53Py.tobytes();
         l6Bytes = l6Py.tobytes();
-        pathsPy = builder.prepare_part('/game', l53Bytes, l6Bytes, packBuild, '/out', index, count, log, progress);
+        const onConverted = (converted) => {
+          const outputs = converted.toJs().map(path => [path, py.FS.readFile(path)]);
+          self.postMessage({ event: 'converted', outputs }, outputs.map(([, bytes]) => bytes.buffer));
+        };
+        pathsPy = builder.prepare_part('/game', l53Bytes, l6Bytes, packBuild, '/out', index, batchJson,
+          log, progress, onConverted);
         paths = pathsPy.toJs();
       } finally {
         pathsPy?.destroy();
@@ -175,7 +204,7 @@ bindWorkerApi({
     return { ok: true };
   },
 
-  async check(files, pinned, folder) {
+  async check(files, pinned, folder, archivePaths) {
     verified = null;
     verifiedMeta = null;
     const py = await python();
@@ -183,6 +212,7 @@ bindWorkerApi({
     const verdict = await checkInstall(py, {
       fetchBytes: (path) => fetchBytes(`${folder}/${path}`),
       pinned,
+      archivePaths,
       gameDir: '/game',
     });
     if (!verdict.ok) return verdict;
@@ -220,13 +250,8 @@ bindWorkerApi({
     }
     let aotHints = null;
     if (res.aot_hints) {
-      const ecBytes = py.FS.readFile(res.aot_hints.engine_classes);
-      const pcBytes = py.FS.readFile(res.aot_hints.persistent_calls);
-      aotHints = {
-        engineClasses: ecBytes.buffer,
-        persistentCalls: pcBytes.buffer,
-      };
-      transfer.push(ecBytes.buffer, pcBytes.buffer);
+      aotHints = readHints(py, res.aot_hints.engine_classes, res.aot_hints.persistent_calls);
+      transfer.push(...Object.values(aotHints));
     }
     clearOutput(py);
     return { summary: res.summary, outputs, game, aotHints, transfer };

@@ -12,7 +12,7 @@ import { bindWorkerApi, downloadBytes } from './worker_helpers.js';
 import { gunzipBytes, unpackTarGz, verifyArtifactBytes } from './aot_tar.js';
 import { buildVitaEboot, recommendWorkerCount } from './aot_compile.js';
 import { createBrowserCompilePool } from './aot_pool.js';
-import { loadMrbAotWasm } from './mrb_aot_wasm.mjs';
+import { loadMrbAotWasm } from './mrb_aot_wasm.mjs?v=6';
 
 const HINT = 'Stage the site with: python -I scripts/vita/stage_web.py';
 const fetchBytes = (url) => downloadBytes(url, HINT);
@@ -29,17 +29,9 @@ const AOT_ARTIFACTS = [
   'aot/vita-elf-create.wasm',
 ];
 
-let cachedToolchain = null;
-let cachedToolchainKey = null;
-
-function toolchainCacheKey(baseFolder, filesMap, aotSpec) {
-  const parts = [baseFolder, aotSpec && aotSpec.llvm_uncompressed && aotSpec.llvm_uncompressed.sha256];
-  for (const rel of AOT_ARTIFACTS) {
-    const spec = filesMap && filesMap[rel];
-    parts.push(`${rel}:${spec ? spec.sha256 : ''}`);
-  }
-  return parts.join('|');
-}
+// As in rubinite-radical (MIT, (c) 2026 xob0t), use separate one-shot
+// workers for .NET and Clang so their WASM heaps never coexist.
+let toolchain;
 
 async function fetchVerified(baseFolder, filesMap, rel) {
   const spec = filesMap && filesMap[rel];
@@ -49,13 +41,10 @@ async function fetchVerified(baseFolder, filesMap, rel) {
   return bytes;
 }
 
-async function ensureToolchain(baseFolder, filesMap, aotSpec) {
+async function prepareToolchain(baseFolder, filesMap, aotSpec) {
   if (!aotSpec || !aotSpec.llvm_uncompressed || !aotSpec.llvm_uncompressed.sha256) {
     throw new Error('base-manifest.json is missing required aot_toolchain.llvm_uncompressed digest');
   }
-  const cacheKey = toolchainCacheKey(baseFolder, filesMap, aotSpec);
-  if (cachedToolchain && cachedToolchainKey === cacheKey) return cachedToolchain;
-
   progress(0.02, 'Downloading open-source AOT toolchain');
   log('Fetching open-source PS Vita AOT toolchain (LLVM, Engine SDK, .NET BCL, Unity 6000.3 modules)...');
 
@@ -67,29 +56,17 @@ async function ensureToolchain(baseFolder, filesMap, aotSpec) {
     sdkGz,
     llvmGz,
     vecWasm,
-  ] = await Promise.all(AOT_ARTIFACTS.map((rel) => fetchVerified(baseFolder, filesMap, rel)));
-
-  progress(0.10, 'Unpacking AOT toolchain');
-  // 3rd argument is options; 2nd is optional custom gunzip callback.
-  const llvmBytes = await gunzipBytes(llvmGz, null, { maxBytes: 128 << 20 });
-  await verifyArtifactBytes(llvmBytes, aotSpec.llvm_uncompressed, 'aot/llvm.wasm');
-
-  const [
-    sourcesMap,
-    unityMap,
-    bclMap,
-    headersMap,
-    sdkMap,
-    llvmModule,
-    vitaElfCreateModule,
+    mrbWasm,
   ] = await Promise.all([
+    ...AOT_ARTIFACTS.map((rel) => fetchVerified(baseFolder, filesMap, rel)),
+    loadTranslator(baseFolder, filesMap),
+  ]);
+
+  progress(0.10, 'Unpacking managed toolchain');
+  const [sourcesMap, unityMap, bclMap] = await Promise.all([
     unpackTarGz(sourcesGz, { maxTotalBytes: 32 << 20, maxArchiveBytes: 40 << 20 }),
     unpackTarGz(unityGz, { maxTotalBytes: 64 << 20, maxArchiveBytes: 72 << 20 }),
     unpackTarGz(bclGz, { maxTotalBytes: 256 << 20, maxArchiveBytes: 280 << 20 }),
-    unpackTarGz(headersGz, { maxTotalBytes: 64 << 20, maxArchiveBytes: 80 << 20 }),
-    unpackTarGz(sdkGz, { maxTotalBytes: 256 << 20, maxArchiveBytes: 280 << 20 }),
-    WebAssembly.compile(llvmBytes),
-    WebAssembly.compile(vecWasm),
   ]);
 
   const splitPrefix = (map, prefix) => {
@@ -100,7 +77,7 @@ async function ensureToolchain(baseFolder, filesMap, aotSpec) {
     return out;
   };
 
-  cachedToolchain = {
+  return {
     tables: splitPrefix(sourcesMap, 'tables/'),
     upgradeCompatSources: splitPrefix(sourcesMap, 'upgrade-compat/'),
     diagSources: splitPrefix(sourcesMap, 'diag/'),
@@ -108,66 +85,61 @@ async function ensureToolchain(baseFolder, filesMap, aotSpec) {
     unity6000Dlls: splitPrefix(unityMap, 'unity-6000/'),
     netstandardDlls: splitPrefix(unityMap, 'netstandard/'),
     bclDlls: Array.from(bclMap.entries()),
-    headers: headersMap,
-    sdkFiles: sdkMap,
-    llvmModule,
-    vitaElfCreateModule,
+    mrbWasm,
+    native: { headersGz, sdkGz, llvmGz, vecWasm, llvmSpec: aotSpec.llvm_uncompressed },
   };
-  cachedToolchainKey = cacheKey;
-  return cachedToolchain;
+}
+
+async function loadTranslator(baseFolder, filesMap) {
+  const frameworkUrl = new URL(`${baseFolder}/aot/mrb-aot-wasm/_framework/`, self.location.href).href;
+  const fwPrefix = 'aot/mrb-aot-wasm/_framework/';
+  const frameworkJsNames = Object.keys(filesMap || {})
+    .filter((p) => p.startsWith(fwPrefix) && p.endsWith('.js'))
+    .map((p) => p.slice(fwPrefix.length))
+    .sort();
+  const verifyFrameworkResource = async (name, uri) => {
+    const baseName = String(name || '').replace(/^.*\//, '');
+    const rel = `${fwPrefix}${baseName}`;
+    const spec = filesMap && filesMap[rel];
+    if (!spec) {
+      throw new Error(`Unmanifested .NET framework resource requested: ${rel}`);
+    }
+    const bytes = await fetchBytes(uri);
+    await verifyArtifactBytes(bytes, spec, rel);
+    return bytes;
+  };
+
+  return loadMrbAotWasm(frameworkUrl, {
+    verifyResource: verifyFrameworkResource,
+    frameworkJsNames,
+    onStdout: (line) => {
+      if (line && (line.startsWith('[') || line.startsWith('pass ') || line.startsWith('dn2cpp: '))) {
+        log(`aot: ${line}`);
+      }
+      if (line.startsWith('[1/5]')) progress(0.18, 'Upgrading 5.3 assemblies to Unity 6000.3');
+      else if (line.startsWith('[2/5]')) progress(0.24, 'Applying PS Vita patches');
+      else if (line.startsWith('[4/5]')) progress(0.30, 'Transpiling managed IL to C++17');
+    },
+    onStderr: (line) => {
+      if (line && !line.includes('reflection target not recognized:') && !line.trimStart().startsWith('fix:')) {
+        log(`aot: ${line}`);
+      }
+    },
+  });
 }
 
 bindWorkerApi({
-  async buildEboot({
-    baseFolder,
-    filesMap,
-    aotSpec = null,
-    managedDlls,
-    persistentCalls,
-    engineClasses,
-  }) {
+  async prepareManaged({ baseFolder, filesMap, aotSpec }) {
+    toolchain = await prepareToolchain(baseFolder, filesMap, aotSpec);
+  },
+
+  async buildManaged({ managedDlls, persistentCalls, engineClasses }) {
+    const tc = toolchain;
+    toolchain = null;
     const t0 = performance.now();
-    const tc = await ensureToolchain(baseFolder, filesMap, aotSpec);
-
     progress(0.14, 'Starting .NET WebAssembly transpiler');
-    const frameworkUrl = new URL(`${baseFolder}/aot/mrb-aot-wasm/_framework/`, self.location.href).href;
-    const fwPrefix = 'aot/mrb-aot-wasm/_framework/';
-    const frameworkJsNames = Object.keys(filesMap || {})
-      .filter((p) => p.startsWith(fwPrefix) && p.endsWith('.js'))
-      .map((p) => p.slice(fwPrefix.length))
-      .sort();
-    const verifyFrameworkResource = async (name, uri) => {
-      const baseName = String(name || '').replace(/^.*\//, '');
-      const rel = `${fwPrefix}${baseName}`;
-      const spec = filesMap && filesMap[rel];
-      if (!spec) {
-        throw new Error(`Unmanifested .NET framework resource requested: ${rel}`);
-      }
-      const bytes = await fetchBytes(uri);
-      await verifyArtifactBytes(bytes, spec, rel);
-      return bytes;
-    };
-
-    const mrbWasm = await loadMrbAotWasm(frameworkUrl, {
-      verifyResource: verifyFrameworkResource,
-      frameworkJsNames,
-      onStdout: (line) => {
-        if (line && (line.startsWith('[') || line.startsWith('pass ') || line.startsWith('dn2cpp: '))) {
-          log(`aot: ${line}`);
-        }
-        if (line.startsWith('[1/5]')) progress(0.18, 'Upgrading 5.3 assemblies to Unity 6000.3');
-        else if (line.startsWith('[2/5]')) progress(0.24, 'Applying PS Vita patches');
-        else if (line.startsWith('[4/5]')) progress(0.30, 'Transpiling managed IL to C++17');
-      },
-      onStderr: (line) => {
-        if (line && !line.includes('reflection target not recognized:') && !line.trimStart().startsWith('fix:')) {
-          log(`aot: ${line}`);
-        }
-      },
-    });
-
     const game53Entries = managedDlls.map(([name, buf]) => [name, new Uint8Array(buf)]);
-    const { generatedH, cppFiles } = mrbWasm.runPipeline({
+    const { generatedH, cppFiles } = tc.mrbWasm.runPipeline({
       game53Dlls: game53Entries,
       unity6000Dlls: tc.unity6000Dlls,
       netstandardDlls: tc.netstandardDlls,
@@ -181,28 +153,48 @@ bindWorkerApi({
     });
     log(`aot: emitted generated.h (${(generatedH.byteLength / 1048576).toFixed(1)} MiB) + ${cppFiles.size} C++ TUs`);
 
-    // Cap workers to 4 when SharedArrayBuffer is unavailable (e.g. GitHub Pages without COOP/COEP)
-    // so multi-worker WASM Clang stays comfortably within ~1.5-2.0 GiB browser RAM.
-    const maxWorkers = globalThis.crossOriginIsolated === true ? 8 : 4;
-    const workerCount = recommendWorkerCount({ maxWorkers });
+    log(`aot: managed translation took ${((performance.now() - t0) / 1000).toFixed(1)} s`);
+    const { headersGz, sdkGz, llvmGz, vecWasm } = tc.native;
+    return {
+      generatedH, cppFiles, ...tc.native,
+      transfer: [generatedH, ...cppFiles.values(), headersGz, sdkGz, llvmGz, vecWasm].map(b => b.buffer),
+    };
+  },
+
+  async buildEboot({ generatedH, cppFiles, headersGz, sdkGz, llvmGz, vecWasm, llvmSpec }) {
+    const t0 = performance.now();
+    progress(0.45, 'Preparing ARM compiler');
+    const [headers, sdkFiles, llvmBytes, vitaElfCreateModule] = await Promise.all([
+      unpackTarGz(headersGz, { maxTotalBytes: 64 << 20, maxArchiveBytes: 80 << 20 }),
+      unpackTarGz(sdkGz, { maxTotalBytes: 256 << 20, maxArchiveBytes: 280 << 20 }),
+      gunzipBytes(llvmGz, null, { maxBytes: 128 << 20 }),
+      WebAssembly.compile(vecWasm),
+    ]);
+    await verifyArtifactBytes(llvmBytes, llvmSpec, 'aot/llvm.wasm');
+    const llvmModule = await WebAssembly.compile(llvmBytes);
+    const workerCount = navigator.deviceMemory >= 8 && navigator.hardwareConcurrency >= 8
+      ? Math.min(8, Math.floor(navigator.hardwareConcurrency / 2))
+      : recommendWorkerCount({ maxWorkers: 4 });
     log(`aot: compiling ${cppFiles.size} ARMv7-A C++ TUs with ${workerCount} worker(s)`);
 
     const compilePool = createBrowserCompilePool({
-      llvmModule: tc.llvmModule,
-      headers: tc.headers,
+      llvmModule,
+      headers,
       generatedH,
       workerUrl: new URL('./aot_worker.js', import.meta.url),
       workerCount,
     });
 
     const res = await buildVitaEboot({
-      llvmModule: tc.llvmModule,
-      vitaElfCreateModule: tc.vitaElfCreateModule,
-      headers: tc.headers,
-      sdkFiles: tc.sdkFiles,
+      llvmModule,
+      vitaElfCreateModule,
+      headers,
+      sdkFiles,
       generatedH,
       cppFiles,
       compilePool,
+      // Instantiate shared templates once in the precompiled header.
+      extraCcFlags: ['-fpch-instantiate-templates'],
       onProgress: ({ fraction, text }) => {
         progress(0.55 + 0.45 * fraction, text);
       },
@@ -215,10 +207,9 @@ bindWorkerApi({
       + `link ${(res.stats.linkMs / 1000).toFixed(1)} s)`,
     );
 
-    const ebootBuf = res.ebootBytes.buffer.slice(
-      res.ebootBytes.byteOffset,
-      res.ebootBytes.byteOffset + res.ebootBytes.byteLength,
-    );
+    const bytes = res.ebootBytes;
+    const ebootBuf = bytes.byteOffset === 0 && bytes.byteLength === bytes.buffer.byteLength
+      ? bytes.buffer : bytes.slice().buffer;
     return {
       eboot: ebootBuf,
       stats: res.stats,

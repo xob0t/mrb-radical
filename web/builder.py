@@ -24,6 +24,7 @@ import sys
 import tempfile
 import time
 from pathlib import Path
+from typing import NamedTuple
 
 DATA_DIR = "Mother Russia Bleeds_Data"
 STORE_DIR = "store"
@@ -510,20 +511,46 @@ def _stream_file_sizes(steam_data: Path) -> dict[str, int]:
     return out
 
 
-def prepare_part(game_dir, layouts_53, layouts_6000, pack_build, out_dir, index, count, log, progress):
-    """Convert a disjoint batch of 5.3 files and build their partial texture pack in one Web Worker."""
+class BuildInputs(NamedTuple):
+    started: float
+    game: Path
+    steam_data: Path
+    base: Path
+    build_name: str
+    pack_build: str
+    layouts_53: bytes
+    layouts_6000: bytes
+    entries: list
+    prepared: dict
+
+
+def worker_batches(inputs, count):
+    """Partition the coordinator's validated inventory once, preserving conversion order within a batch."""
+    entries = inputs.entries
+    groups = split_work(entries, count, _stream_file_sizes(inputs.steam_data))
+    owner = {name: i for i, group in enumerate(groups) for name in group}
+    batches = [[] for _ in groups]
+    for entry in entries:
+        batches[owner[entry["path"]]].append(entry)
+    inputs.prepared["expected_parts"] = [i for i, batch in enumerate(batches) if batch]
+    return json.dumps(batches)
+
+
+def prepare_part(game_dir, layouts_53, layouts_6000, pack_build, out_dir, index, batch_json, log, progress,
+                 on_converted):
+    """Send converted files to the coordinator before packing textures from the same files locally."""
     import subst
     import texture_build
 
-    steam = _canonical_data_dir(Path(game_dir))
-    all_entries = discover_convertible(steam)
-    names = set(split_work(all_entries, count, _stream_file_sizes(steam))[index])
-    if not names:
+    entries = json.loads(batch_json)
+    if not entries:
+        on_converted([])
         return []
-    entries = [e for e in all_entries if e["path"] in names]
+    steam = _canonical_data_dir(Path(game_dir))
     data = Path(out_dir) / "data"
     converted = convert_data(steam, layouts_53, layouts_6000, data, entries, log, progress, (0, 0.25))
-    paths = [path for _, _, path in converted]
+    on_converted([path for _, _, path in converted])
+    paths = []
     pack = Path(out_dir) / f"part-{index}"
     pack.mkdir(parents=True, exist_ok=True)
     inv = subst.inventory(data)
@@ -823,14 +850,39 @@ def check_inputs(game_dir, base_dir, log, progress, build_name="MRB", pack_build
 
     entries = discover_convertible(steam_data)
     effective_pack_build = pack_build or f"web {build_name}"
-    return t_start, game, steam_data, base, build_name, effective_pack_build, layouts_53, layouts_6000, entries
+    return BuildInputs(t_start, game, steam_data, base, build_name, effective_pack_build,
+                       layouts_53, layouts_6000, entries, {})
+
+
+def prepare_art(inputs, out_dir, log):
+    """Use the coordinator while workers load Pyodide and convert scenes."""
+    base, prepared = inputs.base, inputs.prepared
+    prepared["art"] = make_livearea(base, out_dir, log), make_trophies(base, out_dir, log)
+
+
+def prepare_converted(inputs, out_dir, log, on_hints):
+    """Scan the complete Unity 6 tree while workers are still encoding textures."""
+    base, entries, prepared = inputs.base, inputs.entries, inputs.prepared
+    out = Path(out_dir)
+    data = out / "data"
+    for entry in entries:
+        if not (data / entry["path"]).is_file():
+            raise Refused(f"missing converted file from workers: {entry['path']}")
+    hints = make_aot_hints(base, data, out, log)
+    prepared["hints"] = hints
+    on_hints(hints["engine_classes"], hints["persistent_calls"])
+    prepared["cg"] = make_cg_jobs(base, data, out, log)
 
 
 def finish_build(inputs, out_dir, log, progress, parts=0, only_textures=None):
     """Use worker outputs if available, otherwise convert and pack locally, then generate metadata & cg-jobs."""
     import subst
 
-    t_start, game, steam_data, base, build_name, pack_build, layouts_53, layouts_6000, entries = inputs
+    t_start, game, steam_data, base, build_name, pack_build, layouts_53, layouts_6000, entries, prepared = inputs
+    if not parts:
+        # Helper startup or packing may have failed after speculative work.
+        # The serial retry starts with a clean output directory.
+        prepared.clear()
     out = Path(out_dir)
     out_data = out / "data"
     out_data.mkdir(parents=True, exist_ok=True)
@@ -864,10 +916,8 @@ def finish_build(inputs, out_dir, log, progress, parts=0, only_textures=None):
     # 4. Build Vita texture substitution pack & compute skippable .resS streams dynamically.
     pack_dir = out_data / "radical-textures"
     if parts:
-        groups = split_work(entries, parts, _stream_file_sizes(steam_data))
-        expected_parts = [i for i, g in enumerate(groups) if g]
         manifest, manifest_sha, stats, all_streams = merge_parts(
-            pack_build, out, parts, progress, expected_parts=expected_parts,
+            pack_build, out, parts, progress, expected_parts=prepared["expected_parts"],
         )
     else:
         manifest, manifest_sha, stats, all_streams = build_texture_pack(
@@ -895,7 +945,7 @@ def finish_build(inputs, out_dir, log, progress, parts=0, only_textures=None):
     # 5. Generate first-launch shader jobs (cg-jobs.bin) client-side when builtin-cg.json is present.
     if (base / "builtin-cg.json").is_file():
         progress(0.90, "Preparing shader job list")
-        cg_entries, n_jobs = make_cg_jobs(base, out_data, out, log=log)
+        cg_entries, n_jobs = prepared.get("cg") or make_cg_jobs(base, out_data, out, log=log)
         vpk += cg_entries
         summary["cg_jobs"] = n_jobs
 
@@ -903,7 +953,7 @@ def finish_build(inputs, out_dir, log, progress, parts=0, only_textures=None):
     aot_hints = None
     if (base / "typetrees" / "6000.3.23f1.bin").is_file():
         progress(0.93, "Scanning reflection hints for AOT")
-        aot_hints = make_aot_hints(base, out_data, out, log=log)
+        aot_hints = prepared.get("hints") or make_aot_hints(base, out_data, out, log=log)
         summary["aot_hints"] = {
             "engine_classes": aot_hints["engine_class_count"],
             "persistent_calls": aot_hints["persistent_call_count"],
@@ -911,11 +961,13 @@ def finish_build(inputs, out_dir, log, progress, parts=0, only_textures=None):
 
     # 6. LiveArea artwork from pinned store images.
     progress(0.95, "LiveArea art")
-    vpk += make_livearea(base, out, log)
+    if "art" not in prepared:
+        prepare_art(inputs, out, log)
+    livearea_entries, trophy_entries = prepared["art"]
+    vpk += livearea_entries
 
     # 7. Native PS Vita trophies (TROPHY.TRP).
     progress(0.98, "PS Vita trophies")
-    trophy_entries = make_trophies(base, out, log)
     vpk += trophy_entries
     summary["trophies"] = {
         "path": trophy_entries[0][0],

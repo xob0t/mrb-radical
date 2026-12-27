@@ -8,7 +8,7 @@ on:
     paths: ['web/**', 'tools/web-aot/**', 'scripts/vita/stage_web.py', 'scripts/vita/build_web_base.py',
             'scripts/locate.py', 'tools/upgrade/**', 'tools/textures/**', 'tools/diag/**',
             'tools/mrb_livearea.py', 'tools/mrb_trophies.py', 'tools/test_web_builder.py',
-            'tools/test_web_install.mjs', 'radical/livearea.json', 'radical/pack.json',
+            'tools/test_web_install.mjs', 'tools/test_web_workers.mjs', 'radical/livearea.json', 'radical/pack.json',
             'radical/steam-builds.json', 'radical/gog-builds.json', 'radical/cg/**',
             'radical/compat/**', 'radical/passes/**', 'radical/vita/first-use-hints.json',
             'trophies.lock', '.github/workflows/web-builder.yml']
@@ -16,7 +16,7 @@ on:
     paths: ['web/**', 'tools/web-aot/**', 'scripts/vita/stage_web.py', 'scripts/vita/build_web_base.py',
             'scripts/locate.py', 'tools/upgrade/**', 'tools/textures/**', 'tools/diag/**',
             'tools/mrb_livearea.py', 'tools/mrb_trophies.py', 'tools/test_web_builder.py',
-            'tools/test_web_install.mjs', 'radical/livearea.json', 'radical/pack.json',
+            'tools/test_web_install.mjs', 'tools/test_web_workers.mjs', 'radical/livearea.json', 'radical/pack.json',
             'radical/steam-builds.json', 'radical/gog-builds.json', 'radical/cg/**',
             'radical/compat/**', 'radical/passes/**', 'radical/vita/first-use-hints.json',
             'trophies.lock', '.github/workflows/web-builder.yml']
@@ -75,7 +75,7 @@ jobs:
           for f in web/app.js web/install.js web/worker.js web/aot_mrb_worker.js web/pyrun.js web/dxt.js web/vpk.js tools/web-aot/mrb_aot_wasm.mjs; do
             node --check "$f"
           done
-          node --test tools/test_web_install.mjs
+          node --test tools/test_web_install.mjs tools/test_web_workers.mjs
 
       - name: Checkout pinned dn2cpp and apply Radical patch
         run: |
