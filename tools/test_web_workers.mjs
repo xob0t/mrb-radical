@@ -1,6 +1,22 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { PY_PLAIN_BASE_FILES, bufferWorkerReads, checkInstall, createBuildWorkers, sha256Hex } from '../web/pyrun.js';
+import { copyFileSync, mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { fileURLToPath, pathToFileURL } from 'node:url';
+
+// Link the same module graph as the staged site, without requiring a game install.
+const radical = process.env.RADICAL_ROOT || fileURLToPath(new URL('../../radical/', import.meta.url));
+const site = mkdtempSync(join(tmpdir(), 'mrb-workers-'));
+test.after(() => rmSync(site, { recursive: true, force: true }));
+for (const name of ['vpk.js', 'pyrun.js']) {
+  copyFileSync(new URL('../web/' + name, import.meta.url), join(site, name));
+}
+for (const name of ['py_runtime.js', 'browser_build.js', 'zip_stream.js']) {
+  copyFileSync(join(radical, 'tools/web-builder', name), join(site, name));
+}
+const { PY_PLAIN_BASE_FILES, bufferWorkerReads, checkInstall, createBuildWorkers, sha256Hex } =
+  await import(pathToFileURL(join(site, 'pyrun.js')));
 
 test('WORKERFS caches bounded small reads by file and handles EOF, seeks and direct reads', () => {
   const calls = [];
@@ -151,8 +167,8 @@ for (const [name, memory, early] of [
     assert.equal(arm.calls[0].fn, 'buildEboot');
     assert.equal(generatedH.byteLength, 0);
     assert.deepEqual(arm.calls[0].args[0].cppFiles.get('tu.cpp'), bytes());
-    arm.reply({ eboot: bytes() });
-    assert.deepEqual((await build).aotRes.eboot, bytes());
+    arm.reply({ ebootBytes: bytes() });
+    assert.deepEqual((await build).aotRes.ebootBytes, bytes());
   });
 }
 

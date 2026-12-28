@@ -2,9 +2,9 @@
 // Builder flow adapted from xob0t/t2d-radical's web/app.js and worker scheduling from
 // xob0t/rubinite-radical's web/app.js (MIT, (c) 2026 xob0t).
 import { scanFileEntries, selectBase } from './install.js';
-import { ZipStreamWriter } from './zip_stream.js';
-import { createBuildWorkers, sha256Hex } from './pyrun.js?v=6';
-import { readBaseManifest, writeVpk } from './vpk.js?v=6';
+import { writeGamePackage } from './browser_build.js';
+import { createBuildWorkers, sha256Hex } from './pyrun.js?v=7';
+import { readBaseManifest, parseDeclaredCgFiles } from './vpk.js?v=7';
 
 const el = Object.fromEntries([...document.querySelectorAll('[id]')].map((n) => [n.id, n]));
 
@@ -244,7 +244,7 @@ async function startFromEntries(rootName, fileEntries) {
     ui.result = {
       archiveBase: new Map(verdict.archiveBase),
       summary: pyRes.summary,
-      outputs: [['eboot.bin', aotRes.eboot], ...pyRes.outputs],
+      outputs: [['eboot.bin', aotRes.ebootBytes], ...pyRes.outputs],
       game: pyRes.game,
     };
 
@@ -256,7 +256,7 @@ async function startFromEntries(rootName, fileEntries) {
     }, 0);
     const estBytes = baseTotal + outTotal + gameTotal;
     logLine(
-      `Build complete in ${clock(Date.now() - ui.started)} (eboot.bin ${MB(aotRes.eboot.byteLength)}, `
+      `Build complete in ${clock(Date.now() - ui.started)} (eboot.bin ${MB(aotRes.ebootBytes.byteLength)}, `
       + `${ui.result.summary.texture_pack.textures} textures, LiveArea and 34 trophies)`,
     );
     Object.assign(ui, {
@@ -301,25 +301,22 @@ async function saveVpk() {
   const tick = setInterval(renderProgress, 250);
   render();
 
-  let writable = null;
   try {
-    writable = await fileHandle.createWritable();
-    const zip = new ZipStreamWriter(writable);
     const gameFiles = ui.result.game.map(([dst, rel]) => {
       const file = ui.files.get(rel.toLowerCase());
       if (!file) throw new Error(`Missing mounted game file: ${rel}`);
       return [dst, file];
     });
-    const totalSize = await writeVpk(zip, {
+    const totalSize = await writeGamePackage(fileHandle, {
       base: ui.base,
+      parseCg: parseDeclaredCgFiles,
       readBase: rel => ui.result.archiveBase.get(rel),
       outputs: ui.result.outputs.map(([dst, buf]) => [dst, new Uint8Array(buf)]),
       gameFiles,
       onStep: (fraction, text) => { ui.step = [fraction, text]; },
     });
-    writable = null;
 
-    logLine(`Wrote ${fileHandle.name}: ${MB(totalSize)} (${zip.entries.length} entries) in ${clock(Date.now() - ui.started)}`);
+    logLine(`Wrote ${fileHandle.name}: ${MB(totalSize)} in ${clock(Date.now() - ui.started)}`);
     const hasCgJobs = Boolean(ui.base.files['cg-jobs.bin'])
       || ui.result.outputs.some(([dst]) => dst.toLowerCase() === 'cg-jobs.bin');
     Object.assign(ui, {
@@ -330,9 +327,6 @@ async function saveVpk() {
           : ui.base.files['shader-cache.bin'] ? 'Shaders are already compiled.' : 'This build needs libshacccg.suprx.'}`],
     });
   } catch (e) {
-    if (writable) {
-      try { await writable.abort(); } catch { /* ignore */ }
-    }
     Object.assign(ui, {
       state: 'ready',
       note: ['err', `Failed to write VPK: ${e.message}. Click Save again to retry.`],

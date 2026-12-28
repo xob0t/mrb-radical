@@ -1,4 +1,4 @@
-// Mother Russia Bleeds browser builder: VPK manifest validation and entry streaming order.
+// Mother Russia Bleeds browser builder: VPK manifest validation.
 // 100% open-source, zero-encryption format 3 base: eboot.bin, converted data, texture pack,
 // cg-jobs.bin, LiveArea art, and TROPHY.TRP are all generated client-side in the browser.
 // Adapted from xob0t/rubinite-radical's web/vpk.js (MIT, (c) 2026 xob0t). Nothing here touches the DOM.
@@ -190,55 +190,4 @@ export function validateDeclaredCg(base, cgProgramsText) {
     }
   }
   return declared;
-}
-
-// Streams the self-contained VPK: verified open-source base files, then browser-built
-// eboot.bin / data / LiveArea / trophies / cg-jobs, then untouched player audio streams (.resource).
-export async function writeVpk(zip, { base, readBase, outputs, gameFiles, onStep = () => {} }) {
-  const seenVpkLower = new Set();
-  for (const list of [base.vpkEntries, outputs, gameFiles]) {
-    for (const [dst] of list) {
-      if (typeof dst !== 'string' || !dst) {
-        throw new Error('VPK entry has an empty path.');
-      }
-      const low = dst.toLowerCase();
-      if (seenVpkLower.has(low)) {
-        throw new Error(`Duplicate VPK entry path (case-insensitive collision): ${dst}`);
-      }
-      seenVpkLower.add(low);
-    }
-  }
-  if (!seenVpkLower.has('eboot.bin')) {
-    throw new Error('VPK is missing browser-compiled eboot.bin.');
-  }
-  // Verify cg/ entries against the SHA-256-verified cg/cg-programs.txt before streaming any cg/*.cg into the VPK.
-  const cgManifestBytes = await readBase('cg/cg-programs.txt');
-  validateDeclaredCg(base, new TextDecoder().decode(cgManifestBytes));
-
-  const total = base.vpkEntries.reduce((n, [, rel]) => n + base.files[rel].size, 0)
-    + outputs.reduce((n, [, b]) => n + b.byteLength, 0)
-    + gameFiles.reduce((n, [, f]) => n + f.size, 0);
-  let done = 0;
-  const step = (text) => onStep(Math.min(0.99, done / Math.max(1, total)), text);
-  for (const [dst, rel] of base.vpkEntries) {
-    step(`Adding ${dst}`);
-    const bytes = rel === 'cg/cg-programs.txt' ? cgManifestBytes : await readBase(rel);
-    await zip.addBytes(dst, bytes);
-    done += bytes.byteLength;
-  }
-  for (const [dst, bytes] of outputs) {
-    step(`Adding ${dst}`);
-    await zip.addBytes(dst, bytes);
-    done += bytes.byteLength;
-  }
-  for (const [dst, file] of gameFiles) {
-    let seen = 0;
-    await zip.addBlob(dst, file, (_phase, n) => {
-      seen += n / 2;
-      onStep(Math.min(0.99, (done + seen) / Math.max(1, total)), `Streaming ${dst}`);
-    });
-    done += file.size;
-  }
-  step('Finalizing VPK');
-  return zip.finish();
 }

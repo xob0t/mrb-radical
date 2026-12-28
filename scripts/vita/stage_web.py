@@ -28,6 +28,7 @@ import json
 import os
 import posixpath
 import re
+import runpy
 import secrets
 import shutil
 import stat
@@ -159,20 +160,8 @@ RADICAL_PY = {
     "engine_classes.py": "tools/recovered/engine_classes.py",
     "persistent_calls.py": "tools/recovered/persistent_calls.py",
 }
-RADICAL_JS = (
-    "zip_stream.js",
-    "worker_helpers.js",
-    "wasi_vfs.js",
-    "relpack.js",
-    "fself.js",
-    "aot_tar.js",
-    "aot_compile.js",
-    "aot_pool.js",
-    "aot_worker.js",
-)
 WEB_FILES = (
     "index.html",
-    "style.css",
     "favicon.svg",
     "favicon-rec.svg",
     "app.js",
@@ -181,9 +170,7 @@ WEB_FILES = (
     "aot_mrb_worker.js",
     "pyrun.js",
     "vpk.js",
-    "dxt.js",
 )
-PY_PACKAGES = ("UnityPy", "tpk_ar")
 
 
 def sha256_bytes(data: bytes) -> str:
@@ -360,32 +347,6 @@ def trophy_assets(out_dir: Path, *, cache_dir=None, offline=False) -> tuple[byte
     return meta_path.read_bytes(), zip_path.read_bytes()
 
 
-def python_bundle() -> tuple[bytes, dict]:
-    """Zips the pure-Python packages Pyodide doesn't ship (`UnityPy` without native extensions, `tpk_ar`)."""
-    import importlib
-    import importlib.metadata as md
-
-    buf = io.BytesIO()
-    versions = {}
-    with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as zf:
-        for name in PY_PACKAGES:
-            mod = importlib.import_module(name)
-            root = Path(mod.__file__).parent
-            for f in sorted(root.rglob("*")):
-                if f.is_dir() or "__pycache__" in f.parts or f.suffix in (".pyd", ".so", ".pyc", ".dll"):
-                    continue
-                info = zipfile.ZipInfo(f"{name}/{f.relative_to(root).as_posix()}", (1980, 1, 1, 0, 0, 0))
-                info.compress_type = zipfile.ZIP_DEFLATED
-                zf.writestr(info, f.read_bytes())
-            dist = md.distribution(name)
-            versions[name] = dist.version
-            for lic in [p for p in (dist.files or []) if "LICENSE" in str(p).upper() or "COPYING" in str(p).upper()]:
-                info = zipfile.ZipInfo(f"licenses/{name}/{Path(str(lic)).name}", (1980, 1, 1, 0, 0, 0))
-                info.compress_type = zipfile.ZIP_DEFLATED
-                zf.writestr(info, Path(dist.locate_file(lic)).read_bytes())
-    return buf.getvalue(), versions
-
-
 def _make_deterministic_tar_gz_bytes(entries: dict[str, bytes]) -> bytes:
     """Packs `{rel_path: bytes}` into a deterministic gzipped POSIX PAX tar archive."""
     tar_buf = io.BytesIO()
@@ -451,38 +412,19 @@ def pack_unity_6000_bundle(unity_runtime_dir: Path) -> bytes:
     return _make_deterministic_tar_gz_bytes(entries)
 
 
-def _populate_static_site(tmp: Path, radical: Path, bundle: bytes, versions: dict):
+def _populate_static_site(tmp: Path, radical: Path):
     """Writes web/, web/py/ (with packages.zip + files.json), index.html, and .nojekyll into `tmp`."""
-    web = tmp / "web"
-    web.mkdir(parents=True, exist_ok=True)
+    stage_assets = runpy.run_path(str(radical / "tools/web-builder/web_site.py"))["stage_assets"]
+    web = stage_assets(
+        tmp, port=REPO, files=WEB_FILES, aot_module="mrb_aot_wasm.mjs",
+        port_py=PORT_PY, radical_py=RADICAL_PY, dxt=True, py_runtime=True,
+    )
     # Unified open-source base/ serves both Steam and GOG builds (eboot.bin is compiled client-side).
     routes = {
         load_builds(path)["builds"][-1]["files"][ASSEMBLY]: "base"
         for path in (STEAM_BUILDS_PATH, GOG_BUILDS_PATH)
     }
     (web / "builds.json").write_text(json.dumps(routes, indent=2) + "\n", encoding="utf-8")
-    for name in WEB_FILES:
-        shutil.copy2(REPO / "web" / name, web / name)
-    shutil.copy2(REPO / "tools" / "web-aot" / "mrb_aot_wasm.mjs", web / "mrb_aot_wasm.mjs")
-    for name in RADICAL_JS:
-        shutil.copy2(radical / "tools" / "web-builder" / name, web / name)
-
-    py = web / "py"
-    py.mkdir(exist_ok=True)
-    listing = []
-    for site_rel, src_rel in list(PORT_PY.items()) + [(k, None) for k in RADICAL_PY]:
-        data = (REPO / src_rel).read_bytes() if src_rel else (radical / RADICAL_PY[site_rel]).read_bytes()
-        dst_f = py / site_rel
-        dst_f.parent.mkdir(parents=True, exist_ok=True)
-        dst_f.write_bytes(data)
-        listing.append({"path": site_rel, "size": len(data), "sha256": sha256_bytes(data)})
-    (py / "packages.zip").write_bytes(bundle)
-    listing.append({"path": "packages.zip", "size": len(bundle), "sha256": sha256_bytes(bundle)})
-    (py / "files.json").write_text(json.dumps({"files": listing, "packages": versions}, indent=1) + "\n",
-                                   encoding="utf-8")
-    (tmp / "index.html").write_text('<!doctype html><meta http-equiv="refresh" content="0; url=web/">\n',
-                                    encoding="utf-8")
-    (tmp / ".nojekyll").write_text("", encoding="utf-8")
 
 
 def _is_safe_rel_path(rel: str) -> bool:
@@ -720,7 +662,7 @@ def validate_base_dir(base_dir: Path, *, radical_root: Path | None = None) -> di
             raise ValueError(f"{p}: sha256 {got_sha} != manifest {want_sha}")
 
     # Validate param.sfo, zero-IP first-use-hints.json, builtin-cg.json, builds.json, LiveArea, and trophies.
-    rad = Path(radical_root).resolve() if radical_root else locate.radical(needs=("web_builder",), exe=False)
+    rad = Path(radical_root).resolve() if radical_root else locate.radical(needs=("web_builder", "web_site"), exe=False)
     for extra_dir in (str(rad / "tools" / "web-builder"), str(rad / "tools" / "recovered"), str(REPO / "tools" / "upgrade" / "convert")):
         if extra_dir not in sys.path:
             sys.path.insert(0, extra_dir)
@@ -789,13 +731,12 @@ def validate_base_dir(base_dir: Path, *, radical_root: Path | None = None) -> di
 def assemble_site(out_dir: Path, radical_root: Path | None = None) -> Path:
     """Assembles the clean static site UI + web/py/ bundle (without web/base/) into `out_dir`."""
     out = _ensure_safe_output_dir(Path(out_dir), kind="static site", marker_files=SITE_MARKERS)
-    radical = Path(radical_root).resolve() if radical_root else locate.radical(needs=("web_builder",), exe=False)
-    bundle, versions = python_bundle()
+    radical = Path(radical_root).resolve() if radical_root else locate.radical(needs=("web_builder", "web_site"), exe=False)
     out.parent.mkdir(parents=True, exist_ok=True)
     tmp = out.parent / f".{out.name}.tmp-{secrets.token_hex(6)}"
     try:
         tmp.mkdir(parents=False, exist_ok=False)
-        _populate_static_site(tmp, radical, bundle, versions)
+        _populate_static_site(tmp, radical)
         _replace_dir_atomically(tmp, out)
         tmp = None
     finally:
@@ -1021,7 +962,7 @@ def main(argv=None) -> int:
                     help="serve the assembled site on 127.0.0.1:PORT")
     a = ap.parse_args(argv)
 
-    radical = Path(a.radical).resolve() if a.radical else locate.radical(needs=("web_builder",), exe=False)
+    radical = Path(a.radical).resolve() if a.radical else locate.radical(needs=("web_builder", "web_site"), exe=False)
 
     if a.verify_base:
         try:

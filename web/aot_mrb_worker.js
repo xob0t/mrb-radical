@@ -9,10 +9,9 @@
 'use strict';
 
 import { bindWorkerApi, downloadBytes } from './worker_helpers.js';
-import { gunzipBytes, unpackTarGz, verifyArtifactBytes } from './aot_tar.js';
-import { buildVitaEboot, recommendWorkerCount } from './aot_compile.js';
-import { createBrowserCompilePool } from './aot_pool.js';
-import { loadMrbAotWasm } from './mrb_aot_wasm.mjs?v=6';
+import { verifyArtifactBytes } from './aot_tar.js';
+import { compileTranslated, unpackToolArchive } from './browser_compile.js';
+import { loadMrbAotWasm } from './mrb_aot_wasm.mjs?v=7';
 
 const HINT = 'Stage the site with: python -I scripts/vita/stage_web.py';
 const fetchBytes = (url) => downloadBytes(url, HINT);
@@ -64,9 +63,9 @@ async function prepareToolchain(baseFolder, filesMap, aotSpec) {
 
   progress(0.10, 'Unpacking managed toolchain');
   const [sourcesMap, unityMap, bclMap] = await Promise.all([
-    unpackTarGz(sourcesGz, { maxTotalBytes: 32 << 20, maxArchiveBytes: 40 << 20 }),
-    unpackTarGz(unityGz, { maxTotalBytes: 64 << 20, maxArchiveBytes: 72 << 20 }),
-    unpackTarGz(bclGz, { maxTotalBytes: 256 << 20, maxArchiveBytes: 280 << 20 }),
+    unpackToolArchive('sources', sourcesGz),
+    unpackToolArchive('unity', unityGz),
+    unpackToolArchive('bcl', bclGz),
   ]);
 
   const splitPrefix = (map, prefix) => {
@@ -86,7 +85,7 @@ async function prepareToolchain(baseFolder, filesMap, aotSpec) {
     netstandardDlls: splitPrefix(unityMap, 'netstandard/'),
     bclDlls: Array.from(bclMap.entries()),
     mrbWasm,
-    native: { headersGz, sdkGz, llvmGz, vecWasm, llvmSpec: aotSpec.llvm_uncompressed },
+    native: { headersGz, sdkGz, llvmGz, vecWasm, llvmUncomp: aotSpec.llvm_uncompressed },
   };
 }
 
@@ -161,59 +160,7 @@ bindWorkerApi({
     };
   },
 
-  async buildEboot({ generatedH, cppFiles, headersGz, sdkGz, llvmGz, vecWasm, llvmSpec }) {
-    const t0 = performance.now();
-    progress(0.45, 'Preparing ARM compiler');
-    const [headers, sdkFiles, llvmBytes, vitaElfCreateModule] = await Promise.all([
-      unpackTarGz(headersGz, { maxTotalBytes: 64 << 20, maxArchiveBytes: 80 << 20 }),
-      unpackTarGz(sdkGz, { maxTotalBytes: 256 << 20, maxArchiveBytes: 280 << 20 }),
-      gunzipBytes(llvmGz, null, { maxBytes: 128 << 20 }),
-      WebAssembly.compile(vecWasm),
-    ]);
-    await verifyArtifactBytes(llvmBytes, llvmSpec, 'aot/llvm.wasm');
-    const llvmModule = await WebAssembly.compile(llvmBytes);
-    const workerCount = navigator.deviceMemory >= 8 && navigator.hardwareConcurrency >= 8
-      ? Math.min(8, Math.floor(navigator.hardwareConcurrency / 2))
-      : recommendWorkerCount({ maxWorkers: 4 });
-    log(`aot: compiling ${cppFiles.size} ARMv7-A C++ TUs with ${workerCount} worker(s)`);
-
-    const compilePool = createBrowserCompilePool({
-      llvmModule,
-      headers,
-      generatedH,
-      workerUrl: new URL('./aot_worker.js', import.meta.url),
-      workerCount,
-    });
-
-    const res = await buildVitaEboot({
-      llvmModule,
-      vitaElfCreateModule,
-      headers,
-      sdkFiles,
-      generatedH,
-      cppFiles,
-      compilePool,
-      // Instantiate shared templates once in the precompiled header.
-      extraCcFlags: ['-fpch-instantiate-templates'],
-      onProgress: ({ fraction, text }) => {
-        progress(0.55 + 0.45 * fraction, text);
-      },
-    });
-
-    const elapsedSec = ((performance.now() - t0) / 1000).toFixed(1);
-    log(
-      `aot: built eboot.bin (${(res.ebootBytes.byteLength / 1048576).toFixed(2)} MiB) in ${elapsedSec} s `
-      + `(PCH ${(res.stats.pchMs / 1000).toFixed(1)} s, compile ${(res.stats.compileWallMs / 1000).toFixed(1)} s, `
-      + `link ${(res.stats.linkMs / 1000).toFixed(1)} s)`,
-    );
-
-    const bytes = res.ebootBytes;
-    const ebootBuf = bytes.byteOffset === 0 && bytes.byteLength === bytes.buffer.byteLength
-      ? bytes.buffer : bytes.slice().buffer;
-    return {
-      eboot: ebootBuf,
-      stats: res.stats,
-      transfer: [ebootBuf],
-    };
+  buildEboot(sources) {
+    return compileTranslated(sources, { line: log, step: progress });
   },
 });

@@ -2,7 +2,7 @@
 // Zero encrypted files or decryption keys: all base files are SHA-256-verified open-source artifacts.
 // Adapted from xob0t/rubinite-radical's web/pyrun.js (MIT, (c) 2026 xob0t). Nothing here touches the DOM.
 'use strict';
-import { validateDeclaredCg } from './vpk.js?v=6';
+import { validateDeclaredCg } from './vpk.js?v=7';
 
 export const PACKAGES = ['numpy', 'pillow', 'lz4', 'brotli', 'attrs', 'fsspec'];
 
@@ -21,44 +21,9 @@ export const PY_BASE_FILES = [...PY_PLAIN_BASE_FILES];
 export const STORE_DIR = 'store/';
 export const CG_DIR = 'cg/';
 
-export async function sha256Hex(bytes) {
-  const digest = await crypto.subtle.digest('SHA-256', bytes);
-  return [...new Uint8Array(digest)].map((b) => b.toString(16).padStart(2, '0')).join('');
-}
-
-async function checked(bytes, spec, what) {
-  if (bytes.byteLength !== spec.size) {
-    throw new Error(`${what} changed on the server (${bytes.byteLength} != ${spec.size} bytes). Reload the page.`);
-  }
-  const got = await sha256Hex(bytes);
-  if (got !== spec.sha256) {
-    throw new Error(`${what} SHA-256 ${got.slice(0, 12)}... isn't the pinned ${spec.sha256.slice(0, 12)}.... Reload the page.`);
-  }
-  return bytes;
-}
-
-function writeFsFile(py, fullPath, bytes) {
-  const slash = fullPath.lastIndexOf('/');
-  if (slash > 0) py.FS.mkdirTree(fullPath.slice(0, slash));
-  py.FS.writeFile(fullPath, bytes);
-}
-
-// Loads the port's Python scripts (py/files.json) and pure-Python UnityPy/tpk_ar bundle into /py,
-// then calls builder.setup() so texture_codecs.py stands in for etcpak and texture2ddecoder.
-export async function installPython(py, fetchBytes) {
-  const listing = JSON.parse(new TextDecoder().decode(await fetchBytes('py/files.json')));
-  py.FS.mkdirTree('/py');
-  await Promise.all(listing.files.map(async (f) => {
-    const bytes = await checked(await fetchBytes(`py/${f.path}`), f, `py/${f.path}`);
-    if (f.path === 'packages.zip') {
-      py.unpackArchive(bytes, 'zip', { extractDir: '/py' });
-    } else {
-      writeFsFile(py, `/py/${f.path}`, bytes);
-    }
-  }));
-  py.runPython('import sys\nsys.path.insert(0, "/py")\nimport builder\nbuilder.setup()');
-  return listing.packages;
-}
+import { compileSources, inWorker } from './browser_build.js';
+import { attachCoordinatorWorker, checkedBytes as checked, writeFsFile } from './py_runtime.js';
+export { sha256Hex, installPython, bufferWorkerReads } from './py_runtime.js';
 
 // Writes plain base files (plus `store/` images and `cg/` Cg shader sources) from base-manifest.json into /base,
 // verifying each file's size and SHA-256.
@@ -114,69 +79,6 @@ export async function checkInstall(py, { fetchBytes, pinned, gameDir, archivePat
   return { ...verdict, archiveBase };
 }
 
-function attachCoordinatorWorker(worker, { onLine = () => {}, onStep = () => {}, onHints = () => {} } = {}) {
-  const waiting = new Map();
-  let lastId = 0;
-  let dead = false;
-
-  function failAll(reason) {
-    if (dead) return;
-    dead = true;
-    const err = new Error(reason);
-    for (const { reject } of waiting.values()) reject(err);
-    waiting.clear();
-    try { worker.terminate(); } catch { /* ignore */ }
-  }
-
-  worker.addEventListener('message', ({ data }) => {
-    if (dead) return;
-    if (!data || typeof data !== 'object') {
-      failAll('The builder received a malformed worker message. Close other tabs and try again.');
-      return;
-    }
-    if (data.event === 'line') {
-      onLine(data.text);
-    } else if (data.event === 'step') {
-      onStep(data.fraction, data.text);
-    } else if (data.event === 'hints') {
-      onHints(data.hints);
-    } else if (data.event === 'messageerror') {
-      failAll(`The builder could not read the request (${data.error || 'messageerror'}). Close other tabs and try again.`);
-    } else {
-      const entry = waiting.get(data.id);
-      if (!entry) return;
-      waiting.delete(data.id);
-      if ('failure' in data) entry.reject(new Error(data.failure));
-      else entry.resolve(data.result);
-    }
-  });
-  worker.addEventListener('messageerror', () => {
-    failAll('The builder could not read the worker result. Close other tabs and try again.');
-  });
-  worker.addEventListener('error', (event) => {
-    failAll(`The builder stopped (${(event && event.message) || 'out of memory?'}). Close other tabs and try again.`);
-  });
-
-  return {
-    call(fn, args, transfer = []) {
-      if (dead) return Promise.reject(new Error('The builder worker stopped. Try again.'));
-      const id = ++lastId;
-      return new Promise((resolve, reject) => {
-        waiting.set(id, { resolve, reject });
-        try {
-          worker.postMessage({ id, fn, args }, transfer);
-        } catch (err) {
-          waiting.delete(id);
-          reject(err instanceof Error ? err : new Error(String(err)));
-        }
-      });
-    },
-    terminate() {
-      failAll('The builder worker was stopped.');
-    },
-  };
-}
-
 const REQUIRED_MANAGED_DLLS = [
   'Assembly-CSharp.dll',
   'Assembly-CSharp-firstpass.dll',
@@ -192,25 +94,27 @@ export function createBuildWorkers({ onLine, onStep }) {
   let resolveHints;
   const earlyHints = new Promise(resolve => { resolveHints = resolve; });
 
-  function create(script, isAot) {
-    return attachCoordinatorWorker(new Worker(script, { type: 'module' }), {
-      onLine,
-      onHints: resolveHints,
-      onStep(fraction, text) {
-        const f = Math.max(0, Math.min(1, fraction || 0));
-        if (isAot) compile = Math.max(compile, f);
-        else data = Math.max(data, f);
-        onStep(0.48 * data + 0.51 * compile, text);
-      },
-    });
-  }
+  const script = 'aot_mrb_worker.js?v=7';
+  const report = text => onStep(0.48 * data + 0.51 * compile, text);
+  const events = {
+    onLine,
+    onStart(client) { aot = client; },
+    onStep(fraction, text) {
+      compile = Math.max(compile, Math.min(1, fraction || 0));
+      report(text);
+    },
+  };
+  const py = attachCoordinatorWorker(new Worker('worker.js?v=7', { type: 'module' }), {
+    onLine,
+    onHints: resolveHints,
+    onStep(fraction, text) {
+      data = Math.max(data, Math.min(1, fraction || 0));
+      report(text);
+    },
+  });
 
-  const py = create('worker.js?v=6', false);
-
-  async function translate(base, files, packing) {
-    const client = create('aot_mrb_worker.js?v=6', true);
-    aot = client;
-    try {
+  function translate(base, files, packing) {
+    return inWorker(script, events, async client => {
       // Helpers send hints as soon as conversion finishes. A serial retry
       // returns them with its final result. Subscribe after worker startup
       // so a failed constructor cannot leave a rejected promise unobserved.
@@ -227,9 +131,7 @@ export function createBuildWorkers({ onLine, onStep }) {
       ]);
       const transfer = [...managedDlls.map(([, buf]) => buf), ...Object.values(roots)];
       return await client.call('buildManaged', [{ managedDlls, ...roots }], transfer);
-    } finally {
-      client.terminate();
-    }
+    });
   }
 
   return {
@@ -244,44 +146,13 @@ export function createBuildWorkers({ onLine, onStep }) {
         sources = await translate(base, files, packing);
       }
       // Release both large WASM heaps before allocating the Clang pool.
-      aot = create('aot_mrb_worker.js?v=6', true);
-      const { generatedH, cppFiles, headersGz, sdkGz, llvmGz, vecWasm } = sources;
-      const buffers = [generatedH, ...cppFiles.values(), headersGz, sdkGz, llvmGz, vecWasm];
-      const aotRes = await aot.call('buildEboot', [sources], buffers.map(bytes => bytes.buffer));
+      const aotRes = await compileSources(script, events, sources);
       return { pyRes, aotRes };
     },
     terminate() {
       py.terminate();
       aot?.terminate();
     },
-  };
-}
-
-// UnityPy seeks between small metadata and object records. WORKERFS normally
-// performs a synchronous FileReader request per read, including tiny lookups.
-// Cache one window per recently read File, bounded independently in each worker.
-export function bufferWorkerReads(fs, pageSize = 512 * 1024, maxFiles = 16) {
-  const ops = fs.stream_ops;
-  const read = ops.read;
-  const windows = new Map();
-  ops.read = function (stream, buffer, offset, length, position) {
-    const file = stream.node.contents;
-    if (!length || position >= file.size) return 0;
-    if (length >= pageSize) return read.call(this, stream, buffer, offset, length, position);
-    const count = Math.min(length, file.size - position);
-    let page = windows.get(file);
-    if (!page || position < page.start || position + count > page.start + page.bytes.length) {
-      const bytes = new Uint8Array(Math.min(pageSize, file.size - position));
-      const n = read.call(this, stream, bytes, 0, bytes.length, position);
-      if (n !== bytes.length) throw new Error('Could not read the selected game file.');
-      page = { start: position, bytes };
-    }
-    windows.delete(file);
-    windows.set(file, page);
-    if (windows.size > maxFiles) windows.delete(windows.keys().next().value);
-    const start = position - page.start;
-    buffer.set(page.bytes.subarray(start, start + count), offset);
-    return count;
   };
 }
 
