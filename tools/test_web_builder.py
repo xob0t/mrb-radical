@@ -42,6 +42,7 @@ import livearea  # noqa: E402
 import mrb_livearea  # noqa: E402
 import mrb_trophies  # noqa: E402
 import stage_web  # noqa: E402
+import web_site  # noqa: E402
 import subst  # noqa: E402
 import texture_build  # noqa: E402
 import texture_codecs  # noqa: E402
@@ -134,7 +135,7 @@ class TestTextureCodecs(unittest.TestCase):
         expected = (bc1(pixels) + subst.bc1a_encode(pixels, bc1)
                     + texture_codecs.compress_bc3(pixels.tobytes(), 256, 128))
         script = f"""
-import {{ encodeBlocks }} from {json.dumps((REPO / "web" / "dxt.js").as_uri())};
+import {{ encodeBlocks }} from {json.dumps((RADICAL / "tools/web-builder/dxt.js").as_uri())};
 import {{ readFileSync }} from 'node:fs';
 const input = readFileSync(0);
 for (const fmt of ['DXT1', 'DXT1A', 'DXT5']) {{
@@ -633,7 +634,7 @@ class TestStageWebHelpers(unittest.TestCase):
             self.assertTrue((RADICAL / rad_rel).is_file(), f"missing RADICAL_PY {site_rel} -> {rad_rel}")
         for name in stage_web.WEB_FILES:
             self.assertTrue((REPO / "web" / name).is_file(), f"missing WEB_FILES {name}")
-        for name in stage_web.RADICAL_JS:
+        for name in (*web_site.RADICAL_JS, "py_runtime.js", "dxt.js"):
             self.assertTrue((RADICAL / "tools" / "web-builder" / name).is_file(), f"missing RADICAL_JS {name}")
 
     def test_isolated_pyodide_layout_imports(self):
@@ -824,7 +825,8 @@ class TestJsModules(unittest.TestCase):
         if not node:
             self.skipTest("node not installed")
         js_files = [
-            *(str(REPO / "web" / f) for f in ("app.js", "install.js", "worker.js", "aot_mrb_worker.js", "pyrun.js", "vpk.js", "dxt.js")),
+            *(str(REPO / "web" / f) for f in ("app.js", "install.js", "worker.js", "aot_mrb_worker.js", "pyrun.js", "vpk.js")),
+            str(RADICAL / "tools/web-builder/dxt.js"),
             str(REPO / "tools" / "web-aot" / "mrb_aot_wasm.mjs"),
         ]
         for f in js_files:

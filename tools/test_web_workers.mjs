@@ -1,6 +1,20 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { PY_PLAIN_BASE_FILES, bufferWorkerReads, checkInstall, createBuildWorkers, sha256Hex } from '../web/pyrun.js';
+import { copyFileSync, mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { fileURLToPath, pathToFileURL } from 'node:url';
+
+// Link the same module graph as the staged site, without requiring a game install.
+const radical = process.env.RADICAL_ROOT || fileURLToPath(new URL('../../radical/', import.meta.url));
+const site = mkdtempSync(join(tmpdir(), 'mrb-workers-'));
+test.after(() => rmSync(site, { recursive: true, force: true }));
+for (const name of ['vpk.js', 'pyrun.js']) {
+  copyFileSync(new URL('../web/' + name, import.meta.url), join(site, name));
+}
+copyFileSync(join(radical, 'tools/web-builder/py_runtime.js'), join(site, 'py_runtime.js'));
+const { PY_PLAIN_BASE_FILES, bufferWorkerReads, checkInstall, createBuildWorkers, sha256Hex } =
+  await import(pathToFileURL(join(site, 'pyrun.js')));
 
 test('WORKERFS caches bounded small reads by file and handles EOF, seeks and direct reads', () => {
   const calls = [];

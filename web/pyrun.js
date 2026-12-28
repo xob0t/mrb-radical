@@ -21,44 +21,8 @@ export const PY_BASE_FILES = [...PY_PLAIN_BASE_FILES];
 export const STORE_DIR = 'store/';
 export const CG_DIR = 'cg/';
 
-export async function sha256Hex(bytes) {
-  const digest = await crypto.subtle.digest('SHA-256', bytes);
-  return [...new Uint8Array(digest)].map((b) => b.toString(16).padStart(2, '0')).join('');
-}
-
-async function checked(bytes, spec, what) {
-  if (bytes.byteLength !== spec.size) {
-    throw new Error(`${what} changed on the server (${bytes.byteLength} != ${spec.size} bytes). Reload the page.`);
-  }
-  const got = await sha256Hex(bytes);
-  if (got !== spec.sha256) {
-    throw new Error(`${what} SHA-256 ${got.slice(0, 12)}... isn't the pinned ${spec.sha256.slice(0, 12)}.... Reload the page.`);
-  }
-  return bytes;
-}
-
-function writeFsFile(py, fullPath, bytes) {
-  const slash = fullPath.lastIndexOf('/');
-  if (slash > 0) py.FS.mkdirTree(fullPath.slice(0, slash));
-  py.FS.writeFile(fullPath, bytes);
-}
-
-// Loads the port's Python scripts (py/files.json) and pure-Python UnityPy/tpk_ar bundle into /py,
-// then calls builder.setup() so texture_codecs.py stands in for etcpak and texture2ddecoder.
-export async function installPython(py, fetchBytes) {
-  const listing = JSON.parse(new TextDecoder().decode(await fetchBytes('py/files.json')));
-  py.FS.mkdirTree('/py');
-  await Promise.all(listing.files.map(async (f) => {
-    const bytes = await checked(await fetchBytes(`py/${f.path}`), f, `py/${f.path}`);
-    if (f.path === 'packages.zip') {
-      py.unpackArchive(bytes, 'zip', { extractDir: '/py' });
-    } else {
-      writeFsFile(py, `/py/${f.path}`, bytes);
-    }
-  }));
-  py.runPython('import sys\nsys.path.insert(0, "/py")\nimport builder\nbuilder.setup()');
-  return listing.packages;
-}
+import { checkedBytes as checked, writeFsFile } from './py_runtime.js';
+export { sha256Hex, installPython, bufferWorkerReads } from './py_runtime.js';
 
 // Writes plain base files (plus `store/` images and `cg/` Cg shader sources) from base-manifest.json into /base,
 // verifying each file's size and SHA-256.
@@ -254,34 +218,6 @@ export function createBuildWorkers({ onLine, onStep }) {
       py.terminate();
       aot?.terminate();
     },
-  };
-}
-
-// UnityPy seeks between small metadata and object records. WORKERFS normally
-// performs a synchronous FileReader request per read, including tiny lookups.
-// Cache one window per recently read File, bounded independently in each worker.
-export function bufferWorkerReads(fs, pageSize = 512 * 1024, maxFiles = 16) {
-  const ops = fs.stream_ops;
-  const read = ops.read;
-  const windows = new Map();
-  ops.read = function (stream, buffer, offset, length, position) {
-    const file = stream.node.contents;
-    if (!length || position >= file.size) return 0;
-    if (length >= pageSize) return read.call(this, stream, buffer, offset, length, position);
-    const count = Math.min(length, file.size - position);
-    let page = windows.get(file);
-    if (!page || position < page.start || position + count > page.start + page.bytes.length) {
-      const bytes = new Uint8Array(Math.min(pageSize, file.size - position));
-      const n = read.call(this, stream, bytes, 0, bytes.length, position);
-      if (n !== bytes.length) throw new Error('Could not read the selected game file.');
-      page = { start: position, bytes };
-    }
-    windows.delete(file);
-    windows.set(file, page);
-    if (windows.size > maxFiles) windows.delete(windows.keys().next().value);
-    const start = position - page.start;
-    buffer.set(page.bytes.subarray(start, start + count), offset);
-    return count;
   };
 }
 
