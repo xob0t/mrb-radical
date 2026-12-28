@@ -12,7 +12,9 @@ test.after(() => rmSync(site, { recursive: true, force: true }));
 for (const name of ['vpk.js', 'pyrun.js']) {
   copyFileSync(new URL('../web/' + name, import.meta.url), join(site, name));
 }
-copyFileSync(join(radical, 'tools/web-builder/py_runtime.js'), join(site, 'py_runtime.js'));
+for (const name of ['py_runtime.js', 'browser_build.js', 'zip_stream.js']) {
+  copyFileSync(join(radical, 'tools/web-builder', name), join(site, name));
+}
 const { PY_PLAIN_BASE_FILES, bufferWorkerReads, checkInstall, createBuildWorkers, sha256Hex } =
   await import(pathToFileURL(join(site, 'pyrun.js')));
 
@@ -165,8 +167,8 @@ for (const [name, memory, early] of [
     assert.equal(arm.calls[0].fn, 'buildEboot');
     assert.equal(generatedH.byteLength, 0);
     assert.deepEqual(arm.calls[0].args[0].cppFiles.get('tu.cpp'), bytes());
-    arm.reply({ eboot: bytes() });
-    assert.deepEqual((await build).aotRes.eboot, bytes());
+    arm.reply({ ebootBytes: bytes() });
+    assert.deepEqual((await build).aotRes.ebootBytes, bytes());
   });
 }
 

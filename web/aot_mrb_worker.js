@@ -10,8 +10,8 @@
 
 import { bindWorkerApi, downloadBytes } from './worker_helpers.js';
 import { verifyArtifactBytes } from './aot_tar.js';
-import { browserWorkerCount, compileInBrowser, unpackLlvm, unpackToolArchive } from './browser_compile.js';
-import { loadMrbAotWasm } from './mrb_aot_wasm.mjs?v=6';
+import { compileTranslated, unpackToolArchive } from './browser_compile.js';
+import { loadMrbAotWasm } from './mrb_aot_wasm.mjs?v=7';
 
 const HINT = 'Stage the site with: python -I scripts/vita/stage_web.py';
 const fetchBytes = (url) => downloadBytes(url, HINT);
@@ -85,7 +85,7 @@ async function prepareToolchain(baseFolder, filesMap, aotSpec) {
     netstandardDlls: splitPrefix(unityMap, 'netstandard/'),
     bclDlls: Array.from(bclMap.entries()),
     mrbWasm,
-    native: { headersGz, sdkGz, llvmGz, vecWasm, llvmSpec: aotSpec.llvm_uncompressed },
+    native: { headersGz, sdkGz, llvmGz, vecWasm, llvmUncomp: aotSpec.llvm_uncompressed },
   };
 }
 
@@ -160,46 +160,7 @@ bindWorkerApi({
     };
   },
 
-  async buildEboot({ generatedH, cppFiles, headersGz, sdkGz, llvmGz, vecWasm, llvmSpec }) {
-    const t0 = performance.now();
-    progress(0.45, 'Preparing ARM compiler');
-    const [headers, sdkFiles, llvmBytes, vitaElfCreateModule] = await Promise.all([
-      unpackToolArchive('headers', headersGz),
-      unpackToolArchive('sdk', sdkGz),
-      unpackLlvm(llvmGz, llvmSpec),
-      WebAssembly.compile(vecWasm),
-    ]);
-    const llvmModule = await WebAssembly.compile(llvmBytes);
-    const workerCount = browserWorkerCount();
-    log(`aot: compiling ${cppFiles.size} ARMv7-A C++ TUs with ${workerCount} worker(s)`);
-
-    const res = await compileInBrowser({
-      llvmModule,
-      vitaElfCreateModule,
-      headers,
-      sdkFiles,
-      generatedH,
-      cppFiles,
-      workerCount,
-      onProgress: ({ fraction, text }) => {
-        progress(0.55 + 0.45 * fraction, text);
-      },
-    });
-
-    const elapsedSec = ((performance.now() - t0) / 1000).toFixed(1);
-    log(
-      `aot: built eboot.bin (${(res.ebootBytes.byteLength / 1048576).toFixed(2)} MiB) in ${elapsedSec} s `
-      + `(PCH ${(res.stats.pchMs / 1000).toFixed(1)} s, compile ${(res.stats.compileWallMs / 1000).toFixed(1)} s, `
-      + `link ${(res.stats.linkMs / 1000).toFixed(1)} s)`,
-    );
-
-    const bytes = res.ebootBytes;
-    const ebootBuf = bytes.byteOffset === 0 && bytes.byteLength === bytes.buffer.byteLength
-      ? bytes.buffer : bytes.slice().buffer;
-    return {
-      eboot: ebootBuf,
-      stats: res.stats,
-      transfer: [ebootBuf],
-    };
+  buildEboot(sources) {
+    return compileTranslated(sources, { line: log, step: progress });
   },
 });

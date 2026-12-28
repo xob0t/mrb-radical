@@ -4,3 +4,5 @@ __pycache__/
 *.pyc
 # Notes for agents about one PC (Radical's docs/local-config.md)
 AGENTS.local.md
+tools/web-aot/bin/
+tools/web-aot/obj/

@@ -836,7 +836,9 @@ class TestJsModules(unittest.TestCase):
         vpk_url = (REPO / "web" / "vpk.js").as_uri()
         script = f"""
 import assert from 'node:assert/strict';
-import {{ readBaseManifest, writeVpk }} from {json.dumps(vpk_url)};
+import {{ readBaseManifest, parseDeclaredCgFiles }} from {json.dumps(vpk_url)};
+import {{ writeGamePackage }} from {json.dumps((RADICAL / 'tools/web-builder/browser_build.js').as_uri())};
+const writeVpk = (target, args) => writeGamePackage(target, {{ ...args, parseCg: parseDeclaredCgFiles }});
 
 function entry(path, ch = 'a') {{
   return {{ path, size: 10, sha256: ch.repeat(64) }};
@@ -948,19 +950,22 @@ mFmt2.format = 2;
 assert.throws(() => readBaseManifest(mFmt2), /format 3/);
 
 // writeVpk requires browser-compiled eboot.bin, validates cg/ against cg-programs.txt, and rejects collisions
-const fakeZip = {{ addBytes: async () => {{}}, addBlob: async () => {{}}, finish: async () => 123 }};
+let written = 0;
+const target = {{ createWritable: async () => ({{
+  async write(data) {{ written += data.byteLength; }}, async close() {{}}, async abort() {{}},
+}}) }};
 const validCgManifest = new TextEncoder().encode('radical-cg-programs 1\\n');
 await assert.rejects(
-  () => writeVpk(fakeZip, {{
+  () => writeVpk(target, {{
     base: ok,
     readBase: async (rel) => rel === 'cg/cg-programs.txt' ? validCgManifest : new Uint8Array(1),
     outputs: [['data/level0', new Uint8Array(1)]],
     gameFiles: [],
   }}),
-  /missing browser-compiled eboot\\.bin/,
+  /Missing VPK entry eboot\\.bin/,
 );
 await assert.rejects(
-  () => writeVpk(fakeZip, {{
+  () => writeVpk(target, {{
     base: ok,
     readBase: async (rel) => rel === 'cg/cg-programs.txt' ? validCgManifest : new Uint8Array(1),
     outputs: [['eboot.bin', new Uint8Array(1)], ['data/audio.resource', new Uint8Array(1)]],
@@ -973,7 +978,7 @@ const mUnusedCg = validManifest();
 mUnusedCg.files.push(entry('cg/unused-test.cg', '8'));
 const baseUnusedCg = readBaseManifest(mUnusedCg);
 await assert.rejects(
-  () => writeVpk(fakeZip, {{
+  () => writeVpk(target, {{
     base: baseUnusedCg,
     readBase: async (rel) => rel === 'cg/cg-programs.txt' ? validCgManifest : new Uint8Array(1),
     outputs: [['eboot.bin', new Uint8Array(4)]],
@@ -981,13 +986,14 @@ await assert.rejects(
   }}),
   /undeclared shader file cg\\/unused-test\\.cg/,
 );
-const total = await writeVpk(fakeZip, {{
+const total = await writeVpk(target, {{
   base: ok,
   readBase: async (rel) => rel === 'cg/cg-programs.txt' ? validCgManifest : new Uint8Array(1),
   outputs: [['eboot.bin', new Uint8Array(4)], ['data/level0', new Uint8Array(2)]],
   gameFiles: [],
 }});
-assert.equal(total, 123);
+assert.ok(total > 0);
+assert.equal(total, written);
 
 console.log('JS_OK');
 """
@@ -999,7 +1005,12 @@ console.log('JS_OK');
         node = shutil.which("node")
         if not node:
             self.skipTest("node not installed")
-        loader_url = (REPO / "tools" / "web-aot" / "mrb_aot_wasm.mjs").as_uri()
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        site = Path(tmp.name)
+        shutil.copy2(RADICAL / "tools/web-builder/dotnet_aot.mjs", site)
+        shutil.copy2(REPO / "tools/web-aot/mrb_aot_wasm.mjs", site)
+        loader_url = (site / "mrb_aot_wasm.mjs").as_uri()
         script = f"""
 import assert from 'node:assert/strict';
 import {{ loadMrbAotWasm }} from {json.dumps(loader_url)};
