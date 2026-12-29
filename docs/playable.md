@@ -174,7 +174,9 @@ With `-mrb-dump-every`, MrbPlay also logs `MRB_PLAY score_ui live|gone` when the
 
 ### Boss and Survival routes
 
-The full tier in [gate.json](../gate.json) runs `boss-1-3` and `boss-8-4`. The ten definitions below document the earlier replay experiment, including eight routes outside the current gate.
+The full tier in [gate.json](../gate.json) runs `boss-1-3` and `boss-8-4`. After [Radical #1032](https://github.com/xob0t/radical/pull/1032) changed how Physics2D handles small position edits, the original inputs stopped finishing these fights. On Radical `82a9f42a0` the updated keyboard routes finish 1-3 at frame 4777 and 8-4 at frame 6258. The 1-3 recording comes from the pilot. For 8-4 we adjusted movement before the last three ladder attacks, then recorded the remaining pilot input. Both run through `RADICAL_INPUT_SCRIPT` alone with seed 1986 and the original natural-end checks.
+
+The ten definitions below document the earlier replay experiment, including eight routes outside the current gate.
 
 ```json
 "boss-1-3": {"tier": "full", "frames": 6500, "input": "radical/input/bosses/boss-1-3.txt", "shot_dirs": ["play"], "expect": ["MRB_PLAY end Level 1-3 natural"],
