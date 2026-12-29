@@ -1,8 +1,6 @@
 {
   "game_install": {
-    "path": {
-      "env": "MRB_PLAYER"
-    }
+    "env": "MRB_PLAYER"
   },
   "runtime": {
     "kind": "dn2cpp",
