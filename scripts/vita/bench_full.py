@@ -34,7 +34,7 @@ REPO = HERE.parents[1]
 sys.path.insert(0, str(REPO / "scripts"))
 import locate  # noqa: E402
 
-RADICAL = Path(locate.radical())
+RADICAL = Path(locate.radical(exe=False))
 VITA_CONSOLE = RADICAL / "tools" / "vita-console"
 sys.path.insert(0, str(VITA_CONSOLE))
 import device  # noqa: E402
