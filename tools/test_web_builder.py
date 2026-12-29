@@ -149,6 +149,14 @@ for (const fmt of ['DXT1', 'DXT1A', 'DXT5']) {{
                                 capture_output=True, check=True)
         self.assertEqual(sha256_bytes(result.stdout), sha256_bytes(expected))
 
+    def test_strided_rgba_matches_packed_bytes(self):
+        pixels = np.random.default_rng(42).integers(0, 256, (8, 24, 4), dtype=np.uint8)
+        for view in (pixels[:, ::2], memoryview(pixels[::-1])):
+            h, w = view.shape[:2]
+            for compress in (texture_codecs.compress_bc1, texture_codecs.compress_bc3):
+                with self.subTest(strides=view.strides, codec=compress.__name__):
+                    self.assertEqual(compress(view, w, h), compress(view.tobytes(), w, h))
+
     def test_setup_stand_ins(self):
         installed = builder.setup(stand_ins=True)
         self.assertIn("etcpak", installed)
@@ -654,6 +662,10 @@ class TestStageWebHelpers(unittest.TestCase):
                 f"import sys; sys.path.insert(0, {str(py_dir)!r}); "
                 "import builder, texture_build, rules, texture_codecs, mrb_livearea, mrb_trophies, subst, livearea, trp, cg_jobs; "
                 "builder.setup(stand_ins=True); "
+                "import etcpak, texture2ddecoder, texture_fallback; "
+                "assert texture2ddecoder.unpack_unity_crunch is texture_fallback.unpack_unity_crunch; "
+                "assert len(etcpak.compress_bc1(bytes(64), 4, 4)) == 8; "
+                "assert len(etcpak.compress_bc3(bytes(64), 4, 4)) == 16; "
                 f"sys.path.insert(0, {str(py_dir / 'convert')!r}); "
                 "import cil_layouts, first_use_hints, stage, scripts, values, migrate, layouts, inventory, sfile, shaderlab; "
                 "assert (stage.HERE / 'defaults.json').is_file(); "
