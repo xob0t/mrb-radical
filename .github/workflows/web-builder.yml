@@ -20,6 +20,8 @@ on:
             'radical/steam-builds.json', 'radical/gog-builds.json', 'radical/cg/**',
             'radical/compat/**', 'radical/passes/**', 'radical/vita/first-use-hints.json',
             'trophies.lock', '.github/workflows/web-builder.yml']
+  release:
+    types: [published]
   workflow_dispatch:
 
 permissions:
@@ -33,12 +35,13 @@ jobs:
         uses: actions/checkout@v4
         with:
           path: mrb-radical
+          fetch-depth: 0
 
       - name: Checkout radical
         uses: actions/checkout@v4
         with:
           repository: xob0t/radical
-          ref: 39d565b73c4926214609054ab33e5aea2dd03644
+          ref: a4eca4599863c613b231b6ec53e56b37e87016e7
           path: radical
 
       - uses: actions/setup-python@v5
@@ -198,9 +201,10 @@ jobs:
     if: >-
       !cancelled() && needs.build.result == 'success' &&
       ((github.event_name == 'push' && github.ref == 'refs/heads/main') ||
+      github.event_name == 'release' ||
       github.event_name == 'workflow_dispatch')
     needs: build
     permissions:
       pages: write
       id-token: write
-    uses: xob0t/radical/.github/workflows/deploy-web-builder.yml@39d565b73c4926214609054ab33e5aea2dd03644
+    uses: xob0t/radical/.github/workflows/deploy-web-builder.yml@a4eca4599863c613b231b6ec53e56b37e87016e7

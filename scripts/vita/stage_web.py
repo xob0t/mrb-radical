@@ -32,7 +32,6 @@ import runpy
 import secrets
 import shutil
 import stat
-import subprocess
 import sys
 import tarfile
 import tempfile
@@ -186,12 +185,6 @@ def sha256_file(path: Path) -> str:
 
 
 _file_sha256 = sha256_file
-
-
-def git_version() -> str:
-    r = subprocess.run(["git", "-C", str(REPO), "describe", "--tags", "--always", "--dirty"],
-                       capture_output=True, text=True, check=False)
-    return r.stdout.strip() if r.returncode == 0 and r.stdout.strip() else "dev"
 
 
 class StoreImagesChanged(SystemExit):
@@ -809,7 +802,10 @@ def stage_open_base(
         lines.append("")
         game_txt_bytes = "\n".join(lines).encode("utf-8")
 
-    param_sfo_bytes = rad_export_base.make_param_sfo(pack_doc["vita"]["title"], pack_doc["vita"]["title_id"])
+    ver_str = version if version is not None else rad_export_base.port_version(REPO)
+    param_sfo_bytes = rad_export_base.make_param_sfo(
+        pack_doc["vita"]["title"], pack_doc["vita"]["title_id"], app_ver=rad_export_base.app_version(ver_str),
+    )
     builtin_cg_bytes = (json.dumps(export_builtin_cg.extract_builtin_cg(rad), separators=(",", ":")) + "\n").encode("utf-8")
     hints_doc = json.loads(FIRST_USE_HINTS_PATH.read_text(encoding="utf-8"))
     first_use_hints.validate_hints(hints_doc)
@@ -817,7 +813,6 @@ def stage_open_base(
     builds_bytes = (json.dumps(combined_builds_doc(), indent=2) + "\n").encode("utf-8")
     sources_tar_gz = pack_mrb_aot_sources(REPO)
     unity_tar_gz = pack_unity_6000_bundle(Path(unity_runtime_dir))
-    ver_str = version or git_version()
     rad_src_digest = rad_export_base._radical_sources_digest(rad)
 
     tmp_stage = dest.parent / f".{dest.name}.tmp-{secrets.token_hex(6)}"
@@ -957,7 +952,7 @@ def main(argv=None) -> int:
     ap.add_argument("--trophies-cache", metavar="FOLDER", help="cached Steam trophy metadata/icons directory")
     ap.add_argument("--offline-trophies", action="store_true",
                     help="do not hit Steam for trophy metadata; use cache or trophies.lock placeholders")
-    ap.add_argument("--version", help="override version string written to version.txt")
+    ap.add_argument("--version", help="override the release tag for version.txt and Vita APP_VER")
     ap.add_argument("--serve", nargs="?", const=8080, type=int, metavar="PORT",
                     help="serve the assembled site on 127.0.0.1:PORT")
     a = ap.parse_args(argv)
