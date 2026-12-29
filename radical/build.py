@@ -51,8 +51,6 @@ def pipeline():
     spec = importlib.util.spec_from_file_location("radical_build", root / "tools" / "recovered" / "build.py")
     build = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(build)
-    if not hasattr(build, "forwarded_stages"):
-        sys.exit("Update Radical or set RADICAL_ROOT to a checkout with build.forwarded_stages")
     return build
 
 
@@ -337,6 +335,8 @@ def main(argv=None):
     exporting = export_livearea is not None or export_trophies is not None
     if args or not (pack_only or exporting):
         build = pipeline()
+        if not hasattr(build, "forwarded_stages"):
+            sys.exit("Update Radical or set RADICAL_ROOT to a checkout with build.forwarded_stages")
         plan = build.forwarded_stages(args)
         if not plan.stages:
             return build.main(args)
