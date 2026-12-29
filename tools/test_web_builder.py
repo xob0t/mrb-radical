@@ -1142,11 +1142,13 @@ class TestOpenBaseAndPages(unittest.TestCase):
                 store_images_dir=store_dir,
                 trophies_cache=root / "empty-trophy-cache",
                 offline_trophies=True,
-                version="v1.0.0-test",
+                version="v1.7.2",
             )
         finally:
             stage_web.LIVEAREA_JSON = orig_la
             stage_web.AOT_TOOLCHAIN_JSON = orig_tc
+        self.assertEqual((base_out / "version.txt").read_text(encoding="utf-8").strip(), "v1.7.2")
+        self.assertIn(b"01.72\x00", (base_out / "param.sfo").read_bytes())
         return base_out
 
     def test_stage_open_base_and_vpk_js_roundtrip(self):
