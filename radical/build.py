@@ -25,10 +25,12 @@ Defaults: --arch x64, --backend dn2cpp. Builds run at idle priority (Windows).
 """
 
 import hashlib
+import importlib.util
 import json
 import os
 import subprocess
 import sys
+from functools import cache
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -40,22 +42,23 @@ import paths  # noqa: E402
 
 RESERVED = ("pack", "work", "game", "backend")
 NP_COMM_ID = "MRBR00001_00"
-KNOWN_STAGES = frozenset(("tools", "recover", "repair", "link", "il2cpp", "package", "vpk"))
-# Boolean flags accepted by Radical's tools/recovered/build.py (every other --flag without '=' takes 1 value).
-FORWARDED_BOOL_FLAGS = frozenset((
-    "-h",
-    "--help",
-    "--api-version",
-    "--dn2cpp-trim-reflection",
-    "--dn2cpp-no-root-all",
-    "--dn2cpp-keep-ui-toolkit",
-    "--vita-test-controls",
-    "--vita-no-lto",
-    "--vita-physics3d",
-    "--vita-navmesh",
-    "--precompile-shaders",
-    "--first-launch-shaders",
-))
+
+
+@cache
+def pipeline():
+    # tools/upgrade/build.py is also importable as "build" in this process.
+    root = locate.radical_tools("recovered", exe=False)
+    spec = importlib.util.spec_from_file_location("radical_build", root / "tools" / "recovered" / "build.py")
+    build = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(build)
+    if not hasattr(build, "forwarded_stages"):
+        sys.exit("Update Radical or set RADICAL_ROOT to a checkout with build.forwarded_stages")
+    return build
+
+
+def export_dir_arg(arg):
+    # A bare stage following --export-* belongs to the build. Use =DIR for a directory with that name.
+    return not arg.startswith("-") and arg != "tools" and arg not in pipeline().STAGES
 
 
 def player() -> Path:
@@ -166,7 +169,7 @@ def parse_wrapper_args(args):
             no_trophies = True
             i += 1
         elif a == "--export-trophies":
-            if i + 1 < len(args) and not args[i + 1].startswith("-") and args[i + 1] not in KNOWN_STAGES:
+            if i + 1 < len(args) and export_dir_arg(args[i + 1]):
                 export_trophies = args[i + 1]
                 i += 2
             else:
@@ -196,7 +199,7 @@ def parse_livearea_args(args):
             no_livearea = True
             i += 1
         elif a == "--export-livearea":
-            if i + 1 < len(args) and not args[i + 1].startswith("-") and args[i + 1] not in KNOWN_STAGES:
+            if i + 1 < len(args) and export_dir_arg(args[i + 1]):
                 export_livearea = args[i + 1]
                 i += 2
             else:
@@ -234,45 +237,23 @@ def prepend_generated_opts(args: list[str], extra: list[str]) -> list[str]:
     return extra + args
 
 
-def is_armv7_args(args) -> bool:
-    head = args[: args.index("--")] if "--" in args else args
-    return any(a == "--arch=armv7" for a in head) or any(
-        head[i] == "--arch" and i + 1 < len(head) and head[i + 1] == "armv7" for i in range(len(head))
-    )
+def is_armv7_args(options) -> bool:
+    # Repeated --arch follows argparse's last value.
+    for i in reversed(range(len(options))):
+        if options[i] == "--arch":
+            return options[i + 1] == "armv7"
+        if options[i].startswith("--arch="):
+            return options[i] == "--arch=armv7"
+    return False
 
 
-def extract_stages(args) -> list[str]:
-    """Returns positional stage arguments from forwarded `tools/recovered/build.py` args."""
-    stages = []
-    i = 0
-    while i < len(args):
-        a = args[i]
-        if a == "--":
-            stages.extend(args[i + 1:])
-            break
-        if a.startswith("-"):
-            if "=" in a or a in FORWARDED_BOOL_FLAGS:
-                i += 1
-            else:
-                i += 2
-            continue
-        stages.append(a)
-        i += 1
-    return stages
-
-
-_INFO_FLAGS = frozenset({"-h", "--help", "--api-version"})
-
-
-def with_local_shaders(args):
+def with_local_shaders(args, plan):
     """Default local Vita packages to offline compilation. A vpk-only build reuses the package."""
-    if not is_armv7_args(args):
+    if not plan.stages or not is_armv7_args(plan.options):
         return args
-    stages = extract_stages(args)
-    head = args[:args.index("--")] if "--" in args else args
     explicit = any(a.split("=", 1)[0] in ("--first-launch-shaders", "--precompile-shaders", "--vita-shader-cache")
-                   for a in head)
-    if stages and "package" not in stages:
+                   for a in plan.options)
+    if "package" not in plan.stages:
         if explicit:
             sys.exit("Shader options require the package stage. Use package vpk to change shaders.")
         return args
@@ -281,26 +262,12 @@ def with_local_shaders(args):
     return prepend_generated_opts(args, ["--precompile-shaders"])
 
 
-def want_trophies(forwarded_args, *, is_armv7: bool, no_trophies: bool) -> bool:
-    """True when this build should auto-generate TROPHY.TRP and forward `--vita-trophy`."""
-    if not is_armv7 or no_trophies or has_vita_trophy(forwarded_args):
-        return False
-    head = forwarded_args[: forwarded_args.index("--")] if "--" in forwarded_args else forwarded_args
-    if any(a in _INFO_FLAGS for a in head):
-        return False
-    stages = extract_stages(forwarded_args)
-    return (not stages) or ("vpk" in stages)
+def want_trophies(plan, *, no_trophies: bool) -> bool:
+    return "vpk" in plan.stages and not no_trophies and not has_vita_trophy(plan.options)
 
 
-def want_livearea(forwarded_args, *, is_armv7: bool, no_livearea: bool) -> bool:
-    """True when this build should auto-generate LiveArea art and forward `--vita-livearea`."""
-    if not is_armv7 or no_livearea or has_vita_livearea(forwarded_args):
-        return False
-    head = forwarded_args[: forwarded_args.index("--")] if "--" in forwarded_args else forwarded_args
-    if any(a in _INFO_FLAGS for a in head):
-        return False
-    stages = extract_stages(forwarded_args)
-    return (not stages) or ("vpk" in stages)
+def want_livearea(plan, *, no_livearea: bool) -> bool:
+    return "vpk" in plan.stages and not no_livearea and not has_vita_livearea(plan.options)
 
 
 def build_livearea_pack(out_dir: Path, env: dict, *, store_dir: Path | None = None) -> Path:
@@ -357,40 +324,43 @@ def export_trophy_meta(out_dir: Path, env: dict, *, cache_dir: Path | None = Non
 
 def main(argv=None):
     raw_args = list(sys.argv[1:] if argv is None else argv)
-    args, pack_only, no_trophies, export_trophies = parse_wrapper_args(raw_args)
-    args, no_livearea, export_livearea = parse_livearea_args(args)
-    bad = reserved(args)
+    bad = reserved(raw_args)
     if bad:
         sys.exit(f"{', '.join(bad)}: set by this wrapper (work/radical, U0's player, dn2cpp)")
+    args, pack_only, no_trophies, export_trophies = parse_wrapper_args(raw_args)
+    args, no_livearea, export_livearea = parse_livearea_args(args)
     if no_trophies and has_vita_trophy(args):
         sys.exit("--no-trophies conflicts with --vita-trophy")
     if no_livearea and has_vita_livearea(args):
         sys.exit("--no-livearea conflicts with --vita-livearea")
 
+    exporting = export_livearea is not None or export_trophies is not None
+    if args or not (pack_only or exporting):
+        build = pipeline()
+        plan = build.forwarded_stages(args)
+        if not plan.stages:
+            return build.main(args)
+        if not pack_only:
+            args = with_local_shaders(args, plan)
+
     if export_livearea is not None:
         target_dir = Path(export_livearea).resolve() if export_livearea else livearea_dir()
         build_livearea_pack(target_dir, dict(os.environ))
-        if not args and not pack_only and export_trophies is None:
-            return
 
     if export_trophies is not None:
         target_dir = Path(export_trophies).resolve() if export_trophies else trophies_dir()
         export_trophy_meta(target_dir, dict(os.environ))
-        if not args and not pack_only:
-            return
+    if exporting and not args and not pack_only:
+        return
 
     game = player()
     pack = write_pack(game)
     if pack_only:
         print(pack / "game-pack.json")
         return
-    head = args[: args.index("--")] if "--" in args else args
-    if not any(a == "--arch" or a.startswith("--arch=") for a in head):
-        args = ["--arch", "x64"] + args
-    args = with_local_shaders(args)
-    is_armv7 = is_armv7_args(args)
-    auto_livearea = want_livearea(args, is_armv7=is_armv7, no_livearea=no_livearea)
-    auto_trophies = want_trophies(args, is_armv7=is_armv7, no_trophies=no_trophies)
+    is_armv7 = is_armv7_args(plan.options)
+    auto_livearea = want_livearea(plan, no_livearea=no_livearea)
+    auto_trophies = want_trophies(plan, no_trophies=no_trophies)
     needs = ["pipeline", "port_helpers"]
     if is_armv7:
         needs.append("vita_target")

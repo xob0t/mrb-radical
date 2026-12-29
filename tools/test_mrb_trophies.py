@@ -383,55 +383,22 @@ class RadicalBuildWrapperTest(unittest.TestCase):
         self.assertEqual(exp, "")
 
     def test_want_trophies_matrix(self):
-        # PC x64 never wants trophies.
-        self.assertFalse(RADICAL_BUILD.want_trophies(["--arch", "x64"], is_armv7=False, no_trophies=False))
-        # Vita default all stages -> wants trophies.
-        self.assertTrue(RADICAL_BUILD.want_trophies(["--arch", "armv7"], is_armv7=True, no_trophies=False))
-        # Vita with boolean flags + default stages -> wants trophies.
-        self.assertTrue(
-            RADICAL_BUILD.want_trophies(
-                ["--arch", "armv7", "--dn2cpp-trim-reflection", "--precompile-shaders"],
-                is_armv7=True,
-                no_trophies=False,
-            )
-        )
-        # Vita explicit vpk stage -> wants trophies.
-        self.assertTrue(
-            RADICAL_BUILD.want_trophies(["--arch", "armv7", "--vita-heap-mb", "128", "package", "vpk"], is_armv7=True, no_trophies=False)
-        )
-        # Vita pre-vpk stages (used by gate.py) -> must NOT require trophies.
-        self.assertFalse(
-            RADICAL_BUILD.want_trophies(
-                ["--arch", "armv7", "recover", "repair", "link", "il2cpp"],
-                is_armv7=True,
-                no_trophies=False,
-            )
-        )
-        self.assertFalse(
-            RADICAL_BUILD.want_trophies(["--arch", "armv7", "--precompile-shaders", "package"], is_armv7=True, no_trophies=False)
-        )
-        self.assertFalse(RADICAL_BUILD.want_trophies(["--arch", "armv7", "tools"], is_armv7=True, no_trophies=False))
-        # Opt-out via --no-trophies.
-        self.assertFalse(RADICAL_BUILD.want_trophies(["--arch", "armv7"], is_armv7=True, no_trophies=True))
-        # Explicit --vita-trophy overrides auto-generation.
-        self.assertFalse(
-            RADICAL_BUILD.want_trophies(
-                ["--arch", "armv7", "--vita-trophy", "MRBR00001_00=custom.trp"],
-                is_armv7=True,
-                no_trophies=False,
-            )
-        )
-        self.assertFalse(
-            RADICAL_BUILD.want_trophies(
-                ["--arch", "armv7", "--vita-trophy=MRBR00001_00=custom.trp"],
-                is_armv7=True,
-                no_trophies=False,
-            )
-        )
-        # Informational flags never trigger trophy generation.
-        self.assertFalse(RADICAL_BUILD.want_trophies(["--arch", "armv7", "--help"], is_armv7=True, no_trophies=False))
-        self.assertFalse(RADICAL_BUILD.want_trophies(["--arch", "armv7", "-h"], is_armv7=True, no_trophies=False))
-        self.assertFalse(RADICAL_BUILD.want_trophies(["--arch", "armv7", "--api-version"], is_armv7=True, no_trophies=False))
+        def want(args, disabled=False):
+            plan = RADICAL_BUILD.pipeline().forwarded_stages(args)
+            return RADICAL_BUILD.want_trophies(plan, no_trophies=disabled)
+
+        self.assertFalse(want([]))
+        self.assertFalse(want(["--arch", "x64"]))
+        self.assertTrue(want(["--arch", "armv7"]))
+        self.assertTrue(want(["--arch", "armv7", "--dn2cpp-trim-reflection", "--precompile-shaders"]))
+        self.assertTrue(want(["--arch", "armv7", "--vita-heap-mb", "128", "package", "vpk"]))
+        self.assertFalse(want(["--arch", "armv7"], disabled=True))
+        for tail in (["recover", "repair", "link", "il2cpp"], ["--precompile-shaders", "package"],
+                     ["tools"], ["--", "recover"], ["--schemas", "vpk", "recover"],
+                     ["--vita-trophy", "MRBR00001_00=custom.trp"], ["--vita-trophy=MRBR00001_00=custom.trp"],
+                     ["--help"], ["-h"], ["--api-version"]):
+            with self.subTest(tail=tail):
+                self.assertFalse(want(["--arch=armv7", *tail]))
 
     def test_export_trophy_meta_passes_isolated_cache_dir(self):
         from unittest import mock

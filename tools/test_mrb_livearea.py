@@ -169,18 +169,39 @@ class LiveAreaCompositionTests(unittest.TestCase):
 
 class BuildWrapperLiveAreaTests(unittest.TestCase):
     def test_shader_default_only_for_vita_package(self):
+        def shaders(args):
+            return RADICAL_BUILD.with_local_shaders(args, RADICAL_BUILD.pipeline().forwarded_stages(args))
+
         for tail in ([], ["package"], ["--dn2cpp-trim-reflection", "package", "vpk"],
                      ["--vita-physics3d", "package", "vpk"], ["--vita-navmesh", "package", "vpk"]):
             args = ["--arch", "armv7", *tail]
-            self.assertEqual(RADICAL_BUILD.with_local_shaders(args), ["--precompile-shaders", *args])
-        for tail in (["link"], ["vpk"], ["--first-launch-shaders"], ["--precompile-shaders"],
+            self.assertEqual(shaders(args), ["--precompile-shaders", *args])
+        for tail in (["link"], ["vpk"], ["--", "recover"], ["--schemas", "package", "recover"],
+                     ["--help"], ["--arch", "x64"], ["--first-launch-shaders"], ["--precompile-shaders"],
                      ["--vita-shader-cache", "cache"], ["--vita-shader-cache=cache", "package"]):
             args = ["--arch=armv7", *tail]
-            self.assertEqual(RADICAL_BUILD.with_local_shaders(args), args)
+            self.assertEqual(shaders(args), args)
         with self.assertRaisesRegex(SystemExit, "package stage"):
-            RADICAL_BUILD.with_local_shaders(["--arch=armv7", "--first-launch-shaders", "vpk"])
-        self.assertEqual(RADICAL_BUILD.with_local_shaders(["--arch=x64"]), ["--arch=x64"])
+            shaders(["--arch=armv7", "--first-launch-shaders", "vpk"])
+        self.assertEqual(shaders(["--arch=x64"]), ["--arch=x64"])
+        self.assertEqual(shaders([]), [])
 
+    def test_wrapper_flags_stop_at_separator(self):
+        args = ["--", "--no-livearea", "--export-livearea", "--no-trophies", "--pack-only"]
+        self.assertEqual(RADICAL_BUILD.parse_wrapper_args(args), (args, False, False, None))
+        self.assertEqual(RADICAL_BUILD.parse_livearea_args(args), (args, False, None))
+        with self.assertRaisesRegex(SystemExit, "conflicts"):
+            RADICAL_BUILD.main(["--no-livearea", "--vita-livearea=custom"])
+
+    def test_help_needs_no_player_or_exports(self):
+        with mock.patch.object(RADICAL_BUILD, "player") as player, \
+                mock.patch.object(RADICAL_BUILD, "build_livearea_pack") as export, \
+                mock.patch("sys.stdout", new_callable=io.StringIO) as output, self.assertRaises(SystemExit) as exit:
+            RADICAL_BUILD.main(["--arch", "armv7", "--export-livearea", "--help"])
+        self.assertEqual(exit.exception.code, 0)
+        self.assertIn("--schemas", output.getvalue())
+        player.assert_not_called()
+        export.assert_not_called()
 
     def test_parse_livearea_args(self):
         fwd, no_la, exp = RADICAL_BUILD.parse_livearea_args(["--arch", "armv7", "--no-livearea", "vpk"])
@@ -206,31 +227,22 @@ class BuildWrapperLiveAreaTests(unittest.TestCase):
         self.assertEqual(exp, "")
 
     def test_want_livearea_matrix(self):
-        self.assertFalse(RADICAL_BUILD.want_livearea(["--arch", "x64"], is_armv7=False, no_livearea=False))
-        self.assertTrue(RADICAL_BUILD.want_livearea(["--arch", "armv7"], is_armv7=True, no_livearea=False))
-        self.assertTrue(
-            RADICAL_BUILD.want_livearea(
-                ["--arch", "armv7", "--dn2cpp-trim-reflection", "--precompile-shaders"],
-                is_armv7=True,
-                no_livearea=False,
-            )
-        )
-        self.assertTrue(
-            RADICAL_BUILD.want_livearea(["--arch", "armv7", "package", "vpk"], is_armv7=True, no_livearea=False)
-        )
-        self.assertFalse(
-            RADICAL_BUILD.want_livearea(["--arch", "armv7", "recover", "repair", "link", "il2cpp"], is_armv7=True, no_livearea=False)
-        )
-        self.assertFalse(RADICAL_BUILD.want_livearea(["--arch", "armv7", "package"], is_armv7=True, no_livearea=False))
-        self.assertFalse(RADICAL_BUILD.want_livearea(["--arch", "armv7"], is_armv7=True, no_livearea=True))
-        self.assertFalse(
-            RADICAL_BUILD.want_livearea(["--arch", "armv7", "--vita-livearea", "custom"], is_armv7=True, no_livearea=False)
-        )
-        self.assertFalse(
-            RADICAL_BUILD.want_livearea(["--arch", "armv7", "--vita-livearea=custom"], is_armv7=True, no_livearea=False)
-        )
-        self.assertFalse(RADICAL_BUILD.want_livearea(["--arch", "armv7", "--help"], is_armv7=True, no_livearea=False))
-        self.assertFalse(RADICAL_BUILD.want_livearea(["--arch", "armv7", "--api-version"], is_armv7=True, no_livearea=False))
+        def want(args, disabled=False):
+            plan = RADICAL_BUILD.pipeline().forwarded_stages(args)
+            return RADICAL_BUILD.want_livearea(plan, no_livearea=disabled)
+
+        self.assertFalse(want([]))
+        self.assertFalse(want(["--arch", "x64"]))
+        self.assertTrue(want(["--arch", "armv7"]))
+        self.assertTrue(want(["--arch", "armv7", "--dn2cpp-trim-reflection", "--precompile-shaders"]))
+        self.assertTrue(want(["--arch", "armv7", "--vita-heap-mb", "128", "package", "vpk"]))
+        self.assertFalse(want(["--arch", "armv7"], disabled=True))
+        for tail in (["recover", "repair", "link", "il2cpp"], ["--precompile-shaders", "package"],
+                     ["tools"], ["--", "recover"], ["--schemas", "vpk", "recover"],
+                     ["--vita-livearea", "custom"], ["--vita-livearea=custom"],
+                     ["--help"], ["-h"], ["--api-version"]):
+            with self.subTest(tail=tail):
+                self.assertFalse(want(["--arch=armv7", *tail]))
 
     def test_livearea_dirs_respect_mrb_radical_work(self):
         with tempfile.TemporaryDirectory() as td:
