@@ -36,7 +36,13 @@ The Radical it needs: `main` (radical#438 to #441, the earlier blockers, are mer
 
 ### For gate tools (A/B of a Radical change)
 
-The route is deterministic: game time is 1/60 s a frame, MrbDiag seeds `Random` (1986), and the audio mixer runs on game frames. Radical does the last one by default in a deterministic run since radical#497. Before that, `RADICAL_AUDIO=null` alone mixed on the wall clock, so when a sound ended, and so when the game added an AudioSource, changed from run to run: instance ids shifted and the run didn't replay. A gate entry for MRB sets `RADICAL_FIXED_DT=60` in its `env`. A/B of a Radical change:
+Radical reads [gate.json](../gate.json) from the selected MRB port commit. Set `MRB_PLAYER` to the Unity 6 player directory (for example, the output of [U2](converter.md) in `work/u2/player`). To override it on one machine, set `gate.games.mrb.game_install.path` in Radical's local config. The gate passes the same player to both the PC and Vita builds.
+
+From the Radical checkout, run `python -I tools/gate/gate.py --games mrb --tier fast` for `check`. The full tier also runs [`story-warp`, `pad-tutorial`, `boss-1-3` and `boss-8-4`](playable.md#the-gate-route).
+
+The check route uses `RADICAL_FIXED_DT=60` and MrbDiag seeds `Random` with 1986. Since radical#497, Radical mixes audio on game frames during deterministic runs. Previously the null mixer used wall time, so sound completion and AudioSource creation could shift instance IDs between runs.
+
+### Comparing two builds manually
 
 ```
 # once per side; RADICAL_ROOT picks the Radical checkout (its build/radical.exe and tools/recovered)

@@ -162,25 +162,19 @@ Survival waves are endless (`Survival.LaunchNextWave` increments indefinitely), 
 
 ## The gate route
 
-`story-warp` plays the whole story in about 34,000 frames (two to four minutes): every scene from the Tutorial to 8-5 and back to the menu, 15 s of game time each (`-mrb-level-time 15`), shots at 10 s and at each level's end. It proves every scene loads, starts, hands over to the next and draws, not that a level can be finished (the table above). Its gate entry (local config, `gate.games.mrb.routes`; full tier only):
+`story-warp` visits all 34 story scenes from the Tutorial through 8-5 and returns to the menu in about 34,000 frames (two to four minutes). It requests a level change after 15 seconds of game time (`-mrb-level-time 15`) and takes screenshots at 10 seconds and at each level's end. This checks scene loading, rendering and transitions. The table above covers natural level completion.
 
-```
-"story-warp": {"tier": "full", "frames": 36000, "shot_dirs": ["play"], "expect": ["MRB_PLAY done levels=34"],
-  "args": ["-mrb-play", "-mrb-play-out", "{out}/play", "-mrb-story", "Tutorial", "-mrb-bot", "-mrb-god", "-mrb-skip",
-           "-mrb-level-time", "15", "-mrb-until", "Menu", "-mrb-seed", "1986", "-mrb-play-shots", "10"]}
-```
+The full tier in [gate.json](../gate.json) allows 36,000 frames and records `MRB_PLAY ` traces at a [fixed time step](radical.md#for-gate-tools-ab-of-a-radical-change). The `expect` field requires the final trace `MRB_PLAY done levels=34`. Without it, an A/B comparison once passed when both runs stopped in 4-2.
 
-with `"traces": ["MRB_PLAY "]` and, in the game's `env`, `RADICAL_FIXED_DT=60` (Radical mixes the null audio output on game frames in such a run since radical#497; before it, the route didn't replay: [radical.md](radical.md)). `gate.py --games mrb --routes story-warp,check --replay 3` on a Radical with the fixes above: both routes PASS, all three runs identical; 34 scenes, one exception (1-Intro's).
-
-`expect` (radical's `gate.py`, docs/gate.md) makes the gate fail the route when a run doesn't log `MRB_PLAY done levels=34`, even when both sides of an A/B agree: an A/B alone passed every gate while both sides stopped in 4-2 (below).
+Both routes passed `gate.py --games mrb --routes story-warp,check --replay 3` with identical results across all three runs. The story run covered 34 scenes with one exception in 1-Intro.
 
 **Where a forced end has to wait.** `GameManager.EndLevel` saves each player's score through `Player.player_score`, the level's `PlayerUI`, which `Player.StartLevel` finds only once the level's start animation (its opening cinematic, the camera travelling) is over. Until then the player carried over from the last level holds that level's destroyed UI, and `EndLevel` throws (`PlayerScore.ResetScore` → `Text.set_text` on a destroyed `Text`) and never loads the next level. 4-2's opening dialog runs past 15 s, so story-warp's end at 15 s raced it: `EndLevel` reaches the save 1.5 s later, and the player gets its UI 75-97 frames after the forced end, when MrbPlay's Start presses close the dialog. Which came first moved with any one-frame change (radical#486's first-frame clock flipped it on 2026-12-11), and Unity's own player loses the race the same way (`unity_play.py`: the same exception, then 4-2 until the timeout). The game's debug key N has the race too. So MrbPlay ends a level only once every player has its UI (at most 30 s late, `MRB_PLAY force_end waits for the players' UI`): story-warp waits in 4-2 alone and ends it at 25.6 s.
 
 With `-mrb-dump-every`, MrbPlay also logs `MRB_PLAY score_ui live|gone` when the first player's UI changes (and `-mrb-dump-every` now dumps in every level of a run, not only the first).
 
-### Boss and Survival gate routes (full tier)
+### Boss and Survival routes
 
-Local config entries for `gate.games.mrb.routes` (add after this PR merges; full tier only):
+The full tier in [gate.json](../gate.json) runs `boss-1-3` and `boss-8-4`. The ten definitions below document the earlier replay experiment, including eight routes outside the current gate.
 
 ```json
 "boss-1-3": {"tier": "full", "frames": 6500, "input": "radical/input/bosses/boss-1-3.txt", "shot_dirs": ["play"], "expect": ["MRB_PLAY end Level 1-3 natural"],
@@ -256,7 +250,7 @@ Gamepad by `RADICAL_INPUT_SCRIPT`, with MrbPlay pressing nothing (`-mrb-no-press
 - The script's joystick 1 is named as Unity's Windows player names an XInput pad, "Controller (Xbox One For Windows)", with Unity's Windows layout (Radical's `runtime/input/xinput_win32.cpp`: button 0 A, 1 B, 2 X, 3 Y, 7 Start; axis 0 and 1 the left stick, up -1). A real pad in `play.py` comes in the same way.
 - How Rewired reads it: `Rewired_Windows_Lib` (the shipped one too) is a 3-type stub with no native calls, so Rewired's Windows input is Unity's legacy `Input` (`GetJoystickNames`, the `JoyNAxisM` axes of the InputManager, `GetKey(JoystickNButtonM)`). It matches the name against its hardware definitions' `fallback_Windows` lists, case-insensitively: "Xbox One Controller", whose elements go through Rewired's Gamepad template to the game's joystick map. The fighter select then shows Xbox button prompts.
 - What reaches the game (`-mrb-input-log`): Start, Punch, Kick, Jump, and Horizontal / Vertical ±1 from the stick; the pause menu opens and closes. No engine change was needed.
-- Gate route `pad-tutorial` (full tier; local config `gate.games.mrb.routes`): `{"tier": "full", "frames": 3800, "input": "radical/input/pad-tutorial.txt", "shots": [900, 1450, 1700, 2000, 2500, 3000, 3700], "args": ["-mrb-play", "-mrb-play-out", "{out}/play", "-mrb-until", "Level 1-1", "-mrb-no-press", "-mrb-input-log", "-mrb-seed", "1986"]}`. `gate.py --games mrb --routes pad-tutorial --replay 3`: PASS, the three runs identical.
+- The [full-tier `pad-tutorial` route](../gate.json) replays [the controller input](../radical/input/pad-tutorial.txt) through the tutorial and takes seven screenshots. All three runs of `gate.py --games mrb --routes pad-tutorial --replay 3` were identical.
 
 ## Saves
 
