@@ -3,11 +3,11 @@
 The Unity 6000.3.23f1 Windows Mono player (from [U2](converter.md) in `work/u2/player`, or [U0](upgrade.md) in `work/build/player`) runs in Radical on PC: its managed assemblies go through Radical's direct-Mono pipeline and dn2cpp into a `GameAssembly.dll`, and `radical.exe` runs that with the player's data. This page says how to build and run it, what the port changes, and what minor gaps remain.
 
 ```
-python -I radical/build.py                       # the player's assemblies -> work/radical/recovered-build/x64-dn2cpp/GameAssembly.dll
-python -I radical/run.py --compare work/check/unity6-<stamp>   # the check route in radical.exe, shots side by side
+MRB_PLAYER=work/u2/player python -I radical/build.py                       # the player's assemblies -> work/radical/recovered-build/x64-dn2cpp/GameAssembly.dll
+MRB_PLAYER=work/u2/player python -I radical/run.py --compare work/check/unity6-<stamp>   # the check route in radical.exe, shots side by side
 ```
 
-Both need U0's player in `work/build/player` (`python -I tools/upgrade/pipeline.py all`) and a Radical checkout that `scripts/locate.py` finds (`RADICAL_ROOT`, or a `radical` checkout beside this repo or in a parent's `projects/`). `build.py` runs at idle priority; `RADICAL_DN2CPP_ROOT` points it at a dn2cpp checkout other than Radical's `work/dn2cpp` (Radical's `docs/aot-runtime.md`).
+Point `MRB_PLAYER` at U2's player (`work/u2/player`, [converter.md](converter.md)) or omit it to default to U0's player in `work/build/player` (`python -I tools/upgrade/pipeline.py all`). Both also need a Radical checkout that `scripts/locate.py` finds (`RADICAL_ROOT`, or a `radical` checkout beside this repo or in a parent's `projects/`). `build.py` runs at idle priority; `RADICAL_DN2CPP_ROOT` points it at a dn2cpp checkout other than Radical's `work/dn2cpp` (Radical's `docs/aot-runtime.md`).
 
 ## The game pack
 

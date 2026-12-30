@@ -23,7 +23,7 @@ Left for later: the LECARTEL splash clip (its transcode is 0.12 s), loading real
 
 A game pack for Radical's direct-Mono pipeline, `dn2cpp` GameAssembly, then menus and levels in `radical.exe`, compared with the Unity 6 player. Engine gaps went to Radical as generic PRs. [radical.md](radical.md) has how to build and run it, the result and the remaining minor differences.
 
-- Done: the pack (`radical/`), the platform pass (Steamworks' leftovers) and the save redirect (`MrbSaves`), `radical/run.py` (U0's check route in `radical.exe`, MrbDiag unchanged, side-by-side sheets), lighting (`radical#442`), IMA ADPCM (`radical#443`), `AudioMixer` (`radical#445`), legacy `Text` (`radical#454`), and full PC playthroughs ([playable.md](playable.md)) with 0 exceptions.
+- Done: the pack (`radical/`), the platform pass (Steamworks' leftovers) and the save redirect (`MrbSaves`), `radical/run.py` (U0's check route in `radical.exe`, MrbDiag unchanged, side-by-side sheets, 0 exceptions on the check route), lighting (`radical#442`), IMA ADPCM (`radical#443`), `AudioMixer` (`radical#445`), legacy `Text` (`radical#454`), and full PC playthroughs ([playable.md](playable.md)).
 - Remaining non-blocking difference: intro splash video (`VideoPlayer`).
 
 ## U2: our own converter, no Unity editor
