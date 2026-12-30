@@ -6,11 +6,11 @@ Facts about one PC (which consoles and Vita host it uses, their locks, where the
 
 ## What this port is
 
-MRB shipped on Unity 5.3.6p5 (Mono, .NET 3.5). Radical runs Unity 6 data, so this port first **upgrades** the game to Unity 6000.3.23f1: it exports the shipped game as a Unity project, repairs what the export loses, rebuilds it with the Unity 6000.3.23f1 editor as a Windows Mono player, and checks that player against the real game. That Unity 6 build is then the input to Radical's direct-Mono pipeline (`dn2cpp`), as Rubinite's shipped build is for `rubinite-radical`.
+MRB shipped on Unity 5.3.6p5 (Mono, .NET 3.5). Radical runs Unity 6 data, so this port converts the shipped game to Unity 6000.3.23f1 using the editor-free U2 converter ([docs/converter.md](docs/converter.md); the earlier U0 Unity editor pipeline in [docs/upgrade.md](docs/upgrade.md) remains as the PC reference). That Unity 6 build is then the input to Radical's direct-Mono pipeline (`dn2cpp`), as Rubinite's shipped build is for `rubinite-radical`.
 
 ## Where code goes
 
-- This repo holds everything specific to MRB: the Unity 6 upgrade pipeline and its repair rules, Cecil passes for 5.3 → 6000.3 API changes, the Radical game pack, store/middleware stubs (Steamworks, Rewired's native parts, XInput), input scripts, comparisons with the real game, and later Vita packaging.
+- This repo holds everything specific to MRB: the Unity 6 upgrade/converter pipeline and its repair rules, Cecil passes for 5.3 → 6000.3 API changes, the Radical game pack, store/middleware stubs (Steamworks, Rewired's native parts, XInput), input scripts, comparisons with the real game, and Vita packaging / browser VPK builder.
 - Anything generic goes in `xob0t/radical`. When MRB needs a new engine feature or hook, open one PR in `xob0t/radical` for the generic side and one PR here for MRB's side, naming each other.
 - Fix the cause, not the instance: find a bug's root cause and fix the whole class of bug, in Radical when it is generic or through a generic port mechanism (rule tables, passes) rather than a hook for one object, clip or scene, and check how widespread it is. Patch a single instance only when the systemic fix would do more harm than good or be far too complicated for what it buys, and say why in the PR.
 - Take Radical's shared port helpers instead of copying them (Radical's `docs/game-pack.md`, "Port helpers").
@@ -21,7 +21,7 @@ MRB shipped on Unity 5.3.6p5 (Mono, .NET 3.5). Radical runs Unity 6 data, so thi
 
 - That checkout is **read-only**, and so is its `work/`.
 - **License boundary:** that port and `vita-port-kit` are GPL-3.0. Never copy their code into this repo or into Radical. This repo may run their tools as separate programs (for example to produce the translated shaders or an export into this repo's `work/`) and read their docs; anything that lands here is written fresh.
-- Its Vita-only performance hacks (texture halving, crowd/AI throttles, characters on demand, HEVAG audio, quality cuts) are not part of the upgrade. The Unity 6 build should be the PC game as shipped; Vita performance is Radical's job.
+- Its Vita-only quality cuts (texture halving, crowd/AI throttles, characters on demand, HEVAG audio) are not part of the PC upgrade. The Unity 6 build is the PC game as shipped; Vita performance work lives in Radical's engine and in this port's Vita packaging/passes (`docs/vita.md`, `docs/vita-perf.md`).
 
 ## Content
 

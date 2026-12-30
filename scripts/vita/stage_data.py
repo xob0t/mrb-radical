@@ -241,7 +241,7 @@ def console_destinations(vita_data):
 
 
 def first_use_files(given, disabled):
-    """(file, name in data) for Radical's first-use list (docs/first-use.md; tools/first_use_list.py)."""
+    """(file, name in data) for Radical's first-use list (docs/run-harness.md#first-use-lists; tools/first_use_list.py)."""
     if disabled:
         return []
     table = Path(given) if given else DEFAULT_FIRST_USE
