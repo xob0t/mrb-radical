@@ -211,7 +211,7 @@ Measured on real PS Vita hardware (`RADICAL_PROFILE=1 RADICAL_PROFILE_ICALLS=0`,
 ### 5.2 Root Causes of Mid-Play Hitches & Slow Loads
 
 - **Audio hitches (`RADICAL_AUDIO_PRELOAD=0` in `radical/pack.json`):** Every gameplay level suffers **12–41 synchronous main-thread clip reads** of `10–126.6 ms` (`au_main_ms`) on first SFX play (`Level 2-2` f523: `126.6 ms`, `Level 4-3` f815: `76.9 ms`, `Level 7-3`: `57.8 ms`, `Level 6-1`: `57.0 ms`, `Level 5-2`: `55.2 ms`, `Level 1-1`: `51.8 ms`). These single-handedly pull 60 fps scenes (`1-1`, `4-3`, `5-3`, `6-1`, `8-1`) down to `10.6–21.9 fps` 1% lows. Verified on PC: turning `RADICAL_AUDIO_PRELOAD=1` (with `RADICAL_AUDIO_KEEP_COMPRESSED=1`) drops first-play delay to `0.0 ms` but preloads MRB's entire 1,100-clip global soundbank (`53.8 MiB` compressed into the 128 MiB C heap, adding ~5–8 s to boot), whereas any single level actually plays only `20–72` clips (`1.1–7.4 MiB` compressed + `0.5–1.0 MiB` read-ahead + `0.10–2.51 MiB` decoded-once via `#589`). The clean generic fix is **offloading lazy `RADICAL_AUDIO_PRELOAD=0` clip reads to the audio worker thread** in Radical (`runtime/audio/`) — zero main-thread hitches, zero boot-time penalty, and `1.1–7.4 MiB` RAM.
-- **Mid-play lazy texture uploads:** `Level 5-3` f338 spikes **`406.9 ms`** (`cdram 62.39 -> 64.01 MiB`, Delirium effect textures + temporary RTs), `Level 6-1` f427 spikes **`265.9 ms`**, and `Survival 6` f976 spikes **`195.7 ms`** (`cdram 59.34 -> 63.51 MiB`, wave spawn textures). Generating an MRB `first-use` list (Radical's `docs/first-use.md`) prewarms/prefetches active gameplay & FX textures ahead of use.
+- **Mid-play lazy texture uploads:** `Level 5-3` f338 spikes **`406.9 ms`** (`cdram 62.39 -> 64.01 MiB`, Delirium effect textures + temporary RTs), `Level 6-1` f427 spikes **`265.9 ms`**, and `Survival 6` f976 spikes **`195.7 ms`** (`cdram 59.34 -> 63.51 MiB`, wave spawn textures). Generating an MRB `first-use` list (Radical's `docs/run-harness.md#first-use-lists`) prewarms/prefetches active gameplay & FX textures ahead of use.
 - **Scene load time (`8.0–11.5 s`):** `texture-subst` accounts for `7.6–9.8 s` (`~85%` of total load time) reading `336–455` textures (`15.3–19.2 MiB`) via individual random-offset seeks (`~2.1–2.7 MiB/s` vs `7–11 MiB/s` sequential on Vita storage), plus `1.0–1.27 s` in per-texture SHA-256 and `0.57–0.66 s` LZ4 decode — yet **`77%–88%` (`35.2–43.3 MiB` CDRAM)** of those prewarmed textures are never drawn during the run (mostly the 3 unselected fighters, inactive cutscenes, and later checkpoints).
 
 ### 5.3 What Radical Already Solves vs. Old Unity 5.3 Vita Port
@@ -437,11 +437,11 @@ Eight real-hardware `RADICAL_RENDER_SHOT` frames were captured on the combined b
   - `Survival 6` (f700): Moscow riverfront night scene, lit cherry-blossom and leafy trees, CCCP blimp, streetlamps, rain, muzzle flash, wet asphalt, HUD — clean at `59.9 fps` p50.
 - **Pre-existing `#20` shader bug spotted on `Level 5-3` (f450):** `radical/cg/colorful-wiggle.frag.cg` (unchanged since `60033d4`) swaps `_Params.xyz` — Unity's `Hidden/Colorful/Wiggle` passes `(frequency, amplitude, timer)` in `_Params.xyz`, whereas `colorful-wiggle.frag.cg` treats `_Params.x` as timer, `_Params.y` as frequency, and `_Params.z` (timer) as amplitude, causing a growing clamped UV border shift during `Level 5-3`'s Delirium wiggle. Scene rendering, grayscale, sprites, and HUD inside the viewport are otherwise clean at locked `60.0 fps`.
 
-**Follow-ups:**
-1. Fix `_Params` component mapping (`frequency = _Params.x`, `amplitude = _Params.y`, `timer = _Params.z`) in `radical/cg/colorful-wiggle.frag.cg` (pre-existing `#20` bug caught on `Level 5-3`).
-2. Bump `texture_subst` API `2 -> 3` in `scripts/locate.py` so `scripts/vita/stage_data.py` runs directly against `xob0t/radical` `main` (`#618`).
-3. Close the remaining 5 sub-60 scenes from Section 8.4: large-quad ForwardAdd GPU cost (`Level 7-3` `+35.83 ms`, `Level 5-5` `+9.10 ms`, `Level 5-2` `+7.31 ms`, `Survival 6` `+4.42 ms`), stacked full-res Delirium post-FX (`Level 2-2` `11.07 ms` across 3 passes), and crowd CPU (`Level 5-5` `+3.17 ms`, `Level 2-2` `+1.93–2.63 ms`, P7e).
-4. Optional remaining boss spot-checks (`Level 1-3`, `Level 2-3`, `Level 3-4`, `Level 4-4`, `Level 6-3`, `Level 8-4`, `Survival 0`) were deferred from this sweep to keep shared console hardware free and can run in the next verification pass.
+**Follow-ups (from Section 8; items 1–3 resolved in subsequent sections):**
+1. *(Resolved)* Fixed `_Params` component mapping in `radical/cg/colorful-wiggle.frag.cg`.
+2. *(Resolved)* Bumped `texture_subst` API `2 -> 3` in `scripts/locate.py`.
+3. *(Resolved in Sections 10–14)* Closed all remaining sub-60 scenes (`46/46` scenes now at 59.8–60.0 fps p50).
+4. Optional remaining boss spot-checks (`Level 1-3`, `Level 2-3`, `Level 3-4`, `Level 4-4`, `Level 6-3`, `Level 8-4`, `Survival 0`) were deferred from this sweep to keep shared console hardware free.
 
 ---
 

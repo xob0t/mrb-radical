@@ -124,7 +124,7 @@ The engine uniforms that 5.3 named differently (`_Object2World`, `_World2Object`
 
 `unity_ColorSpaceLuminance`, which 5.3's engine set and 6000.3's no longer does, becomes a hidden shader property whose default is the Gamma value. Radical fills missing uniforms from the property defaults.
 
-The Vita needs Cg for each pass (Radical's `program_source.cpp` looks it up by shader, pass, stage and keywords). That comes later and doesn't change the PC path.
+The Vita uses port-supplied Cg programs for each pass ([vita.md](vita.md#shaders); Radical's `program_source.cpp` looks them up by shader, pass, stage and keywords) and doesn't change the PC path.
 
 ## U0's rules in U2
 
@@ -305,8 +305,8 @@ Fields that still take a zero default, none of which Radical reads:
 2. **PlayerSettings.** The TPK's 5.3.6p5 layout doesn't fit the game's Windows build past its first fields, so the converter keeps the fields before that point. Radical reads company and product from `app.info`, which U2 writes, and the screen size and colour space take their defaults.
 3. **Mesh.** The 13 built-in meshes in `unity default resources` are refitted by name only. 5.3's vertex channel formats aren't remapped. The game draws no mesh (one MeshFilter, on an unused object).
 4. **Movies.** The two splash MovieTextures become RenderTextures, and the Theora clips aren't carried over. Radical has no VideoPlayer, and the user doesn't need the intro video.
-5. **Vita.** Not tried. The shader names and passes are the game's, so the port's Cg table keys still apply.
-6. **Routes.** Only the check route was run. Other levels' particle-heavy scenes haven't been compared shot by shot.
+5. **Vita.** Shipped: all 49 scenes run on PS Vita from U2 data ([vita.md](vita.md), [vita-perf.md](vita-perf.md)).
+6. **Routes.** Full story (34 scenes), all 9 bosses, Survival, and 46-scene Vita benchmarks have been verified on U2 ([playable.md](playable.md), [vita-perf.md](vita-perf.md)).
 
 ## Plan
 

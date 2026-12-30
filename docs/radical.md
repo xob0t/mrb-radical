@@ -1,6 +1,6 @@
 # MRB on Radical (U1)
 
-U0's Unity 6000.3.23f1 Windows Mono player ([upgrade.md](upgrade.md)) runs in Radical on PC: its managed assemblies go through Radical's direct-Mono pipeline and dn2cpp into a `GameAssembly.dll`, and `radical.exe` runs that with the player's data. This page says how to build and run it, what the port changes, and what Radical still lacks for this game.
+The Unity 6000.3.23f1 Windows Mono player (from [U2](converter.md) in `work/u2/player`, or [U0](upgrade.md) in `work/build/player`) runs in Radical on PC: its managed assemblies go through Radical's direct-Mono pipeline and dn2cpp into a `GameAssembly.dll`, and `radical.exe` runs that with the player's data. This page says how to build and run it, what the port changes, and what minor gaps remain.
 
 ```
 python -I radical/build.py                       # the player's assemblies -> work/radical/recovered-build/x64-dn2cpp/GameAssembly.dll
@@ -155,21 +155,17 @@ With all four on main (`fbdbcf3e` + radical#459, #463, #465, #469), the route st
 | 7-2 | 0.12 / 0.12 | 0.12 / 0.12 |
 | 8-4 | 0.23 / 22.89 | 0.23 / 0.21 |
 
-Left on the sheet: 4-3's bush at f600 (`Renderer.isVisible`, below), 2-1's caption "MARCH 21 1986, 11..." at f120 (a typed `CinematicTextRight`; not drawn yet, not looked into), a 1-pixel black line at the left of 4-3's HUD, 1-1's dialogue ellipsis, and 1-1's light fade timing (Radical's first frame is one frame behind Unity's).
+Left on the sheet (2026-12-11 baseline; 4-3's bush was subsequently fixed by `Renderer.isVisible` in `radical#479`): 2-1's caption "MARCH 21 1986, 11..." at f120 (a typed `CinematicTextRight`), a 1-pixel black line at the left of 4-3's HUD, 1-1's dialogue ellipsis, and 1-1's light fade timing (Radical's first frame is one frame behind Unity's).
 
-## What Radical lacks for MRB, most important first
+## What Radical still lacks for MRB
 
-1. **AudioMixer effects** ("Audio" above): the mixer's volumes, snapshots and parameters work; its effects don't run.
+1. **AudioMixer effects** ("Audio" above): the mixer's volumes, snapshots, exposed parameters, and SFX Reverb (on PC) work; other effects (compressor, duck volume, ParamEQ, low-pass, echo, chorus, flange, distortion, pitch shifter) do not run.
 2. **Two Vorbis clips** (`PL_Wiff_DashKick_Metal_03` and `_04`, 22050 and 24000 Hz) have a setup header no libvorbis VBR mode rebuilds, so they play nothing.
-3. **Text leftovers** ("Text" above): the ellipsis draws as three periods; on the Vita, glyphs render the first time they appear (prewarm during load) and every dirty font texture re-uploads whole (partial uploads).
+3. **Text leftovers** ("Text" above): the ellipsis (U+2026) draws as three periods; on the Vita, dirty font textures re-upload whole rather than partially.
 4. **`VideoPlayer`**: the splash logos don't play, so menu frames f60 to f240 differ. The user doesn't need the intro video.
 5. **Smaller ones:**
-   - `Application.unityVersion` is hard-coded `6000.0.60f1`.
-   - `Renderer.isVisible` is always true. This is 4-3's missing bush ("tumbleweed") at f600: `Twilight` recycles its parallax decor (trees, lamps, the bush) only once a sprite is off screen and `!isVisible`, so in Radical they scroll away for good. A first try at real visibility (culled-in last frame) brought the decor back but also changed the game: `Player`'s spawn check teleports Sergei 13 units left when `!is_visible`, so he ran in from the edge where Unity's stands still. When the player's sprite first counts as visible differs from Unity's; not solved yet.
    - Coroutines waiting on `yield return null` resume in the order they last yielded in Unity, and in the order they were started in Radical (the conformance probe `message-coroutine-order`). Not seen to matter on the route.
-   - Lights: the `ForwardAdd` and `VERTEXLIGHT_ON` variants aren't prewarmed, lit sprites don't batch, and the legacy `Vertex` pass (`Alpha-VertexLit`) isn't drawn (radical#442 "Left").
-   - Only `SpringJoint2D` among the 2D joints, and joints don't break.
-   - `Graphics.BlitMultiTap` is a stub: Standard Assets' `Blur` (on the main camera during berserk and delirium) gets nothing from its four-tap downsample. Found in the full-story runs ("U0 and U2" in playable.md).
-   - `persistent_calls.py` finds none of the menu's `EventTrigger` calls in this 5.3-upgraded data. Harmless now, because dn2cpp keeps every method of the game's assemblies, but it would matter under `--trim-reflection` (the Vita).
+   - Legacy `Vertex` pass (`Alpha-VertexLit`) isn't drawn (forward lit sprites and Vita shader precompilation/grid lighting are shipped).
+   - 2D joints don't break, and joints beyond `Spring`/`Hinge`/`Target`/`Relative` remain unimplemented.
 
 Playing the whole game (MrbPlay, input scripts, saves, the level-by-level status) and playing it yourself (`radical/play.py`): [playable.md](playable.md).

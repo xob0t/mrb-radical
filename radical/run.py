@@ -19,9 +19,8 @@ samples every time) and leaves MrbDiag's mute off, so the game's own volumes are
 on this PC. --save starts the run from a copy of a save in this port's format (radical/compat/MrbSaves.cs), for
 example one with other volume options.
 
-Per scene, summary.json has MrbDiag's own counts (exceptions the game logs) and the exceptions Radical logged: those
-the engine caught around a script call (`exception in`) and Debug.LogException lines, which MrbDiag doesn't see
-(Radical doesn't send them to Application.logMessageReceived yet), and the frame time p50/p99 from frames.tsv.
+Per scene, summary.json has MrbDiag's own counts (via Application.logMessageReceived) and the exceptions Radical logged
+(`exception in` and Debug.LogException lines), plus the frame time p50/p99 from frames.tsv.
 """
 
 import argparse

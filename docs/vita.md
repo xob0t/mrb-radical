@@ -1,6 +1,6 @@
 # Mother Russia Bleeds on the PS Vita (Radical)
 
-Mother Russia Bleeds (`MRBR00001`, dn2cpp ARMv7, from U2's Unity 6000.3.23f1 player) builds, stages, boots, and runs all 49 scenes (34 story levels, `Level 8-6`, all 10 Survival arenas, `Menu`, `Loading`, `EndScore`, and `Credits`) plus persistent Vita saves on Vita3K. The original all-scene run used 190 precompiled Cg shaders (`app0:shader-cache.bin`, `0` compile failures, `0` runtime misses), whole-texture substitution, and native Vita pad mapping through Rewired. The current Vita pack uses [approximate lighting on large sprites](vita-perf.md#11-vita-sprite-light-grid-and-texture-uploads). Use Radical `3386b3ee` or a later revision with the same features. Re-export the shader cache with that revision. The verified MRB export contains 301 entries, including the grid fragment shader.
+Mother Russia Bleeds (`MRBR00001`, dn2cpp ARMv7, from U2's Unity 6000.3.23f1 player) builds, stages, boots, and runs all 49 scenes (34 story levels, `Level 8-6`, all 10 Survival arenas, `Menu`, `Loading`, `EndScore`, and `Credits`) plus persistent Vita saves on Vita3K and real PS Vita hardware. The current Vita pack uses [approximate lighting on large sprites](vita-perf.md#11-vita-sprite-light-grid-and-texture-uploads) with 335 precompiled GXP entries (`0` compile failures, `0` runtime misses), whole-texture substitution, and native Vita pad mapping through Rewired.
 
 ## Repeat it
 
@@ -53,7 +53,9 @@ The `vita` block configures:
   - `RADICAL_AUDIO_PRELOAD=0` and `RADICAL_AUDIO_KEEP_COMPRESSED=1` defer decoding to first play and keep clip data compressed to keep C-heap usage small.
   - `RADICAL_MRB_WALL_CAST=1` enables the port's wall cast optimization.
   - `RADICAL_LIGHT_SCISSOR=1` and `RADICAL_SPRITE_SPOT_SCISSOR=1` enable [spotlight clipping](vita-perf.md#10-vita-sprite-spotlight-clipping). `RADICAL_SPRITE_SPOT_OPAQUE=1` skips the extra alpha pass when the destination is already opaque.
-  - `RADICAL_SPRITE_LIGHT_GRID=24` samples eligible sprite lighting every 24 screen pixels. `RADICAL_GRID_NEON=1` uses the Vita vector unit to compute those samples. Narrow highlights can change brightness. Use `--env RADICAL_SPRITE_LIGHT_GRID=0` for per-light rendering, or `16` for a finer grid at higher CPU cost.
+  - `RADICAL_SPRITE_LIGHT_GRID=24` samples eligible sprite lighting every 24 screen pixels, with `RADICAL_GRID_NEON=1` (NEON), `RADICAL_GRID_COMPLEX=1` (larger meshes), `RADICAL_GRID_TWO=1` (2-light threshold), and `RADICAL_GRID_SPOT=1` (single spotlight threshold). Narrow highlights can change brightness. Use `--env RADICAL_SPRITE_LIGHT_GRID=0` for per-light rendering, or `16` for a finer grid at higher CPU cost.
+  - `RADICAL_SPRITE_RECT_MESH_OVER=1024` simplifies large tight sprite meshes to render-only 4-vertex quads.
+  - `RADICAL_FIRST_USE_RESERVE_BLOCK=1` reserves a shared 16 MiB CDRAM block during scene load when first-use uploads need it.
   - `RADICAL_TEXTURE_SUBST_REUSE_HEADER=1` reuses validated headers for eligible non-readable textures when the data requires the bound texture pack.
 
 To reproduce the previous pack settings on the same engine, pass `--env RADICAL_SPRITE_SPOT_OPAQUE=0 --env RADICAL_SPRITE_LIGHT_GRID=0 --env RADICAL_GRID_NEON=0 --env RADICAL_TEXTURE_SUBST_REUSE_HEADER=0`. Both scissor switches remain enabled.
@@ -62,8 +64,8 @@ To reproduce the previous pack settings on the same engine, pass `--env RADICAL_
 
 `tools/textures/build_pack.py` and `tools/textures/rules.py` (adapted from `rubinite-radical`, MIT) build a Radical texture substitution pack (`docs/texture-subst.md` in Radical) so MRB's uncompressed pixel-art sheets (~501 MiB in `Menu` alone) fit in Vita CDRAM:
 
-- **Point-filtered sprites:** capped at `2048` px on the longer side (`4096` only for very wide/tall sheets `>= 3200` px without emitting `4096x4096`), compressed to DXT1 / DXT1A (1-bit binary alpha) / DXT5 by measured alpha; tiny pixel-art sprites `<= 64x64` px and sub-block textures (`< 4` px on either side) stay RGBA8.
-- **Bilinear textures:** capped at `1024` px, DXT1/DXT1A/DXT5 (smooth gradients/fades downscaled by `smooth_factor`).
+- **Point-filtered sprites:** capped at `1024` px on the longer side (`2048` for very wide/tall sheets `>= 2048` px; see `tools/textures/rules.py`), compressed to DXT1 / DXT1A (1-bit binary alpha) / DXT5 by measured alpha; tiny pixel-art sprites `<= 64x64` px and sub-block textures (`< 4` px on either side) stay RGBA8.
+- **Bilinear textures:** capped at `1024` px, DXT1/DXT1A/DXT5.
 - **U2 pack result:** `4,023` textures (`2,723.7 MiB` source texels) -> `798.8 MiB` packed texels (`DXT5` `409.6 MiB` / 1,167; `DXT1A` `259.0 MiB` / 1,998; `DXT1` `128.3 MiB` / 630; `RGBA8` `1.8 MiB` / 227; `A8` 1), stored in `textures.bin` at `192.1 MiB` (LZ4).
 - **Slim staging (`scripts/vita/stage_data.py`):** drops `Managed/`, `Plugins/`, and 48 `.resS` stream files whose textures are all served from the pack, shrinking staged data from `3,279.6 MiB` to `748.8 MiB` and writing `radical-textures.required` to bind the data to the pack's SHA-256. Supports both Vita3K host staging and `--console <host>` (under Radical's per-console lock).
 
@@ -75,7 +77,7 @@ Built-in Vita Cg programs in Radical (`runtime/render/builtin_cg.cpp`) cover Uni
 - `Legacy Shaders/Diffuse` (ForwardBase pass 0 `DIRECTIONAL` and ForwardAdd pass 1)
 - `Particles/Additive (Soft)`, `Particles/Alpha Blended`, `Particles/Alpha Blended Premultiply`
 
-MRB's own shaders live in `radical/cg/cg-programs.txt` (51 entries, 36 fresh `.cg` files):
+MRB's own shaders live in `radical/cg/cg-programs.txt` (55 entries, 42 `.cg` files):
 - `Sprites/Pixel-Tint - Diffuse` (pass 0 ForwardBase + pass 1 ForwardAdd with `_PixelTint` palette swap and lighting)
 - `Sprites/Shadow`, `Sprites/Greyscale`, `Sprites/Stencil Mask Clear`, `Sprites/Stencil Mask`, `Sprites/Stencil Draw In Mask`
 - `2DxFX/Standard/Color` (`Level 6-2`), `2DxFX/Standard/Sepia` (`Tutorial` billboards), `2DxFX/Standard/Negative` (`Level 2-2` / taser)

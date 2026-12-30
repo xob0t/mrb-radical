@@ -13,7 +13,7 @@ python -I radical/play.py       # a window with sound: keyboard and gamepad, clo
 
 Controls are the game's own (Rewired): WASD moves, K punches, I kicks, L jumps, Return is Start; an XInput gamepad as in the game.
 
-It needs a Radical with these changes, until they are on Radical's main: radical#473 (an AnimationEvent naming a coroutine), #489 (`persistent_calls.py` keeps calls without a type name), #490 (dn2cpp resolves `"<type>, UnityEngine"`), #491 (engine components Radical doesn't model, such as `AudioLowPassFilter`), #492 (`SceneManager.MergeScenes`), and #479 (`Renderer.isVisible`, `OnBecameVisible` / `OnBecameInvisible`).
+It uses Radical's `main` (including the earlier MRB fixes `radical#473`, `#479`, `#489`, `#490`, `#491`, and `#492`).
 
 ## What the game has
 

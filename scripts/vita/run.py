@@ -46,17 +46,19 @@ def own_envs(rest):
     return names
 
 
-def find_bash():
-    if os.name == "nt":
-        for cand in (r"C:\Program Files\Git\bin\bash.exe", r"C:\Program Files\Git\usr\bin\bash.exe"):
-            if Path(cand).is_file():
-                return cand
-    found = shutil.which("bash")
-    return found or "bash"
+def find_bash(radical=None):
+    if radical is not None:
+        helper = Path(radical) / "tools" / "find_bash.py"
+        if helper.is_file():
+            spec = importlib.util.spec_from_file_location("radical_find_bash", helper)
+            mod = importlib.util.module_from_spec(spec)
+            spec.loader.exec_module(mod)
+            return mod.find_bash() or "bash"
+    return shutil.which("bash") or "bash"
 
 
 def command(radical, vpk, out, rest, req=None, lock=None):
-    cmd = [find_bash(), str(Path(radical) / "tools" / "recovered" / "vita_emu.sh"), "--vpk", str(vpk), "--out", str(out)]
+    cmd = [find_bash(radical), str(Path(radical) / "tools" / "recovered" / "vita_emu.sh"), "--vpk", str(vpk), "--out", str(out)]
     if req:
         cmd += ["--stage-request", req, "--stage-lock", lock]
     return cmd + list(rest)

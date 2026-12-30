@@ -1,5 +1,5 @@
 """Makes radical/vita/radical-first-use.txt, the list of what MRB loads on first use after each scene is up
-(Radical's docs/first-use.md), from traces of MRB's deterministic PC routes (and optional PS Vita console traces).
+(Radical's docs/run-harness.md#first-use-lists), from traces of MRB's deterministic PC routes (and optional PS Vita console traces).
 Adapted from xob0t/rubinite-radical (MIT, (c) 2026 xob0t) tools/first_use_list.py.
 
     RADICAL_ROOT=<radical> MRB_PLAYER=<u2 player> python -I tools/first_use_list.py
